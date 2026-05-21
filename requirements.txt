@@ -1,0 +1,16 @@
+torch
+torchaudio
+transformers
+datasets
+librosa
+soundfile
+sounddevice
+keyboard
+pystray
+Pillow
+# fine-tuning adaptativo
+peft
+accelerate
+jiwer
+openai
+python-dotenv

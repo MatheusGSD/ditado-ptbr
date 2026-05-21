@@ -1,0 +1,91 @@
+"""Analisa erros de transcrição para identificar padrões problemáticos."""
+
+import difflib
+import json
+from collections import defaultdict
+from pathlib import Path
+
+from jiwer import wer as compute_wer
+
+DATASET_DIR = Path(__file__).parent / "dataset"
+
+
+def _word_level_errors(reference: str, hypothesis: str) -> list:
+    """Retorna palavras da referência que foram transcritas incorretamente."""
+    ref_words = reference.lower().split()
+    hyp_words = hypothesis.lower().split()
+    matcher = difflib.SequenceMatcher(None, ref_words, hyp_words)
+    errors = []
+    for tag, i1, i2, _j1, _j2 in matcher.get_opcodes():
+        if tag in ("replace", "delete"):
+            errors.extend(ref_words[i1:i2])
+    return errors
+
+
+def analyze_errors(dataset_dir: Path = DATASET_DIR) -> dict:
+    """
+    Lê metadata.jsonl e retorna análise de erros por palavra.
+    Considera apenas entradas com source='read_aloud' e ground_truth definido.
+    """
+    metadata_file = dataset_dir / "metadata.jsonl"
+    if not metadata_file.exists():
+        return {"words": {}, "summary": [], "entries_analyzed": 0}
+
+    word_stats = defaultdict(lambda: {"errors": 0, "total": 0})
+    entries_analyzed = 0
+
+    with open(metadata_file, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            if entry.get("source") != "read_aloud":
+                continue
+            ground_truth = entry.get("ground_truth", "")
+            transcription = entry.get("transcription", "")
+            if not ground_truth or not transcription:
+                continue
+
+            ref_words = ground_truth.lower().split()
+            for word in ref_words:
+                word_stats[word]["total"] += 1
+
+            for word in _word_level_errors(ground_truth, transcription):
+                word_stats[word]["errors"] += 1
+
+            entries_analyzed += 1
+
+    # Calcula taxa de erro, filtra palavras com ocorrências suficientes
+    words_analysis = {}
+    for word, stats in word_stats.items():
+        if stats["total"] >= 2:
+            words_analysis[word] = {
+                "errors": stats["errors"],
+                "total": stats["total"],
+                "error_rate": stats["errors"] / stats["total"],
+            }
+
+    summary = sorted(
+        words_analysis.keys(),
+        key=lambda w: words_analysis[w]["error_rate"],
+        reverse=True,
+    )[:30]
+
+    return {
+        "words": words_analysis,
+        "summary": summary,
+        "entries_analyzed": entries_analyzed,
+    }
+
+
+if __name__ == "__main__":
+    result = analyze_errors()
+    print(f"Entradas analisadas: {result['entries_analyzed']}")
+    if result["summary"]:
+        print("\nTop palavras problemáticas:")
+        for word in result["summary"][:10]:
+            s = result["words"][word]
+            print(f"  {word}: {s['errors']}/{s['total']} erros ({s['error_rate']:.0%})")
+    else:
+        print("Sem dados suficientes. Execute sessões de leitura guiada primeiro.")
