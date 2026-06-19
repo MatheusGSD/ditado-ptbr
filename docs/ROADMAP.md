@@ -116,17 +116,46 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
 
 Hoje o app é tray-only (`pystray`) e dispara os módulos de treino abrindo um terminal novo
 (`platform.terminal`). A Wispr Flow tem uma UI dedicada — vamos criar uma também, para
-configuração e gestão, sem depender de terminal.
+configuração e gestão, sem depender de terminal. Inspiração visual: prints da Wispr Flow
+(Home/Insights/Dictionary/Snippets/Style/Transforms/Settings) — **descartando toda a casca
+de SaaS** deles (Upgrade/"words remaining", time, Cloud Sync, mobile, billing e os Insights
+de vaidade); o miolo útil mapeia para as fases 1–5.
 
-Escopo previsto da UI:
+**Stack (decidido): web via `pywebview`** — janela nativa + HTML/CSS/JS, backend Python.
+Escolhido pensando em produto: a visão de longo prazo admite virar web app / nuvem / mobile,
+então o frontend web é reaproveitável. Tk fica só para o overlay "● ouvindo"; Qt/PySide foi
+descartado por amarrar a desktop nativo puro. A UI permanece **opcional** — o app continua
+funcional só pelo tray.
+
+Escopo previsto da UI (visão completa):
 
 - **Configurações** — hotkey, dispositivo (CPU/XPU/CUDA/MPS), seleção de modelo, toggle do
   polimento por LLM (local vs OpenRouter) e chave/modelo do OpenRouter.
-- **Dicionário pessoal e snippets** — gerenciar termos e atalhos de voz (ver fases 3–4).
 - **Histórico** — transcrições recentes; base para revisão e para o flywheel de destilação.
+- **Polimento (LLM)** — UI da etapa de limpeza da fase 1 (toggle on/off, prompt editável).
+- **Dicionário pessoal e snippets** — gerenciar termos e atalhos de voz (ver fases 3–4).
 - **Painel de treino** — substituir os itens de menu que abrem terminal por uma tela que
   expõe coleta, leitura guiada, geração de frases e fine-tuning (apenas no build não-frozen).
 - **Onboarding** — permissões de SO (microfone, acessibilidade) e primeiro download do modelo.
 
-Decisão de stack em aberto (Tk já é dependência via indicador; alternativas: Qt/PySide,
-webview). A UI deve permanecer opcional — o app continua funcional só pelo tray.
+#### v1 — "Fundação"
+
+Princípio: provar a stack web, matar dor real de hoje e começar a capturar o flywheel —
+**sem misturar risco de ML**. Só entram telas cujo backend já existe. Ordem de construção:
+
+1. **Shell** — janela `pywebview`, sidebar, roteamento, abrir pelo menu do tray, barra de
+   status (`offline · device`, no lugar do "words remaining" deles). Valida a stack.
+2. **Configurações** — primeira tela real; exige um *store* persistente (`settings.json` em
+   `DATA_DIR`, já que `config.py` é const/env) + aplicar (hotkey a quente; device/modelo no
+   próximo start).
+3. **Histórico** — lê o que já é salvo (`dataset/metadata.jsonl` + áudio); porta de entrada
+   do flywheel.
+
+Fora do v1 (próximos marcos): **Polimento (LLM)** = v1.1 (maior diferencial, fase 1, mas
+maior risco de latência/qualidade PT-BR); **Dicionário/Snippets** (fase 4); **Painel de
+treino** (fase 5, substitui o terminal); **Onboarding**. Cortado de vez: Insights de
+vaidade (wpm, medidor, heatmap de streak) e toda a casca de assinatura/time/nuvem.
+
+Brief de design detalhado das três telas do v1 + **prompt pronto** para gerar os mockups
+(Claude design): [`docs/UI_DESIGN.md`](UI_DESIGN.md). Prints de referência da Wispr Flow em
+[`docs/inspiration/wispr-flow/`](inspiration/wispr-flow/).
