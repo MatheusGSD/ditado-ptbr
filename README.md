@@ -94,6 +94,10 @@ pip install -e .[build]
 python scripts/build.py          # → dist/WisprflowLocal/
 ```
 
+> O executável é **somente ditado**. O pipeline de treino adaptativo (sessão de leitura,
+> geração de frases, fine-tuning) requer instalação via `pip` + os comandos `wisprflow-*` —
+> esses itens não aparecem no menu da bandeja do `.exe`.
+
 ---
 
 ## Estrutura do projeto

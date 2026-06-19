@@ -189,13 +189,19 @@ class WisprApp:
     # --- Bandeja do sistema ---
 
     def _run_tray(self) -> None:
-        menu = pystray.Menu(
-            pystray.MenuItem("Sessão de Leitura", self._start_read_aloud),
-            pystray.MenuItem("Gerar Frases Adaptativas", self._start_generation),
-            pystray.MenuItem("Treinar Modelo", self._start_finetune),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Sair", self._quit),
-        )
+        items = []
+        # O pipeline de treino só está disponível no modo instalado via pip: o
+        # executável empacotado (frozen, console=False) é somente ditado — não
+        # embute as deps de treino nem tem console para sessões interativas.
+        if not getattr(sys, "frozen", False):
+            items += [
+                pystray.MenuItem("Sessão de Leitura", self._start_read_aloud),
+                pystray.MenuItem("Gerar Frases Adaptativas", self._start_generation),
+                pystray.MenuItem("Treinar Modelo", self._start_finetune),
+                pystray.Menu.SEPARATOR,
+            ]
+        items.append(pystray.MenuItem("Sair", self._quit))
+        menu = pystray.Menu(*items)
         self._icon = pystray.Icon(
             name="WisprLocal",
             icon=ICON_IDLE,

@@ -23,10 +23,13 @@ def open_terminal(argv: Sequence[str]) -> None:
     argv = list(argv)
 
     if sys.platform.startswith("win"):
-        # cmd /k mantém a janela aberta após o término do comando.
+        # cmd /k mantém a janela aberta após o término. Passamos a linha de comando
+        # como string ÚNICA (não lista) e a envolvemos em aspas: o cmd remove o par
+        # externo e preserva as aspas internas do caminho do programa. Sem isso,
+        # caminhos com espaço (ex.: C:\Program Files\...) quebram o parsing do cmd.
         command = subprocess.list2cmdline(argv)
         subprocess.Popen(
-            ["cmd", "/k", command],
+            f'cmd /k "{command}"',
             creationflags=subprocess.CREATE_NEW_CONSOLE,  # type: ignore[attr-defined]
         )
         return
@@ -39,15 +42,24 @@ def open_terminal(argv: Sequence[str]) -> None:
         subprocess.Popen(["osascript", "-e", script])
         return
 
-    # Linux: tenta os emuladores de terminal mais comuns.
+    # Linux: tenta os emuladores de terminal mais comuns. A forma de invocar o
+    # comando varia por emulador.
     inner = f"{shell_cmd}; exec ${{SHELL:-bash}}"  # mantém a janela aberta
     for term in _LINUX_TERMINALS:
-        if shutil.which(term):
-            if term == "gnome-terminal":
-                subprocess.Popen([term, "--", "bash", "-lc", inner])
-            else:
-                subprocess.Popen([term, "-e", f"bash -lc {shlex.quote(inner)}"])
-            return
+        if not shutil.which(term):
+            continue
+        if term in ("gnome-terminal", "x-terminal-emulator"):
+            # gnome-terminal moderno depreciou -e em favor de "--";
+            # x-terminal-emulator costuma ser symlink p/ gnome-terminal (Debian/Ubuntu).
+            cmd = [term, "--", "bash", "-lc", inner]
+        elif term == "xfce4-terminal":
+            # xfce4-terminal -e espera UMA string de shell pronta.
+            cmd = [term, "-e", f"bash -lc {shlex.quote(inner)}"]
+        else:
+            # xterm / konsole: -e recebe programa + args como tokens separados (execvp).
+            cmd = [term, "-e", "bash", "-lc", inner]
+        subprocess.Popen(cmd)
+        return
 
     # Fallback: roda sem terminal dedicado (saída pode se perder).
     subprocess.Popen(argv)

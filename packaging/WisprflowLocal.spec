@@ -10,6 +10,10 @@ Build (a partir da raiz do repositório, com o pacote instalado):
 O modelo (~1.5 GB) NÃO é embutido — é baixado no primeiro uso e cacheado pelo
 Hugging Face. Mantém-se o modo onedir (COLLECT): startup mais rápido que onefile
 e evita re-extrair o torch a cada execução.
+
+Escopo: o executável é SOMENTE DITADO. O pipeline de treino (read_aloud/finetune/
+adaptive_generator) não é empacotado — `app._run_tray` esconde esses itens da bandeja
+quando frozen, então não é preciso listar seus submódulos/deps em hiddenimports.
 """
 
 import os

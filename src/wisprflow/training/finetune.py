@@ -153,7 +153,11 @@ def run_finetune(epochs: int = 3, batch_size: int = 4):
     print("=" * 50 + "\n")
 
     device = config.get_device()
-    dtype = config.get_dtype(device)
+    # Treino em fp32; a precisão mista é controlada pelo Trainer via fp16=(cuda),
+    # que faz AMP sobre pesos fp32. Carregar pesos fp16 fora do caminho de AMP
+    # (como ocorreria em XPU, onde get_dtype retorna float16) causa instabilidade
+    # numérica no treino.
+    dtype = torch.float32
     adapter_dir = config.ADAPTER_DIR
 
     print(f"Dispositivo: {device}")
