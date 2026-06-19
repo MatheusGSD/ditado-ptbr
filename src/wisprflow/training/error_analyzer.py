@@ -1,13 +1,13 @@
 """Analisa erros de transcrição para identificar padrões problemáticos."""
 
+from __future__ import annotations
+
 import difflib
 import json
 from collections import defaultdict
 from pathlib import Path
 
-from jiwer import wer as compute_wer
-
-DATASET_DIR = Path(__file__).parent / "dataset"
+from .. import config
 
 
 def _word_level_errors(reference: str, hypothesis: str) -> list:
@@ -22,11 +22,12 @@ def _word_level_errors(reference: str, hypothesis: str) -> list:
     return errors
 
 
-def analyze_errors(dataset_dir: Path = DATASET_DIR) -> dict:
+def analyze_errors(dataset_dir: str | Path | None = None) -> dict:
+    """Lê metadata.jsonl e retorna análise de erros por palavra.
+
+    Considera apenas entradas com ``source='read_aloud'`` e ``ground_truth``.
     """
-    Lê metadata.jsonl e retorna análise de erros por palavra.
-    Considera apenas entradas com source='read_aloud' e ground_truth definido.
-    """
+    dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATA_DIR
     metadata_file = dataset_dir / "metadata.jsonl"
     if not metadata_file.exists():
         return {"words": {}, "summary": [], "entries_analyzed": 0}
@@ -79,7 +80,7 @@ def analyze_errors(dataset_dir: Path = DATASET_DIR) -> dict:
     }
 
 
-if __name__ == "__main__":
+def main() -> None:
     result = analyze_errors()
     print(f"Entradas analisadas: {result['entries_analyzed']}")
     if result["summary"]:
@@ -89,3 +90,7 @@ if __name__ == "__main__":
             print(f"  {word}: {s['errors']}/{s['total']} erros ({s['error_rate']:.0%})")
     else:
         print("Sem dados suficientes. Execute sessões de leitura guiada primeiro.")
+
+
+if __name__ == "__main__":
+    main()

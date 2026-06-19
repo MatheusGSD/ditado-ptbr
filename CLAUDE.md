@@ -4,87 +4,109 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Portuguese speech-to-text using `freds0/distil-whisper-large-v3-ptbr`. The main deliverable is `wisprflow_local.py` — a Windows background app that transcribes voice and injects text at the cursor, like Wisprflow. The repo also ships an adaptive training loop (collect → analyze errors → generate phrases → read aloud → fine-tune LoRA adapter). The legacy `transcribe.py` / `test_pipeline.py` / `mic_test.py` are reference implementations using the older wav2vec2 model.
+Cross-platform Portuguese speech-to-text using `freds0/distil-whisper-large-v3-ptbr`. The
+main deliverable is the `wisprflow` app — a background dictation tool (Windows/macOS/Linux)
+that transcribes voice and injects text at the cursor, like Wisprflow. The repo also ships
+an adaptive training loop (collect → analyze errors → generate phrases → read aloud →
+fine-tune LoRA adapter).
+
+The project is an installable Python package under `src/wisprflow/`.
 
 ## Running
 
-```powershell
-# Main app (requires Administrator on Windows for global hotkey)
-python wisprflow_local.py
+```bash
+pip install -e .[training,dev]   # editable install with training + dev extras
 
-# Transcribe a file
-python transcribe.py audio.wav
-python test_pipeline.py audio.wav
-
-# Interactive mic (ENTER to start/stop)
-python mic_test.py
+wisprflow              # main app (tray)  — or: python -m wisprflow
+wisprflow-read-aloud   # guided reading session (collect labeled audio)
+wisprflow-generate     # generate adaptive phrases (OpenRouter)
+wisprflow-train        # fine-tune LoRA adapter
+wisprflow-autostart    # install OS autostart (--remove to uninstall)
 ```
 
-## Setup
+`wisprflow` needs the keyboard hook permission: **Windows** run as Administrator; **macOS**
+grant Accessibility/Input Monitoring; **Linux** use X11.
 
-```powershell
-pip install -r requirements.txt
-```
+## Setup notes
 
-Adaptive phrase generation calls OpenRouter. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` (default `google/gemini-2.0-flash-001`). Without this, only the "Gerar Frases Adaptativas" menu item fails — the main transcription works without it.
+Adaptive phrase generation calls OpenRouter. Copy `.env.example` to `.env` and set
+`OPENROUTER_API_KEY` and `OPENROUTER_MODEL` (default `google/gemini-2.0-flash-001`). Without
+it, only `wisprflow-generate` (and the tray "Gerar Frases Adaptativas") fails — transcription
+works regardless.
 
-First run downloads ~1.5 GB model, cached by Hugging Face. All scripts set `HF_HUB_OFFLINE=1` before importing transformers to avoid rate-limit (429) errors on subsequent runs, with a fallback to online if cache is missing.
-
-To pre-download the model manually (recommended to avoid rate-limits):
-
-```powershell
-# Login first (one-time)
-huggingface-cli login
-
-# Download via Python (avoids CLI encoding issues on Windows)
-python -c "from huggingface_hub import snapshot_download; snapshot_download('freds0/distil-whisper-large-v3-ptbr')"
-```
+First run downloads ~1.5 GB model, cached by Hugging Face. `wisprflow.model` sets
+`HF_HUB_OFFLINE=1` before importing transformers to avoid rate-limit (429) errors, with a
+fallback to online if the cache is missing.
 
 ## Architecture
 
-### `wisprflow_local.py` — main app
+```
+src/wisprflow/
+├─ config.py        # MODEL_ID, SAMPLE_RATE, HOTKEY, thresholds, data paths,
+│                   #   get_device()/get_dtype()/get_device_name(). torch imported lazily.
+├─ model.py         # load_model(), transcribe(), warmup() — single shared source
+├─ app.py           # WisprApp (tray + hotkey + transcription worker) + main()
+├─ autostart.py     # OS autostart (schtasks / launchd / XDG)
+├─ platform/        # OS integration (detected via sys.platform; never imports stdlib `platform`)
+│  ├─ hotkey.py     # HotkeyListener (pynput) — push-to-talk
+│  ├─ clipboard.py  # paste_text() — clipboard + Ctrl/Cmd+V via pynput
+│  ├─ terminal.py   # open_terminal() — new terminal window per OS
+│  └─ logfile.py    # setup_logging() — redirect stdout/stderr when frozen
+└─ training/
+   ├─ data_collector.py   # DataCollector → dataset/metadata.jsonl + dataset/audio/*.wav
+   ├─ error_analyzer.py   # analyze_errors() — per-word error rates from read_aloud entries
+   ├─ adaptive_generator.py # generate_sentences() via OpenRouter; sentence queue helpers
+   ├─ read_aloud.py       # guided reading session (records labeled audio, computes WER)
+   └─ finetune.py         # LoRA/PEFT fine-tuning → dataset/adapter/ (auto-loaded next start)
+```
 
-Four-thread model:
+Detailed docs: `docs/ARCHITECTURE.md`, `docs/PLATFORMS.md`, `docs/CONTRIBUTING.md`,
+`docs/ROADMAP.md`.
+
+### Device selection
+
+`config.get_device()` picks CUDA → XPU (Intel Arc) → MPS (Apple) → CPU; force CPU with
+`WISPRFLOW_FORCE_CPU=1`. `get_dtype()` uses float16 on cuda/xpu, float32 on mps/cpu.
+
+### Transcription (Whisper)
+
+`wisprflow.model` uses `AutoProcessor` + `AutoModelForSpeechSeq2Seq` (Whisper). Inference via
+`model.generate(language="portuguese", task="transcribe")`. Generates text with punctuation
+and normal casing.
+
+### Threads (app)
 
 | Thread | Role |
 |---|---|
-| Main | `pystray` Win32 message loop (blocks) |
-| `keyboard` internal | Fires `_on_key_down` / `_on_key_up` callbacks |
-| `sounddevice` internal | Runs only during recording; appends frames via callback |
-| `TranscriptionWorker` (daemon) | Drains `queue.Queue` → transcribe → paste |
+| Main | `pystray` message loop (blocks) |
+| pynput Listener | Fires `_start_recording` / `_stop_recording` |
+| sounddevice | Runs only during recording; appends frames |
+| `TranscriptionWorker` (daemon) | Drains `queue.Queue` → transcribe → paste → save |
 
-Key constants at the top of the file: `HOTKEY` (default `"right ctrl"`), `MIN_DURATION_S`, `SILENCE_RMS`, `DEVICE` (auto-detects CUDA).
+Text injection: `platform.clipboard.paste_text()` saves the clipboard, copies, sends
+Ctrl+V (Cmd+V on macOS) via pynput, restores. Tray icons are in-memory PIL images. Tray
+menu launches training modules in a new terminal via `platform.terminal.open_terminal`.
 
-Text injection uses `pyperclip.copy()` + `keyboard.press_and_release("ctrl+v")`. The clipboard is saved before and restored after to avoid clobbering the user's clipboard.
+## Data paths
 
-Tray icons are PIL `Image` objects generated in-memory (no `.ico` files).
+`config` resolves `DATA_DIR` non-destructively: `$WISPRFLOW_DATA_DIR` → `./dataset` (if it
+exists in cwd) → OS user-data dir (`platformdirs`). Audio + metadata + LoRA adapter +
+sentence queue all live under it. If `dataset/adapter/adapter_config.json` exists at startup,
+a PEFT adapter is loaded on top of the base model.
 
-Tray menu launches three subprocesses in new `cmd /k` consoles: `read_aloud_session.py` (Sessão de Leitura), `finetune.py` (Treinar Modelo), and an in-thread call to `error_analyzer.analyze_errors` + `adaptive_generator.generate_sentences` (Gerar Frases Adaptativas).
+## Packaging
 
-Every successful transcription is logged to `dataset/` by `DataCollector` (`data_collector.py`). If `dataset/adapter/adapter_config.json` exists at startup, a PEFT LoRA adapter is loaded on top of the base model.
-
-#### Transcription (Whisper)
-
-`wisprflow_local.py` uses `AutoProcessor` + `AutoModelForSpeechSeq2Seq` (Whisper architecture). Inference via `model.generate()` — not CTC argmax. Model is loaded with `torch.float16` on CUDA, `float32` on CPU. Generates text with automatic punctuation and normal casing (unlike the old wav2vec2 which returned raw uppercase text).
-
-### Reference scripts
-
-- **`transcribe.py`** — loads `Wav2Vec2Processor` + `Wav2Vec2ForCTC` manually, reads audio with librosa, CTC argmax decode. Uses the old model (`jonatasgrosman/wav2vec2-large-xlsr-53-portuguese`).
-- **`test_pipeline.py`** — same via `transformers.pipeline("automatic-speech-recognition")`.
-- **`mic_test.py`** — ENTER-based interactive mic loop; same low-level transcription as `transcribe.py`.
-
-### Adaptive training pipeline
-
-- **`data_collector.py`** — appends each transcription (audio + text) to `dataset/` for later analysis/training.
-- **`error_analyzer.py`** — scans collected data and produces an error summary.
-- **`adaptive_generator.py`** — calls OpenRouter (Gemini Flash) with the error summary to produce target phrases for practice.
-- **`read_aloud_session.py`** — interactive console session that prompts the user to read generated phrases aloud, recording labeled audio.
-- **`finetune.py`** — fine-tunes a LoRA adapter on collected data; output goes to `dataset/adapter/` and is auto-loaded by the main app on next start.
+`packaging/WisprflowLocal.spec` + `scripts/build.py` build a standalone executable via
+PyInstaller (`pip install -e .[build]; python scripts/build.py`). onedir; model NOT bundled
+(downloaded on first use). `console=False` → logs go to a file via `platform.logfile`.
 
 ## Key Constraints
 
-- **Sample rate**: 16 kHz mono everywhere — required by both Wav2Vec2 and Whisper.
-- **No version pinning** in `requirements.txt`.
-- **`wisprflow_local.py` requires Administrator** on Windows for the `keyboard` global hook.
+- **Sample rate**: 16 kHz mono everywhere — required by Whisper.
+- **Dependencies** live in `pyproject.toml` (no version pinning). `requirements.txt` only
+  points to it. Core = dictation app; `training`/`dev`/`build` are extras.
+- **OS-specific code** stays in `wisprflow/platform/`.
+- **Lazy heavy imports**: `torch` (in `config`/`model`) and `pynput` (in `platform`) are
+  imported inside functions so module import stays cheap and CI/headless-safe.
 - All user-facing strings are in PT-BR.
-- `WisprflowLocal.spec` builds a standalone `.exe` via PyInstaller. `install_autostart.py` and `launch_wisprflow.bat` set up Windows auto-start.
+- Tests cover pure logic only — no model download, no audio devices.

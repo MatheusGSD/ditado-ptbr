@@ -1,16 +1,17 @@
 """Gera frases adaptativas usando Gemini Flash via OpenRouter."""
 
+from __future__ import annotations
+
 import json
 import os
-from pathlib import Path
 
 from dotenv import load_dotenv
-from openai import OpenAI
+
+from .. import config
 
 load_dotenv()
 
-DATASET_DIR = Path(__file__).parent / "dataset"
-SENTENCES_FILE = DATASET_DIR / "sentences_queue.json"
+SENTENCES_FILE = config.SENTENCES_FILE
 
 # Verifique modelos disponíveis em https://openrouter.ai/models?q=gemini+flash
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemini-2.0-flash-001")
@@ -31,10 +32,9 @@ def generate_sentences(problematic_words: list, n: int = 20) -> list:
             "Crie um arquivo .env com: OPENROUTER_API_KEY=sua_chave"
         )
 
-    client = OpenAI(
-        base_url="https://openrouter.ai/api/v1",
-        api_key=api_key,
-    )
+    from openai import OpenAI
+
+    client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=api_key)
 
     words_str = ", ".join(problematic_words[:20])
     prompt = (
@@ -61,7 +61,7 @@ def generate_sentences(problematic_words: list, n: int = 20) -> list:
     sentences = [line.strip() for line in raw.splitlines() if line.strip()]
 
     # Adiciona à fila existente
-    DATASET_DIR.mkdir(parents=True, exist_ok=True)
+    SENTENCES_FILE.parent.mkdir(parents=True, exist_ok=True)
     existing = _load_queue()
     existing.extend(sentences)
     _save_queue(existing)
@@ -78,6 +78,7 @@ def _load_queue() -> list:
 
 
 def _save_queue(sentences: list) -> None:
+    SENTENCES_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(SENTENCES_FILE, "w", encoding="utf-8") as f:
         json.dump(sentences, f, ensure_ascii=False, indent=2)
 
@@ -94,8 +95,9 @@ def queue_size() -> int:
     return len(_load_queue())
 
 
-if __name__ == "__main__":
-    from error_analyzer import analyze_errors
+def main() -> None:
+    from .error_analyzer import analyze_errors
+
     result = analyze_errors()
     if result["summary"]:
         print(f"Palavras problemáticas: {result['summary'][:10]}")
@@ -104,3 +106,7 @@ if __name__ == "__main__":
             print(f"  • {s}")
     else:
         print("Sem dados de erro suficientes. Execute uma sessão de leitura primeiro.")
+
+
+if __name__ == "__main__":
+    main()

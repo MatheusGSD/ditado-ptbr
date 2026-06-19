@@ -1,0 +1,28 @@
+"""Camada de integração com o sistema operacional.
+
+Isola tudo que é específico de plataforma — atalho global, colar texto, abrir
+terminal e arquivo de log — atrás de uma API única. O SO é detectado por
+``sys.platform`` (este pacote nunca importa o módulo stdlib ``platform``, então
+não há conflito de nomes).
+"""
+
+import sys
+
+from .clipboard import paste_text
+from .hotkey import HotkeyListener
+from .logfile import setup_logging
+from .terminal import open_terminal
+
+IS_WINDOWS = sys.platform.startswith("win")
+IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
+__all__ = [
+    "IS_WINDOWS",
+    "IS_MACOS",
+    "IS_LINUX",
+    "paste_text",
+    "HotkeyListener",
+    "open_terminal",
+    "setup_logging",
+]

@@ -1,18 +1,20 @@
-"""Sessão de leitura guiada para coleta de dados de treinamento adaptativo."""
+"""Sessão de leitura guiada para coleta de dados de treinamento adaptativo.
 
-import os
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
+Mostra frases para o usuário ler em voz alta, grava cada leitura, transcreve e
+compara com o texto-alvo (WER). Ao final, gera frases adaptativas focadas nas
+palavras com mais erro.
+"""
 
-from pathlib import Path
+from __future__ import annotations
 
 import numpy as np
 import sounddevice as sd
-import torch
 from jiwer import wer as compute_wer
-from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
-from adaptive_generator import pop_sentences, queue_size
-from data_collector import DataCollector
+from .. import config
+from ..model import load_model, transcribe
+from .adaptive_generator import pop_sentences, queue_size
+from .data_collector import DataCollector
 
 # ---------------------------------------------------------------------------
 # Corpus padrão — cobre fonemas comuns e variações dialetais do PT-BR
@@ -46,59 +48,13 @@ DEFAULT_CORPUS = [
     "Comprei um presente especial para o meu sobrinho.",
 ]
 
-SAMPLE_RATE = 16_000
-MODEL_ID = "freds0/distil-whisper-large-v3-ptbr"
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-ADAPTER_PATH = Path(__file__).parent / "dataset" / "adapter"
 MIN_SENTENCES_FOR_ANALYSIS = 5
-
-
-# ---------------------------------------------------------------------------
-# Modelo
-# ---------------------------------------------------------------------------
-
-def _load_model():
-    print("Carregando modelo...", flush=True)
-    _dtype = torch.float16 if DEVICE == "cuda" else torch.float32
-    try:
-        processor = AutoProcessor.from_pretrained(MODEL_ID)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(MODEL_ID, torch_dtype=_dtype)
-    except Exception:
-        os.environ["HF_HUB_OFFLINE"] = "0"
-        print("Cache não encontrado, baixando modelo...", flush=True)
-        processor = AutoProcessor.from_pretrained(MODEL_ID)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(MODEL_ID, torch_dtype=_dtype)
-
-    model.eval()
-    model = model.to(DEVICE)
-
-    if (ADAPTER_PATH / "adapter_config.json").exists():
-        try:
-            from peft import PeftModel
-            model = PeftModel.from_pretrained(model, str(ADAPTER_PATH))
-            print("Adapter pessoal carregado.", flush=True)
-        except Exception as e:
-            print(f"Adapter encontrado mas falhou ao carregar: {e}", flush=True)
-
-    return processor, model
-
-
-def _transcribe(audio: np.ndarray, processor, model) -> str:
-    inputs = processor(audio, sampling_rate=SAMPLE_RATE, return_tensors="pt")
-    features = inputs.input_features.to(DEVICE, dtype=model.dtype)
-    with torch.no_grad():
-        ids = model.generate(
-            features,
-            forced_decoder_ids=None,
-            language="portuguese",
-            task="transcribe",
-        )
-    return processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
 
 
 # ---------------------------------------------------------------------------
 # Gravação
 # ---------------------------------------------------------------------------
+
 
 def _record_until_enter() -> np.ndarray:
     """Grava em background até o usuário pressionar ENTER."""
@@ -108,7 +64,7 @@ def _record_until_enter() -> np.ndarray:
         frames.append(indata.copy())
 
     stream = sd.InputStream(
-        samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=_cb
+        samplerate=config.SAMPLE_RATE, channels=1, dtype="float32", callback=_cb
     )
     stream.start()
     input()
@@ -124,7 +80,8 @@ def _record_until_enter() -> np.ndarray:
 # Sessão
 # ---------------------------------------------------------------------------
 
-def run_session():
+
+def run_session() -> None:
     print("\n" + "=" * 55)
     print("  Sessão de Leitura Guiada — Wisprflow Adaptativo")
     print("=" * 55 + "\n")
@@ -138,7 +95,7 @@ def run_session():
         sentences = DEFAULT_CORPUS
         print("Usando corpus padrão. Após a sessão, frases personalizadas serão geradas.\n")
 
-    processor, model = _load_model()
+    processor, model, device = load_model()
     collector = DataCollector()
     results = []
 
@@ -151,17 +108,17 @@ def run_session():
 
         audio = _record_until_enter()
 
-        if len(audio) < SAMPLE_RATE * 0.5:
+        if len(audio) < config.SAMPLE_RATE * 0.5:
             print("  Gravação muito curta, pulando.\n")
             continue
 
         print("  Transcrevendo...", end=" ", flush=True)
-        transcription = _transcribe(audio, processor, model)
+        transcription = transcribe(audio, processor, model, device) or ""
         error_rate = compute_wer(sentence.lower(), transcription.lower())
 
         print("pronto.")
-        print(f"  Transcrito:   \"{transcription}\"")
-        print(f"  Ground truth: \"{sentence}\"")
+        print(f'  Transcrito:   "{transcription}"')
+        print(f'  Ground truth: "{sentence}"')
 
         if error_rate == 0.0:
             print("  WER: 0% ✓\n")
@@ -187,17 +144,20 @@ def run_session():
     print("-" * 45)
     print(f"Frases gravadas nesta sessão: {len(results)}")
     print(f"WER médio: {avg_wer:.1%}")
-    print(f"Total no dataset: {counts['total']} registros "
-          f"({counts['read_aloud']} leitura, {counts['free']} uso livre)\n")
+    print(
+        f"Total no dataset: {counts['total']} registros "
+        f"({counts['read_aloud']} leitura, {counts['free']} uso livre)\n"
+    )
 
     if len(results) >= MIN_SENTENCES_FOR_ANALYSIS:
-        _post_session(avg_wer)
+        _post_session()
 
 
-def _post_session(avg_wer: float):
+def _post_session() -> None:
     """Análise de erros e geração adaptativa ao final da sessão."""
     try:
-        from error_analyzer import analyze_errors
+        from .error_analyzer import analyze_errors
+
         result = analyze_errors()
 
         if not result["summary"]:
@@ -208,19 +168,24 @@ def _post_session(avg_wer: float):
         print(f"Palavras mais problemáticas: {', '.join(top)}")
 
         try:
-            from adaptive_generator import generate_sentences
+            from .adaptive_generator import generate_sentences
+
             print("Gerando frases adaptativas via Gemini Flash...", flush=True)
             sentences = generate_sentences(result["summary"])
             print(f"{len(sentences)} frases prontas para a próxima sessão.")
-        except ValueError as e:
-            print(f"\nAviso: {e}")
+        except ValueError as exc:
+            print(f"\nAviso: {exc}")
             print("Dica: crie um arquivo .env com OPENROUTER_API_KEY=sua_chave")
-        except Exception as e:
-            print(f"Erro ao gerar frases: {e}")
+        except Exception as exc:
+            print(f"Erro ao gerar frases: {exc}")
 
-    except Exception as e:
-        print(f"Erro na análise pós-sessão: {e}")
+    except Exception as exc:
+        print(f"Erro na análise pós-sessão: {exc}")
+
+
+def main() -> None:
+    run_session()
 
 
 if __name__ == "__main__":
-    run_session()
+    main()

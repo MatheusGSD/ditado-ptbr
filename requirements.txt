@@ -1,16 +1,7 @@
-torch
-torchaudio
-transformers
-datasets
-librosa
-soundfile
-sounddevice
-keyboard
-pystray
-Pillow
-# fine-tuning adaptativo
-peft
-accelerate
-jiwer
-openai
-python-dotenv
+# O pyproject.toml é a fonte da verdade das dependências.
+# Para desenvolvimento, instale o pacote em modo editável com os extras:
+#
+#   pip install -e .[training,dev]
+#
+# (o app de ditado sozinho precisa só de `pip install -e .`)
+-e .[training]

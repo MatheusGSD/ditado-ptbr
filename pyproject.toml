@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wisprflow-ptbr"
+version = "0.2.0"
+description = "Ditado por voz multiplataforma em PT-BR com distil-whisper-large-v3-ptbr"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "MatheusGSD" }]
+keywords = ["speech-to-text", "whisper", "portuguese", "dictation", "asr"]
+
+# Núcleo do app de ditado (transcrição + bandeja + atalho global).
+dependencies = [
+    "torch",
+    "transformers",
+    "numpy",
+    "sounddevice",
+    "soundfile",
+    "pynput",
+    "pystray",
+    "Pillow",
+    "pyperclip",
+    "platformdirs",
+]
+
+[project.optional-dependencies]
+# Pipeline de treino adaptativo (coleta → análise → geração → fine-tuning).
+training = ["datasets", "librosa", "peft", "accelerate", "jiwer", "openai", "python-dotenv"]
+# Ferramentas de desenvolvimento.
+dev = ["pytest", "ruff"]
+# Empacotamento em executável.
+build = ["pyinstaller"]
+
+[project.scripts]
+wisprflow = "wisprflow.app:main"
+wisprflow-read-aloud = "wisprflow.training.read_aloud:main"
+wisprflow-generate = "wisprflow.training.adaptive_generator:main"
+wisprflow-train = "wisprflow.training.finetune:main"
+wisprflow-autostart = "wisprflow.autostart:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# E501 (comprimento de linha) é tratado pelo formatador; strings longas em PT-BR
+# não devem quebrar o lint.
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

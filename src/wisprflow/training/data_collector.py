@@ -1,5 +1,7 @@
 """Coleta e armazena pares (áudio, transcrição) para fine-tuning adaptativo."""
 
+from __future__ import annotations
+
 import json
 import time
 from pathlib import Path
@@ -7,12 +9,12 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-DATASET_DIR = Path(__file__).parent / "dataset"
+from .. import config
 
 
 class DataCollector:
-    def __init__(self, dataset_dir: Path = DATASET_DIR):
-        self.dataset_dir = Path(dataset_dir)
+    def __init__(self, dataset_dir: str | Path | None = None):
+        self.dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATA_DIR
         self.audio_dir = self.dataset_dir / "audio"
         self.metadata_file = self.dataset_dir / "metadata.jsonl"
         self.audio_dir.mkdir(parents=True, exist_ok=True)
@@ -21,10 +23,10 @@ class DataCollector:
         self,
         audio: np.ndarray,
         text: str,
-        source: str = "free",       # "free" | "read_aloud"
-        ground_truth: str = None,   # apenas em read_aloud
-        wer: float = None,
-        sample_rate: int = 16_000,
+        source: str = "free",  # "free" | "read_aloud"
+        ground_truth: str | None = None,  # apenas em read_aloud
+        wer: float | None = None,
+        sample_rate: int = config.SAMPLE_RATE,
     ) -> str:
         """Salva par (áudio, texto) e retorna o ID do registro."""
         entry_id = f"{int(time.time() * 1000)}"

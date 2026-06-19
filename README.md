@@ -1,54 +1,123 @@
-# wisprflow-ptbr
+# Wisprflow PT-BR
 
-Experimentos de transcrição de voz em português usando o modelo [wav2vec2-large-xlsr-53-portuguese](https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-portuguese), com um clone local do Wisprflow para Windows.
+Ditado por voz em **português** com o modelo
+[`freds0/distil-whisper-large-v3-ptbr`](https://huggingface.co/freds0/distil-whisper-large-v3-ptbr).
+Funciona em **qualquer aplicativo**: segure uma tecla para gravar, solte para transcrever
+e o texto é colado onde o cursor estiver — um clone local do Wisprflow.
 
-## Wisprflow Local (`wisprflow_local.py`)
-
-App de ditado por voz para Windows. Funciona em qualquer aplicativo — segure uma tecla para gravar, solte para transcrever e colar o texto onde o cursor estiver.
-
-### Requisitos
-
-- Windows 10/11
-- Python 3.11+
-- GPU NVIDIA recomendada (funciona em CPU, mais lento)
-- PowerShell ou terminal **como Administrador** (necessário para hook global de teclado)
-
-### Instalação
-
-```powershell
-pip install -r requirements.txt
-```
-
-Na primeira execução, o modelo (~1,3 GB) é baixado automaticamente e cacheado pelo Hugging Face.
-
-### Uso
-
-```powershell
-# Execute como Administrador
-python wisprflow_local.py
-```
-
-1. Ícone cinza aparece na bandeja do sistema (verifique o overflow `^` perto do relógio)
-2. **Segure `Right Ctrl`** → ícone fica vermelho, microfone ativa
-3. Fale em português
-4. **Solte `Right Ctrl`** → transcrição (~0,4s com GPU) e o texto é colado automaticamente
-
-Para fechar: clique direito no ícone → **Sair**.
-
-Para trocar a tecla, edite a constante `HOTKEY` no topo do arquivo (nomes aceitos pelo [keyboard](https://github.com/boppreh/keyboard#keyboard.on_press_key)).
+Roda em **Windows, macOS e Linux**, em **GPU** (NVIDIA/CUDA, Intel Arc/XPU, Apple/MPS) ou
+**CPU** (mais lento). Inclui um pipeline de treino adaptativo que aprende com seus erros.
 
 ---
 
-## Scripts de referência
+## Requisitos
 
-| Script | Descrição |
-|---|---|
-| `transcribe.py` | Transcreve um arquivo `.wav` direto pelo terminal |
-| `test_pipeline.py` | O mesmo usando a API de alto nível do `transformers` |
-| `mic_test.py` | Gravação interativa pelo microfone (ENTER para iniciar/parar) |
+- Python 3.10+
+- Microfone
+- GPU recomendada (funciona em CPU, porém mais lento)
+- Permissões por SO (ver [Plataformas](docs/PLATFORMS.md)):
+  - **Windows**: rode como Administrador (hook global de teclado)
+  - **macOS**: conceda Acessibilidade/Input Monitoring ao terminal/app
+  - **Linux**: X11 (Wayland tem suporte limitado) + `xclip`/`xsel` para o clipboard
 
-```powershell
-python transcribe.py audio.wav
-python test_pipeline.py audio.wav
-python mic_test.py
+## Instalação
+
+```bash
+# clone e entre na pasta, então:
+pip install -e .              # só o app de ditado
+pip install -e .[training]    # + pipeline de treino adaptativo
+pip install -e .[training,dev]  # + ferramentas de desenvolvimento (ruff, pytest)
 ```
+
+Na primeira execução, o modelo (~1,5 GB) é baixado automaticamente e cacheado pelo
+Hugging Face. Para pré-baixar e evitar rate-limits:
+
+```bash
+huggingface-cli login   # uma vez
+python -c "from huggingface_hub import snapshot_download; snapshot_download('freds0/distil-whisper-large-v3-ptbr')"
+```
+
+## Uso
+
+```bash
+wisprflow        # inicia o app (bandeja do sistema)
+# equivalente: python -m wisprflow
+```
+
+1. Um ícone cinza aparece na bandeja do sistema.
+2. **Segure `Right Ctrl`** → o ícone fica vermelho e o microfone ativa.
+3. Fale em português.
+4. **Solte `Right Ctrl`** → o texto é transcrito e colado automaticamente.
+
+Para sair: clique com o botão direito no ícone → **Sair**.
+
+Para trocar a tecla, defina a variável de ambiente `WISPRFLOW_HOTKEY` (ex.: `right shift`,
+`f9`, `ctrl`) — veja os nomes aceitos em `src/wisprflow/platform/hotkey.py`.
+
+### Forçar CPU
+
+```bash
+WISPRFLOW_FORCE_CPU=1 wisprflow     # macOS/Linux
+set WISPRFLOW_FORCE_CPU=1 && wisprflow   # Windows (cmd)
+```
+
+### Iniciar junto com o sistema
+
+```bash
+wisprflow-autostart            # instala (schtasks/launchd/XDG conforme o SO)
+wisprflow-autostart --remove   # remove
+```
+
+---
+
+## Treino adaptativo
+
+O app salva cada transcrição em `dataset/` e pode aprender com seus erros recorrentes:
+
+```bash
+wisprflow-read-aloud   # sessão de leitura guiada (coleta áudio rotulado)
+wisprflow-generate     # gera frases focadas nas palavras que você mais erra (OpenRouter)
+wisprflow-train        # fine-tuning de um adapter LoRA; recarregado no próximo start
+```
+
+A geração de frases usa OpenRouter (Gemini Flash). Copie `.env.example` para `.env` e
+defina `OPENROUTER_API_KEY`. Sem isso, apenas a geração falha — o ditado funciona normal.
+
+Os comandos acima também estão acessíveis pelo menu da bandeja.
+
+---
+
+## Empacotar como executável
+
+```bash
+pip install -e .[build]
+python scripts/build.py          # → dist/WisprflowLocal/
+```
+
+---
+
+## Estrutura do projeto
+
+```
+src/wisprflow/
+├─ config.py        # constantes, paths e seleção de dispositivo (CUDA/XPU/MPS/CPU)
+├─ model.py         # carregamento + transcrição do Whisper (compartilhado)
+├─ app.py           # WisprApp: bandeja + atalho + worker de transcrição
+├─ autostart.py     # autostart por SO
+├─ platform/        # integração com o SO: hotkey, clipboard, terminal, log
+└─ training/        # coleta, análise de erros, geração de frases, leitura, fine-tuning
+```
+
+Mais detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Variáveis de ambiente úteis: `WISPRFLOW_HOTKEY`, `WISPRFLOW_FORCE_CPU`,
+`WISPRFLOW_DATA_DIR`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
+
+## Desenvolvimento
+
+```bash
+pip install -e .[training,dev]
+ruff check . && ruff format --check .
+pytest
+```
+
+Veja [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
