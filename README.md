@@ -45,9 +45,10 @@ wisprflow        # inicia o app (bandeja do sistema)
 ```
 
 1. Um ícone cinza aparece na bandeja do sistema.
-2. **Segure `Right Ctrl`** → o ícone fica vermelho e o microfone ativa.
+2. **Segure `Right Ctrl`** → o ícone fica vermelho, uma barra **● ouvindo** aparece no rodapé
+   e o microfone ativa.
 3. Fale em português.
-4. **Solte `Right Ctrl`** → o texto é transcrito e colado automaticamente.
+4. **Solte `Right Ctrl`** → a barra some e o texto é transcrito e colado automaticamente.
 
 Para sair: clique com o botão direito no ícone → **Sair**.
 

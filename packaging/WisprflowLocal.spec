@@ -34,6 +34,7 @@ hiddenimports = [
     "pynput",
     "pynput.keyboard",
     "platformdirs",
+    "tkinter",  # overlay "● ouvindo" (importado lazy em platform/indicator.py)
     "wisprflow",
     "wisprflow.app",
     "wisprflow.config",
@@ -41,6 +42,7 @@ hiddenimports = [
     "wisprflow.platform",
     "wisprflow.platform.clipboard",
     "wisprflow.platform.hotkey",
+    "wisprflow.platform.indicator",
     "wisprflow.platform.terminal",
     "wisprflow.platform.logfile",
     "wisprflow.training.data_collector",

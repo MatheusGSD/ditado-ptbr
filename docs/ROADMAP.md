@@ -9,22 +9,13 @@
   `scripts/build.py` (onedir, modelo baixado no primeiro uso, `console=False` com log em
   arquivo via `platform.logfile`).
 - **Testes + CI + ferramental** (ruff, pytest, GitHub Actions nos 3 SOs).
+- **Indicador visual "● ouvindo"** (`src/wisprflow/platform/indicator.py`): overlay Tk
+  sem bordas, topmost, semitransparente e pulsante, exibido durante a gravação. Tk roda em
+  thread dedicada; `show`/`hide`/`stop` setam flags conciliadas por um poll (thread-safe).
+  Integrado em `WisprApp._start_recording`/`_stop_recording`/`_quit`. Best-effort: sem
+  Tk/display vira no-op.
 
 ## Próximos passos
-
-### Indicador visual de gravação (overlay "● ouvindo")
-
-Janela pequena, sem bordas, `topmost`, semitransparente, exibida só durante a gravação —
-estilo Wisprflow. Mostrada/oculta em `WisprApp._start_recording` / `_stop_recording`
-(`src/wisprflow/app.py`).
-
-- Novo módulo `src/wisprflow/platform/indicator.py` com classe `RecordingIndicator`
-  rodando Tk em thread própria (Tk é multiplataforma e vem na stdlib).
-- Janela ~120×40 px, fundo vermelho-escuro, texto "● ouvindo", ponto pulsante
-  (`after(500, ...)`), `overrideredirect(True)`, `-alpha 0.85`, inferior-central.
-- API thread-safe: `show()`, `hide()`, `stop()` (via `after(0, ...)`).
-- Integração: `_indicator.show()`/`.hide()` junto da troca de ícone da bandeja, e
-  `.stop()` no `_quit`. Esconder também em erro no worker.
 
 ### Ícone do executável
 

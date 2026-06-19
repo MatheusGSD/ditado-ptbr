@@ -34,6 +34,12 @@ Isola tudo que é específico de SO atrás de uma API única. A detecção é po
 | `clipboard` | `paste_text` | Ctrl+V | Cmd+V | Ctrl+V (xclip/xsel) |
 | `terminal` | `open_terminal` | `cmd /k` | AppleScript/Terminal | emulador detectado |
 | `logfile` | `setup_logging` | %LOCALAPPDATA% | ~/Library/Logs | XDG state |
+| `indicator` | `RecordingIndicator` | Tk overlay | Tk (instável fora da main thread) | Tk (X11) |
+
+O `RecordingIndicator` (overlay "● ouvindo") roda o Tk numa thread dedicada; `show`/`hide`/
+`stop` só setam flags e a thread do Tk concilia o estado/anima num poll — assim só ela toca
+em widgets. É best-effort: sem Tk/display vira no-op e o ditado segue (a bandeja ainda
+sinaliza a gravação).
 
 As libs pesadas (`pynput`) são importadas lazy, para que importar os módulos não exija um
 servidor gráfico (importante em CI headless e ao rodar `python -m`).

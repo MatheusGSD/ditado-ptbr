@@ -51,6 +51,7 @@ src/wisprflow/
 │  ├─ hotkey.py     # HotkeyListener (pynput) — push-to-talk
 │  ├─ clipboard.py  # paste_text() — clipboard + Ctrl/Cmd+V via pynput
 │  ├─ terminal.py   # open_terminal() — new terminal window per OS
+│  ├─ indicator.py  # RecordingIndicator — Tk "● ouvindo" overlay (own thread, best-effort)
 │  └─ logfile.py    # setup_logging() — redirect stdout/stderr when frozen
 └─ training/
    ├─ data_collector.py   # DataCollector → dataset/metadata.jsonl + dataset/audio/*.wav

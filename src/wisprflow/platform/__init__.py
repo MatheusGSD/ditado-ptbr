@@ -10,6 +10,7 @@ import sys
 
 from .clipboard import paste_text
 from .hotkey import HotkeyListener
+from .indicator import RecordingIndicator
 from .logfile import setup_logging
 from .terminal import open_terminal
 
@@ -23,6 +24,7 @@ __all__ = [
     "IS_LINUX",
     "paste_text",
     "HotkeyListener",
+    "RecordingIndicator",
     "open_terminal",
     "setup_logging",
 ]

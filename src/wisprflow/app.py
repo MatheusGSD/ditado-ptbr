@@ -31,7 +31,13 @@ from PIL import Image
 
 from . import config
 from .model import load_model, transcribe, warmup
-from .platform import HotkeyListener, open_terminal, paste_text, setup_logging
+from .platform import (
+    HotkeyListener,
+    RecordingIndicator,
+    open_terminal,
+    paste_text,
+    setup_logging,
+)
 from .training.data_collector import DataCollector
 
 # ---------------------------------------------------------------------------
@@ -97,12 +103,14 @@ class WisprApp:
         self._device = None
         self._icon = None
         self._hotkey: HotkeyListener | None = None
+        self._indicator = RecordingIndicator()
         self._collector = DataCollector()
 
     def run(self) -> None:
         self._load_model()
         self._start_worker()
         self._register_hotkey()
+        self._indicator.start()
         self._run_tray()  # bloqueia a thread principal
 
     # --- Carregamento do modelo ---
@@ -169,6 +177,7 @@ class WisprApp:
             return
         self._recording = True
         self._recorder.start()
+        self._indicator.show()
         if self._icon:
             self._icon.icon = ICON_RECORDING
             self._set_title("gravando...")
@@ -178,6 +187,7 @@ class WisprApp:
             return
         self._recording = False
         audio = self._recorder.stop()
+        self._indicator.hide()
         if self._icon:
             self._icon.icon = ICON_IDLE
             self._set_title("transcrevendo...")
@@ -213,6 +223,7 @@ class WisprApp:
     def _quit(self, icon, item) -> None:
         if self._hotkey:
             self._hotkey.stop()
+        self._indicator.stop()
         icon.stop()
 
     def _set_title(self, msg: str) -> None:
