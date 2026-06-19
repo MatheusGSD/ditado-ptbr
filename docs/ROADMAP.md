@@ -27,3 +27,45 @@ Gerar `packaging/icon.ico` (e `.icns` no macOS) a partir do PIL (microfone simpl
 - macOS: gerar `.app` (`BUNDLE`) com `Info.plist` declarando uso de microfone e
   acessibilidade; assinatura/notarização para distribuição.
 - Linux: AppImage ou pacote `.deb` (opcional).
+
+## Comparação com a Wispr Flow (wisprflow.ai)
+
+Referência de mercado. A comparação abaixo orienta o que priorizar.
+
+### Onde já temos paridade (ou vamos além)
+
+- **Ditado por voz com injeção no cursor** — push-to-talk + colar via Ctrl/Cmd+V.
+- **Pontuação e capitalização automáticas** — o Whisper já gera texto pontuado.
+- **Multiplataforma desktop** (Windows/macOS/Linux).
+- **Indicador visual de gravação** ("● ouvindo").
+- **Aprendizado adaptativo** — vamos *além* deles: pipeline de fine-tuning LoRA
+  (coletar → analisar erros → gerar frases → ler em voz alta → treinar). A Wispr não
+  expõe treino do modelo ao usuário.
+- **Privacidade / execução local** — roda 100% offline após baixar o modelo; a Wispr é
+  cloud-only.
+
+### Lacunas (o que eles fazem e nós não)
+
+| Recurso | Wispr Flow | Nós | Prioridade |
+|---|---|---|---|
+| **AI auto-edits** (limpar hesitações, reescrever fala em texto polido) | ✅ diferencial central | ❌ transcrição literal | **Alta** |
+| **Comandos de voz** ("novo parágrafo", "apaga isso", "deixa formal") | ✅ | ❌ | Média |
+| **Snippets / atalhos de voz** (frases-modelo por palavra-chave) | ✅ | ❌ | Média |
+| **Dicionário pessoal automático** (nomes próprios, jargão) | ✅ aprende sozinho | ⚠️ só via fine-tuning manual | Média |
+| **Adaptação de tom** (formal/casual conforme contexto) | ✅ | ❌ | Baixa |
+| **Consciência de contexto** (sabe se é Slack, e-mail, código) | ✅ | ❌ | Baixa |
+| **100+ idiomas com troca automática** | ✅ | ❌ só PT-BR | Baixa (fora do escopo) |
+| **Mobile** (iOS/Android) | ✅ | ❌ só desktop | Baixa |
+| **Compliance** (HIPAA, SOC 2) | ✅ | ❌ (irrelevante p/ local) | N/A |
+
+### Maior alavanca: pós-processamento por LLM
+
+O diferencial da Wispr **não é o reconhecimento de fala** — é o que vem **depois**: a
+transcrição crua passa por um LLM que remove hesitações ("é...", "tipo..."), corrige
+gramática e reformata. "ãã então manda pro joão que a reunião foi cancelada" vira
+"Avise o João que a reunião foi cancelada."
+
+Já temos a peça: `training/adaptive_generator.py` fala com OpenRouter. Dá para reaproveitar
+essa integração e inserir uma etapa opcional de **polimento** entre `model.transcribe()` e
+`platform.clipboard.paste_text()` em `app.py`. Provavelmente o recurso de maior impacto e
+menor esforço a adicionar. Deve ser opcional/desligável para preservar o modo 100% offline.
