@@ -26,6 +26,7 @@ class DataCollector:
         source: str = "free",  # "free" | "read_aloud"
         ground_truth: str | None = None,  # apenas em read_aloud
         wer: float | None = None,
+        polished: str | None = None,  # saída do polimento por LLM (flywheel)
         sample_rate: int = config.SAMPLE_RATE,
     ) -> str:
         """Salva par (áudio, texto) e retorna o ID do registro."""
@@ -45,6 +46,10 @@ class DataCollector:
             meta["ground_truth"] = ground_truth
         if wer is not None:
             meta["wer"] = wer
+        # Texto polido pelo LLM (par áudio→polido para destilação futura). NÃO é
+        # ground_truth (não-verificado por humano), só captura — ver training/selection.py.
+        if polished is not None:
+            meta["polished"] = polished
 
         with open(self.metadata_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(meta, ensure_ascii=False) + "\n")

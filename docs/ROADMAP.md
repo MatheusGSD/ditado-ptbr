@@ -27,26 +27,46 @@
   incluindo a correção do **AltGr**: em teclados ABNT2/PT-BR a tecla física "Alt direito" é
   reportada como `alt_gr` (não `alt_r`), então `platform/hotkey.py` agora casa **as duas** para
   `"right alt"` (e para o `"alt"` genérico). Regressão coberta em `tests/test_hotkey.py`.
+- **Ícone do app (glifo de microfone)** — `src/wisprflow/icon.py` é a **fonte única**:
+  `mic_image()` desenha um microfone branco sobre ladrilho arredondado (RGBA, supersampling),
+  e `write_ico()`/`write_icns()` exportam multi-resolução. A bandeja deixou de usar o quadrado
+  cinza (`app.py` → `mic_image(64, ...)`, azul aguardando / vermelho gravando) e o `.spec` gera
+  `packaging/icon.ico` no build (best-effort) e o passa em `icon=` ao `EXE`.
+- **Launcher (nível cru)** — `src/wisprflow/launcher.py` + entry point `wisprflow-launcher`
+  (`--remove`). No **Windows** cria um `.lnk` na Área de Trabalho + Menu Iniciar apontando para
+  `pythonw -m wisprflow` (sem console), com a flag *executar como administrador* gravada direto
+  nos bytes do `.lnk` (bit `RunAsUser`); usa `GetFolderPath` (respeita a redireção do OneDrive)
+  e o ícone por-usuário. macOS (`.command`) e Linux (`.desktop`, via `XDG_DESKTOP_DIR`) são
+  *best-effort*. Validado de ponta a ponta no Windows (COM `WScript.Shell` + patch + releitura);
+  testes em `tests/test_icon.py` + `tests/test_launcher.py`.
+- **Polimento por LLM (fase 1 / v1.1)** — `src/wisprflow/polish.py` (cliente OpenRouter via
+  `urllib` da stdlib, **sem** SDK) limpa a transcrição entre `transcribe()` e a colagem:
+  `app._maybe_polish` lê settings fresca, e se ligado + com chave publica status `polindo` e
+  chama o LLM; **default OFF** (preserva o modo offline) e **fallback ao texto cru** em qualquer
+  falha (sem chave/timeout/HTTP/JSON). Config na janela (Configurações → *Polimento por LLM*):
+  `polish_enabled`/`openrouter_model` (padrão `google/gemma-3-4b-it`)/`openrouter_api_key`, com a
+  chave **mascarada** na ponte (`ui/api.py` get/set_polish). O par é capturado em
+  `metadata.jsonl` (campo `polished`, **não** vira `ground_truth`) p/ a destilação. Spike real
+  validou PT-BR + latência (`gemma-3-4b` ~1,2 s). Testes em `tests/test_polish.py`.
 
 ## Próximos passos
 
-> **→ PRÓXIMO PASSO (decidido jun/2026): Ícone + Launcher elevado.** A UI v1 "Fundação" e a
-> validação crua do push-to-talk → cola já estão **feitas** (ver *Feito*). O próximo trabalho é
-> tornar o app **abrível por um ícone**, subindo **elevado (Administrador)** — sem isso o hotkey
-> global não captura as teclas. Comece pelo nível **cru** (atalho `.lnk` do dev install apontando
-> para `pythonw -m wisprflow`, com *run as administrator*), detalhado em *Launcher* abaixo; o
-> asset de ícone (`.ico`/`.icns`, seção *Ícone do executável*) e o app empacotado vêm em seguida.
+> **→ PRÓXIMO PASSO: app empacotado (`.exe`) + atalho de produto.** O nível **cru** do launcher,
+> o ícone e o **polimento por LLM (fase 1)** já estão **feitos** (ver *Feito*). O próximo trabalho
+> é o **app empacotado** (PyInstaller já cabeado com `icon=`): gerar o `dist/WisprflowLocal/` e um
+> atalho pinável na taskbar/Menu Iniciar apontando para o `.exe`, eliminando a dependência do
+> Python instalado. Em paralelo, avaliar o **atalho elevado sem UAC a cada abertura** via tarefa
+> agendada *same-user* (reaproveitando `autostart.py`/`schtasks /rl highest`) — também resolve o
+> caso de conta de usuário padrão (em que o UAC eleva sob outra conta e não enxerga um install
+> `--user`). Na trilha de LLM, o seguinte é a **fase 2 (spike de latência local)** no XPU.
 > As fases de produto (**Polimento por LLM = v1.1** e seguintes, em *Visão de produto*) ficam
 > **depois** deste passo — não as inicie antes.
 
-### Ícone do executável
+### Ícone do executável (feito; pendência: `.icns` real no macOS)
 
-Gerar `packaging/icon.ico` (e `.icns` no macOS) a partir do PIL (microfone simples
-256×256, multi-resolução) e referenciar no `.spec` (`icon=...`).
-
-Hoje **não há asset de ícone**: a bandeja usa um quadrado cinza (`Image.new` em
-`app.py`) e o `.spec` não define `icon=`. O mesmo glifo de microfone deve servir para a
-bandeja, o `.ico`/`.icns` do executável e o atalho de launcher (abaixo).
+`packaging/icon.ico` é **gerado no build** a partir de `wisprflow.icon.write_ico` e referenciado
+no `.spec` (`icon=ICON_PATH`); não há binário versionado. `write_icns()` existe mas é
+*best-effort* e **não testado** (sem macOS local) — validar quando entrar o `BUNDLE` do macOS.
 
 ### Empacotamento por SO
 
@@ -56,25 +76,21 @@ bandeja, o `.ico`/`.icns` do executável e o atalho de launcher (abaixo).
 
 ### Launcher (ícone para abrir o app)
 
-Falta o básico de "produto": um **ícone clicável para iniciar** o app, como a Wispr Flow.
-Hoje só abre por linha de comando (`python -m wisprflow`) — não é um app que o usuário
-"abre". Dois níveis:
+Dois níveis:
 
-- **Cru (atalho do dev install):** `.lnk` na Área de Trabalho + Menu Iniciar apontando
-  para `pythonw -m wisprflow` (sem console). Rápido, mas depende do Python instalado.
-- **Produto (app empacotado):** atalho para o `.exe` do PyInstaller (ver *Ícone do
+- **Cru (atalho do dev install) — FEITO.** `wisprflow-launcher` cria o `.lnk` na Área de
+  Trabalho + Menu Iniciar apontando para `pythonw -m wisprflow` (sem console), elevado. Rápido,
+  mas depende do Python instalado.
+- **Produto (app empacotado) — próximo.** Atalho para o `.exe` do PyInstaller (ver *Ícone do
   executável* + *Empacotamento por SO*), pinável na taskbar/Menu Iniciar.
 
 > **Restrição crítica:** o launcher precisa abrir **elevado (Administrador)** — sem isso o
 > hotkey global não captura as teclas (mesmo motivo do `CLAUDE.md`). Um atalho comum
-> reproduz o sintoma "não funciona". No Windows: flag *run as administrator* no `.lnk`, ou
-> um atalho que dispara a tarefa agendada elevada (reaproveitando o caminho do
-> `autostart.py`, que já roda elevado via `schtasks`).
-
-**Sequência combinada (jun/2026):** a forma crua **já foi validada** — push-to-talk → cola roda
-de ponta a ponta (executando elevado via terminal/dev install), inclusive com a correção do AltGr
-(ver *Feito*). **Agora** vem o launcher com ícone (nível cru → app empacotado), como etapa de
-produto. Este é o próximo passo a executar.
+> reproduz o sintoma "não funciona". No nível cru isso é a flag *run as administrator* no
+> `.lnk` (UAC a cada abertura). A alternativa **sem UAC** é um atalho que dispara a tarefa
+> agendada elevada (reaproveitando `autostart.py`/`schtasks /rl highest`): além de evitar o
+> prompt, roda **same-user**, então também cobre a conta de usuário padrão (em que o UAC eleva
+> sob outra conta e não enxerga um install `--user`/editable). Fica para o nível produto.
 
 ## Comparação com a Wispr Flow (wisprflow.ai)
 
@@ -118,6 +134,33 @@ essa integração e inserir uma etapa opcional de **polimento** entre `model.tra
 `platform.clipboard.paste_text()` em `app.py`. Provavelmente o recurso de maior impacto e
 menor esforço a adicionar. Deve ser opcional/desligável para preservar o modo 100% offline.
 
+### Achados: modelos para correção/polimento
+
+Não apareceu um checkpoint open source pronto e específico para `ASR cru em PT-BR → texto
+polido estilo Wispr Flow`. O caminho tecnicamente mais defensável é usar um LLM instruído
+como corretor/polidor e, depois, treinar um LoRA pequeno com pares reais do app
+(`transcription` → `ground_truth`/`polished`).
+
+- **Qwen3 Instruct 4B/8B** — melhor candidato pragmático para rodar local: Apache 2.0,
+  multilíngue, bom equilíbrio entre qualidade e latência. O relatório cita modelos públicos
+  sob Apache 2.0 e suporte a 119 idiomas/dialetos. Fonte: [Qwen3 Technical Report](https://arxiv.org/abs/2505.09388).
+- **Tucano 2 Instruct (0.5B–3.7B)** — candidato mais alinhado a português; vale benchmarkar
+  contra Qwen/Gemma porque é uma suíte aberta focada em português, com Base/Instruct/Think.
+  Fonte: [Tucano 2 Cool](https://arxiv.org/abs/2603.03543).
+- **Gemma 3 4B/12B IT** — bom baseline para seguir instruções e já usado como ponte via
+  OpenRouter (`google/gemma-3-4b-it`). É open-weight/open model, mas não "open source" estrito
+  como Apache 2.0 nas versões antigas. Fonte: [Gemma 3 Technical Report](https://arxiv.org/abs/2503.19786).
+- **Bode 7B/13B** — fine-tune em português baseado em LLaMA 2; relevante, mas mais antigo e
+  pesado para o objetivo de baixa latência. Fonte: [Introducing Bode](https://arxiv.org/abs/2401.02909).
+- **TeenyTinyLlama** — PT-BR e Apache 2.0, útil como referência leve/experimental, mas
+  provavelmente fraco para polimento robusto de ditado. Fonte: [TeenyTinyLlama](https://arxiv.org/abs/2401.16640).
+- **ASR error correction** — a literatura reforça que pós-correção melhora quando treinada
+  com pares `saída do ASR → referência correta`; para o Wisprflow, esses pares vêm do histórico
+  corrigido pelo usuário e do campo `polished`. Fonte: [ASR Error Correction and Domain Adaptation Using Machine Translation](https://arxiv.org/abs/2003.07692).
+
+Decisão prática: criar um benchmark local fixo com transcrições reais do histórico, medir
+qualidade + latência de Qwen3, Tucano 2 e Gemma 3, e só então treinar LoRA no melhor candidato.
+
 ## Visão de produto / estratégia
 
 **Objetivo**: um app de ditado equivalente à Wispr Flow em recursos, mas com Whisper local
@@ -147,12 +190,13 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
 
 ### Sequência de fases
 
-1. **Spike de polimento** — etapa de limpeza via OpenRouter entre `transcribe()` e
-   `paste_text()`, com toggle on/off. Mede qualidade em PT-BR. (Maior impacto, menor esforço.)
+1. **Spike de polimento** — ✅ **FEITO** (ver *Feito*). Etapa de limpeza via OpenRouter entre
+   `transcribe()` e `paste_text()`, com toggle on/off; spike validou qualidade PT-BR. Default
+   `google/gemma-3-4b-it` (leve, pesos abertos → caminho p/ local). (Maior impacto, menor esforço.)
 2. **Spike de latência** — modelo pequeno local (Gemma/Qwen) no XPU. Decide se "local" é
-   padrão ou opcional.
-3. **Captura do par (áudio, texto polido)** — reaproveitar `training/data_collector.py` para
-   alimentar o flywheel de destilação.
+   padrão ou opcional. (Próximo na trilha de LLM.)
+3. **Captura do par (áudio, texto polido)** — ⚙️ **iniciado**: `data_collector.save()` já grava o
+   campo `polished` (par áudio→polido). Falta consumir esses pares no treino (decisão de fase 5).
 4. **Features de produtividade** — comandos de voz ("novo parágrafo", "apaga isso"), snippets,
    dicionário pessoal automático.
 5. **LoRA automática + avaliação** — retreino por usuário com avaliação automática para evitar
@@ -199,10 +243,10 @@ Princípio: provar a stack web, matar dor real de hoje e começar a capturar o f
 3. **Histórico** — lê o que já é salvo (`dataset/metadata.jsonl` + áudio); porta de entrada
    do flywheel.
 
-Fora do v1 (próximos marcos): **Polimento (LLM)** = v1.1 (maior diferencial, fase 1, mas
-maior risco de latência/qualidade PT-BR); **Dicionário/Snippets** (fase 4); **Painel de
-treino** (fase 5, substitui o terminal); **Onboarding**. Cortado de vez: Insights de
-vaidade (wpm, medidor, heatmap de streak) e toda a casca de assinatura/time/nuvem.
+Fora do v1 (próximos marcos): **Polimento (LLM)** = v1.1 — ✅ **feito** (card em Configurações
+ligado ao `polish.py`; ver *Feito*); **Dicionário/Snippets** (fase 4); **Painel de treino**
+(fase 5, substitui o terminal); **Onboarding**. Cortado de vez: Insights de vaidade (wpm,
+medidor, heatmap de streak) e toda a casca de assinatura/time/nuvem.
 
 Brief de design detalhado das três telas do v1 + **prompt pronto** para gerar os mockups
 (Claude design): [`docs/UI_DESIGN.md`](UI_DESIGN.md). Prints de referência da Wispr Flow em

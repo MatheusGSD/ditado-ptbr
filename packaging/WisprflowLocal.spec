@@ -17,6 +17,7 @@ quando frozen, então não é preciso listar seus submódulos/deps em hiddenimpo
 """
 
 import os
+import sys
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
@@ -25,6 +26,21 @@ from PyInstaller.utils.hooks import (
 )
 
 _SRC = os.path.join(SPECPATH, "..", "src")
+
+# Ícone do executável: gerado no build a partir do glifo de microfone (fonte única
+# em wisprflow.icon), então não há binário versionado em packaging/. Best-effort —
+# se o Pillow/import falhar, o build segue com o ícone padrão do PyInstaller.
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+ICON_PATH = os.path.join(SPECPATH, "icon.ico")
+try:
+    from wisprflow.icon import write_ico
+
+    write_ico(ICON_PATH)
+    print(f"[spec] icone gerado: {ICON_PATH}")
+except Exception as exc:  # pragma: no cover - build-time best-effort
+    print(f"[spec] aviso: nao foi possivel gerar o icone ({exc}); seguindo sem icon=")
+    ICON_PATH = None
 
 hiddenimports = [
     "transformers",
@@ -43,6 +59,8 @@ hiddenimports = [
     "tkinter",  # overlay "● ouvindo" (importado lazy em platform/indicator.py)
     "wisprflow",
     "wisprflow.app",
+    "wisprflow.icon",  # glifo de microfone da bandeja (importado por app.py)
+    "wisprflow.polish",  # polimento por LLM (online durante o ditado, import lazy em app.py)
     "wisprflow.config",
     "wisprflow.settings",
     "wisprflow.autostart",  # importado lazy em ui/api.py (autostart toggle)
@@ -104,6 +122,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=ICON_PATH,
 )
 coll = COLLECT(
     exe,

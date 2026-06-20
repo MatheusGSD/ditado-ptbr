@@ -24,6 +24,9 @@ venv/
 build/
 dist/
 *.exe
+# Ícones gerados no build a partir de wisprflow.icon (não versionados)
+packaging/icon.ico
+packaging/icon.icns
 
 # Tooling caches
 .code-review-graph/

@@ -91,10 +91,14 @@ class Api:
 
     # ----------------------------------------------------------------- settings
     def get_settings(self) -> dict:
-        return settings.load_settings()
+        cfg = settings.load_settings()
+        cfg["openrouter_api_key"] = ""  # nunca devolve a chave ao JS (use get_polish.key_set)
+        return cfg
 
     def save_settings(self, partial: dict) -> dict:
-        return settings.save_settings(partial or {})
+        result = settings.save_settings(partial or {})
+        result["openrouter_api_key"] = ""  # idem: não ecoa a chave de volta
+        return result
 
     # --------------------------------------------------------------- capabilities
     def capabilities(self) -> dict:
@@ -417,3 +421,36 @@ class Api:
         installed = autostart.is_installed()
         settings.save_settings({"autostart": installed})
         return {"ok": True, "autostart": installed}
+
+    # ----------------------------------------------------------- polimento (LLM)
+    def get_polish(self) -> dict:
+        """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``."""
+        from .. import polish
+
+        cfg = settings.load_settings()
+        return {
+            "enabled": bool(cfg.get("polish_enabled")),
+            "model": cfg.get("openrouter_model") or polish.DEFAULT_MODEL,
+            "provider": "openrouter",
+            "key_set": bool(polish.resolve_api_key(cfg)),  # settings → env → .env
+            "models": polish.SUGGESTED_MODELS,
+        }
+
+    def set_polish(self, partial: dict) -> dict:
+        """Persiste config do polimento e devolve ``get_polish()``.
+
+        Aceita as chaves de settings ``polish_enabled`` / ``openrouter_model`` /
+        ``openrouter_api_key`` (campos ausentes não mudam). Recebe um dict porque é
+        assim que o pywebview repassa os argumentos do JS (como ``save_settings``).
+        """
+        partial = partial or {}
+        allowed: dict = {}
+        if "polish_enabled" in partial:
+            allowed["polish_enabled"] = bool(partial["polish_enabled"])
+        if "openrouter_model" in partial:
+            allowed["openrouter_model"] = str(partial["openrouter_model"] or "").strip()
+        if "openrouter_api_key" in partial:
+            allowed["openrouter_api_key"] = str(partial["openrouter_api_key"] or "").strip()
+        if allowed:
+            settings.save_settings(allowed)
+        return self.get_polish()

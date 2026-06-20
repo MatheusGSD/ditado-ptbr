@@ -505,6 +505,7 @@
     background: #FCFBF8;
     border-top: 1px solid var(--border);
   }
+  .sub[hidden] { display: none; }  /* some quando o polimento está desligado */
   .seg {
     display: inline-flex; padding: 3px; gap: 3px;
     background: #F1EFE9; border: 1px solid var(--border);
@@ -805,39 +806,38 @@
           </div>
         </div>
 
-        <!-- 5. Polimento por LLM (em breve) -->
+        <!-- 5. Polimento por LLM (OpenRouter) -->
         <div class="settings-section">
-          <p class="section-cap">Polimento por LLM <span class="pill-soon">em breve</span></p>
-          <div class="card is-dim" aria-disabled="true">
+          <p class="section-cap">Polimento por LLM</p>
+          <div class="card">
             <div class="row">
               <div>
                 <div class="label">Refinar texto com um LLM</div>
-                <div class="desc">Corrige pontuação e cacoetes depois da transcrição.</div>
+                <div class="desc">Remove cacoetes e corrige pontuação após a transcrição (online, via OpenRouter). Desligado = 100% offline.</div>
               </div>
               <div class="control">
-                <!-- Toggle desligado e desabilitado (preview) -->
-                <button class="switch" role="switch" aria-checked="false" aria-label="Ativar polimento por LLM" disabled>
+                <!-- Estado real via Api.get_polish(); alterna por Api.set_polish(). -->
+                <button class="switch" id="sw-polish" role="switch" aria-checked="false" aria-label="Ativar polimento por LLM">
                   <span class="knob"></span>
                 </button>
               </div>
             </div>
-            <div class="sub" aria-hidden="true">
+            <div class="sub" id="polish-sub" hidden>
               <div class="sub-row">
                 <span class="label">Provedor</span>
                 <div class="seg" role="group" aria-label="Provedor do LLM">
-                  <button aria-pressed="true" disabled>Local</button>
-                  <button aria-pressed="false" disabled>OpenRouter</button>
+                  <button aria-pressed="false" disabled title="Em breve">Local</button>
+                  <button aria-pressed="true" disabled>OpenRouter</button>
                 </div>
               </div>
               <div class="sub-row">
                 <span class="label">Chave da API</span>
-                <!-- TODO: OPENROUTER_API_KEY do .env -->
-                <input class="field" type="password" placeholder="sk-or-•••••••••••••" value="" disabled />
+                <input class="field" id="inp-or-key" type="password" autocomplete="off" aria-label="Chave da API do OpenRouter" placeholder="sk-or-..." value="" />
               </div>
               <div class="sub-row">
                 <span class="label">Modelo</span>
-                <!-- TODO: OPENROUTER_MODEL (padrão google/gemini-2.0-flash-001) -->
-                <input class="field" type="text" placeholder="google/gemini-2.0-flash-001" disabled />
+                <input class="field" id="inp-or-model" type="text" list="or-models" aria-label="Modelo do OpenRouter" placeholder="google/gemma-3-4b-it" />
+                <datalist id="or-models"></datalist>
               </div>
             </div>
           </div>
@@ -1321,7 +1321,26 @@ async function loadSettings() {
   const sw = document.getElementById("sw-autostart");
   if (sw) sw.setAttribute("aria-checked", caps.autostart ? "true" : "false");
 
+  if (API.get_polish) { try { applyPolish(await API.get_polish()); } catch (e) {} }
+
   await refreshDataSize();
+}
+
+// Reflete o estado do polimento por LLM na UI (toggle, sub-bloco, modelo, chave).
+function applyPolish(p) {
+  if (!p) return;
+  const sw = document.getElementById("sw-polish");
+  if (sw) sw.setAttribute("aria-checked", p.enabled ? "true" : "false");
+  const sub = document.getElementById("polish-sub");
+  if (sub) sub.hidden = !p.enabled;
+  const model = document.getElementById("inp-or-model");
+  if (model && p.model) model.value = p.model;
+  const dl = document.getElementById("or-models");
+  if (dl && Array.isArray(p.models)) {
+    dl.innerHTML = p.models.map(m => `<option value="${escapeHTML(m)}"></option>`).join("");
+  }
+  const key = document.getElementById("inp-or-key");
+  if (key) { key.value = ""; key.placeholder = p.key_set ? "•••••••• configurada" : "sk-or-..."; }
 }
 
 // Tamanho dos dados (seção de privacidade).
@@ -1373,6 +1392,57 @@ if (swAuto) {
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleAuto(); }
   });
 }
+
+// Polimento por LLM: toggle (mostra/esconde o sub-bloco) + modelo + chave.
+const swPolish = document.getElementById("sw-polish");
+if (swPolish) {
+  const togglePolish = async () => {
+    const on = swPolish.getAttribute("aria-checked") === "true";
+    const next = !on;
+    const sub = document.getElementById("polish-sub");
+    swPolish.setAttribute("aria-checked", String(next));  // otimista
+    if (sub) sub.hidden = !next;
+    if (state.live && API && API.set_polish) {
+      try {
+        const r = await API.set_polish({ polish_enabled: next });
+        if (r) {
+          applyPolish(r);
+          if (next && !r.key_set) { toast("Ligado — informe a chave do OpenRouter abaixo"); return; }
+        }
+      } catch (e) {
+        swPolish.setAttribute("aria-checked", String(on));  // reverte
+        if (sub) sub.hidden = on;
+        toast("Não foi possível salvar");
+        return;
+      }
+    }
+    toast(next ? "Polimento ligado" : "Polimento desligado");
+  };
+  swPolish.addEventListener("click", togglePolish);
+  swPolish.addEventListener("keydown", e => {
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); togglePolish(); }
+  });
+}
+const inpModel = document.getElementById("inp-or-model");
+if (inpModel) inpModel.addEventListener("change", async () => {
+  if (!(state.live && API && API.set_polish)) return;
+  const v = inpModel.value.trim();
+  // Campo vazio = voltar ao modelo padrão (o backend normaliza "" → DEFAULT_MODEL).
+  const r = await API.set_polish({ openrouter_model: v });
+  if (r) applyPolish(r);  // repreenche o campo com o modelo efetivo (evita ficar vazio)
+  toast(v ? "Modelo salvo" : "Modelo padrão");
+});
+const inpKey = document.getElementById("inp-or-key");
+if (inpKey) inpKey.addEventListener("change", async () => {
+  const v = inpKey.value.trim();
+  if (!v) return;  // campo vazio não sobrescreve a chave já configurada
+  if (state.live && API && API.set_polish) {
+    const r = await API.set_polish({ openrouter_api_key: v });
+    if (r) applyPolish(r);
+  }
+  inpKey.value = "";  // nunca deixa a chave visível na tela
+  toast("Chave salva");
+});
 
 // Captura de atalho — UMA tecla de push-to-talk, validada no backend. Um único
 // handler decide entre iniciar e cancelar (sem stopPropagation frágil); Escape

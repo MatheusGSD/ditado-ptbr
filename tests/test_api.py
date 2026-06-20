@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from wisprflow import config
+from wisprflow import config, settings
 from wisprflow.ui.api import Api
 
 
@@ -184,3 +184,48 @@ def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
     assert caps["lora"] is False
     assert caps["data_dir"] == str(tmp_path)
     assert "version" in caps
+
+
+# ---------------------------------------------------------------- polimento (LLM)
+
+
+def _isolate_settings(tmp_path, monkeypatch):
+    """Redireciona o store e isola a chave (sem env/.env) para os testes de polimento."""
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # sem .env aqui → chave só vem do settings
+
+
+def test_set_polish_persiste_e_mascara_a_chave(tmp_path, monkeypatch):
+    _isolate_settings(tmp_path, monkeypatch)
+    api = Api()
+    r = api.set_polish(
+        {"polish_enabled": True, "openrouter_model": "vendor/m", "openrouter_api_key": "sk-secreta"}
+    )
+    assert r["enabled"] is True and r["model"] == "vendor/m" and r["key_set"] is True
+    assert "openrouter_api_key" not in r  # get_polish NUNCA expõe a chave
+    # o disco guarda a chave real…
+    assert settings.load_settings()["openrouter_api_key"] == "sk-secreta"
+    # …mas a ponte JS a mascara em get_settings E save_settings
+    assert api.get_settings()["openrouter_api_key"] == ""
+    assert api.save_settings({"polish_enabled": True})["openrouter_api_key"] == ""
+
+
+def test_set_polish_ignora_chaves_fora_do_allowlist(tmp_path, monkeypatch):
+    _isolate_settings(tmp_path, monkeypatch)
+    api = Api()
+    api.set_polish({"hotkey": "f9", "device": "cuda", "polish_enabled": True})
+    cfg = settings.load_settings()
+    assert cfg["polish_enabled"] is True
+    assert cfg["hotkey"] != "f9"  # set_polish não toca chaves fora das 3 de polimento
+    assert cfg["device"] != "cuda"
+
+
+def test_get_polish_sem_chave(tmp_path, monkeypatch):
+    _isolate_settings(tmp_path, monkeypatch)
+    p = Api().get_polish()
+    assert p["key_set"] is False
+    assert p["enabled"] is False
+    assert p["provider"] == "openrouter"
+    assert p["model"]  # default não-vazio
+    assert isinstance(p["models"], list) and p["models"]

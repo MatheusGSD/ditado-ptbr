@@ -27,9 +27,9 @@ import time
 import numpy as np
 import pystray
 import sounddevice as sd
-from PIL import Image
 
 from . import __version__, config, settings
+from .icon import TILE_IDLE, TILE_RECORDING, mic_image
 from .model import load_model, transcribe, warmup
 from .platform import (
     HotkeyListener,
@@ -42,16 +42,11 @@ from .training.data_collector import DataCollector
 from .ui import launch_window
 
 # ---------------------------------------------------------------------------
-# Ícones da bandeja (gerados em memória, sem arquivos externos)
+# Ícones da bandeja (glifo de microfone gerado em memória, ver wisprflow.icon)
 # ---------------------------------------------------------------------------
 
-
-def _make_icon(color: tuple) -> Image.Image:
-    return Image.new("RGB", (64, 64), color=color)
-
-
-ICON_IDLE = _make_icon((70, 70, 70))  # cinza escuro = aguardando
-ICON_RECORDING = _make_icon((200, 40, 40))  # vermelho = gravando
+ICON_IDLE = mic_image(64, tile=TILE_IDLE)  # microfone azul = aguardando
+ICON_RECORDING = mic_image(64, tile=TILE_RECORDING)  # microfone vermelho = gravando
 
 # ---------------------------------------------------------------------------
 # Recorder
@@ -148,6 +143,9 @@ class WisprApp:
     def _worker_loop(self) -> None:
         while True:
             audio = self._work_queue.get()
+            # Cada item republica seu próprio estado (não herda o "polindo" do anterior
+            # durante backlog) → a sidebar reflete o item em processamento.
+            settings.write_status("transcrevendo")
             try:
                 text = transcribe(
                     audio,
@@ -159,9 +157,12 @@ class WisprApp:
                 )
                 if text:
                     print(f"Transcrito: {text}", flush=True)
-                    paste_text(text)
-                    self._set_title(f"ok: {text[:50]}")
-                    self._collector.save(audio, text, source="free")
+                    final, polished = self._maybe_polish(text)
+                    paste_text(final)
+                    self._set_title(f"ok: {final[:50]}")
+                    # transcription = saída crua do Whisper; polished = texto do LLM
+                    # (só quando mudou) — par para o flywheel de destilação.
+                    self._collector.save(audio, text, source="free", polished=polished)
                 else:
                     self._set_title("(vazio ou silêncio)")
             except Exception as exc:
@@ -175,6 +176,29 @@ class WisprApp:
                     self._set_title("aguardando")
                     settings.write_status("aguardando")
             self._work_queue.task_done()
+
+    def _maybe_polish(self, text: str) -> tuple[str, str | None]:
+        """Aplica o polimento por LLM se ligado nas Configurações.
+
+        Retorna ``(texto_a_colar, polido_para_salvar)``. ``polido`` é ``None`` quando
+        o polimento está off, sem chave, ou não alterou o texto (não duplica dado).
+        Lê settings a cada chamada → o toggle da janela vale sem reiniciar o app.
+        """
+        cfg = settings.load_settings()
+        if not cfg.get("polish_enabled"):
+            return text, None
+        from . import polish as _polish  # lazy: core, só stdlib
+
+        api_key = _polish.resolve_api_key(cfg)
+        if not api_key:
+            return text, None
+        settings.write_status("polindo")
+        out = _polish.polish(
+            text,
+            model=cfg.get("openrouter_model") or _polish.DEFAULT_MODEL,
+            api_key=api_key,
+        )
+        return out, (out if out != text else None)
 
     # --- Atalho global ---
 

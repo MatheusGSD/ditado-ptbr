@@ -22,6 +22,18 @@ def test_defaults_quando_sem_arquivo(tmp_path, monkeypatch):
     assert cfg["device"] == "auto"
 
 
+def test_polish_defaults_e_round_trip(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    cfg = settings.load_settings()
+    assert cfg["polish_enabled"] is False  # offline por padrão
+    assert cfg["openrouter_model"] == "google/gemma-3-4b-it"
+    assert cfg["openrouter_api_key"] == ""
+    settings.save_settings({"polish_enabled": True, "openrouter_api_key": "k"})
+    cfg2 = settings.load_settings()
+    assert cfg2["polish_enabled"] is True
+    assert cfg2["openrouter_api_key"] == "k"
+
+
 def test_save_load_round_trip(tmp_path, monkeypatch):
     _redirect(tmp_path, monkeypatch)
     settings.save_settings({"hotkey": "f9", "device": "cpu"})

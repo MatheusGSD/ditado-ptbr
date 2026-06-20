@@ -43,6 +43,7 @@ wisprflow-read-aloud = "wisprflow.training.read_aloud:main"
 wisprflow-generate = "wisprflow.training.adaptive_generator:main"
 wisprflow-train = "wisprflow.training.finetune:main"
 wisprflow-autostart = "wisprflow.autostart:main"
+wisprflow-launcher = "wisprflow.launcher:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

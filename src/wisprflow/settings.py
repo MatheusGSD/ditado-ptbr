@@ -38,6 +38,10 @@ DEFAULTS: dict = {
     "microphone": None,  # None = auto-detectar; senão índice do sounddevice
     "device": "auto",  # "auto" | "cpu" | "xpu" | "cuda" | "mps"
     "autostart": None,  # None = ainda não definido pelo usuário; senão bool
+    # Polimento por LLM (OpenRouter) — opcional, default OFF (preserva 100% offline).
+    "polish_enabled": False,
+    "openrouter_model": "google/gemma-3-4b-it",  # ver wisprflow.polish.SUGGESTED_MODELS
+    "openrouter_api_key": "",  # definida pela UI; fallback a env/.env via polish.resolve_api_key
 }
 
 

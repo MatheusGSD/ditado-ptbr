@@ -44,7 +44,7 @@ wisprflow        # inicia o app (bandeja do sistema)
 # equivalente: python -m wisprflow
 ```
 
-1. Um ícone cinza aparece na bandeja do sistema.
+1. Um ícone de **microfone** (azul) aparece na bandeja do sistema.
 2. **Segure `Right Ctrl`** → o ícone fica vermelho, uma barra **● ouvindo** aparece no rodapé
    e o microfone ativa.
 3. Fale em português.
@@ -62,12 +62,48 @@ WISPRFLOW_FORCE_CPU=1 wisprflow     # macOS/Linux
 set WISPRFLOW_FORCE_CPU=1 && wisprflow   # Windows (cmd)
 ```
 
+### Abrir por um ícone
+
+Cria um atalho clicável (Área de Trabalho + Menu Iniciar) para abrir o app sem terminal:
+
+```bash
+wisprflow-launcher            # cria o atalho (.lnk no Windows; .command/.desktop no mac/Linux)
+wisprflow-launcher --remove   # remove
+```
+
+> **Windows:** o atalho abre **como Administrador** (dispara o UAC) — sem elevação o hook
+> global de teclado não captura as teclas. Numa conta de administrador (caso comum) o
+> `pip install -e .` é enxergado pelo processo elevado. Numa conta de **usuário padrão**,
+> instale o pacote *system-wide* (como admin), senão o atalho elevado não encontra o módulo.
+> Os atalhos macOS/Linux são *best-effort* (não testados neste repo).
+
 ### Iniciar junto com o sistema
 
 ```bash
 wisprflow-autostart            # instala (schtasks/launchd/XDG conforme o SO)
 wisprflow-autostart --remove   # remove
 ```
+
+---
+
+## Polimento por LLM (opcional)
+
+Uma etapa **opcional** limpa a transcrição antes de colar: remove cacoetes ("é…", "tipo",
+"né"), corrige pontuação e gramática, preservando o sentido e o registro. Ex.:
+*"ãã então manda pro joão que a reunião foi cancelada"* → *"Avise o João que a reunião foi
+cancelada."*
+
+- Ative em **Configurações → Polimento por LLM** (desligado por padrão → o ditado segue
+  **100% offline** sem ele).
+- Provedor atual: **OpenRouter**. Informe a chave (`OPENROUTER_API_KEY`, do `.env` ou no campo
+  da janela) e escolha um modelo leve — padrão `google/gemma-3-4b-it`.
+- Se o LLM falhar (sem chave, offline, timeout), o texto **cru** é colado mesmo assim — o
+  polimento nunca trava o ditado.
+- O texto polido é guardado junto do áudio (campo `polished`) para alimentar o treino futuro,
+  sem virar "verdade" de treino automaticamente.
+- A chave fica em **texto plano** localmente (no `.env` ou em `settings.json` na pasta de dados).
+  Se essa pasta estiver sincronizada (OneDrive/Dropbox), prefira a variável de ambiente
+  `OPENROUTER_API_KEY` a digitar a chave no campo da janela.
 
 ---
 
@@ -108,7 +144,9 @@ src/wisprflow/
 ├─ config.py        # constantes, paths e seleção de dispositivo (CUDA/XPU/MPS/CPU)
 ├─ model.py         # carregamento + transcrição do Whisper (compartilhado)
 ├─ app.py           # WisprApp: bandeja + atalho + worker de transcrição
+├─ icon.py          # glifo de microfone (bandeja + .ico do .exe + atalho)
 ├─ autostart.py     # autostart por SO
+├─ launcher.py      # atalho clicável p/ abrir o app (elevado no Windows)
 ├─ platform/        # integração com o SO: hotkey, clipboard, terminal, log
 └─ training/        # coleta, análise de erros, geração de frases, leitura, fine-tuning
 ```
