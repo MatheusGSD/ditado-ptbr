@@ -83,13 +83,37 @@ def transcribe(
     if silence_rms is not None and float(np.sqrt(np.mean(audio**2))) < silence_rms:
         return None
 
-    inputs = processor(audio, sampling_rate=config.SAMPLE_RATE, return_tensors="pt")
+    # Whisper processa janelas de 30s. Para fala mais longa (push-to-talk longo), o
+    # feature extractor truncaria em 30s SILENCIOSAMENTE — descartando o resto. Acima
+    # de 30s usamos o algoritmo long-form sequencial (truncation=False + attention_mask
+    # + return_timestamps=True), oficialmente suportado pelo distil-large-v3 e que roda
+    # com o adapter PEFT (generate faz proxy ao modelo base). Áudio curto segue o caminho
+    # rápido atual (sem timestamps) — zero regressão na maioria dos ditados.
+    if len(audio) > config.SAMPLE_RATE * 30:
+        print(f"Fala longa (~{len(audio) // config.SAMPLE_RATE}s): transcrição long-form.", flush=True)
+        inputs = processor(
+            audio,
+            sampling_rate=config.SAMPLE_RATE,
+            return_tensors="pt",
+            truncation=False,
+            padding="longest",
+            return_attention_mask=True,
+        )
+        gen_kwargs = {
+            "attention_mask": inputs.attention_mask.to(device),
+            "return_timestamps": True,
+        }
+    else:
+        inputs = processor(audio, sampling_rate=config.SAMPLE_RATE, return_tensors="pt")
+        gen_kwargs = {}
+
     input_features = inputs.input_features.to(device, dtype=model.dtype)
     with torch.no_grad():
         generated_ids = model.generate(
             input_features,
             language="portuguese",
             task="transcribe",
+            **gen_kwargs,
         )
     text = processor.batch_decode(generated_ids, skip_special_tokens=True)[0].strip()
     return text or None
