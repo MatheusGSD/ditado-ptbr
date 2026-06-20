@@ -14,8 +14,30 @@
   thread dedicada; `show`/`hide`/`stop` setam flags conciliadas por um poll (thread-safe).
   Integrado em `WisprApp._start_recording`/`_stop_recording`/`_quit`. Best-effort: sem
   Tk/display vira no-op.
+- **UI v1 "Fundação"** — janela `pywebview` (`src/wisprflow/ui/`) com as três telas ligadas ao
+  backend **real**: **Shell** (sidebar + roteamento client-side + barra de status
+  `offline · device`), **Configurações** (store `settings.json`/`runtime.json`; atalho aplicado a
+  quente, device/modelo no próximo start) e **Histórico** (lê `metadata.jsonl` + áudio; "editar"
+  grava `ground_truth` preservando a transcrição → flywheel). Foi **além** do escopo: estado ao
+  vivo via `status.json`+PID, onboarding, painel de privacidade (apagar dados), player de áudio e
+  instância única da janela. Ponte `js_api` com fallback a modo mock no navegador puro. Roda em
+  Python 3.14 (pywebview 6.2.1 + pythonnet 3.1.0). Sem a ponte da UI, o app segue 100% funcional
+  só pelo tray.
+- **Push-to-talk validado de ponta a ponta** (segurar atalho → gravar → transcrever → colar),
+  incluindo a correção do **AltGr**: em teclados ABNT2/PT-BR a tecla física "Alt direito" é
+  reportada como `alt_gr` (não `alt_r`), então `platform/hotkey.py` agora casa **as duas** para
+  `"right alt"` (e para o `"alt"` genérico). Regressão coberta em `tests/test_hotkey.py`.
 
 ## Próximos passos
+
+> **→ PRÓXIMO PASSO (decidido jun/2026): Ícone + Launcher elevado.** A UI v1 "Fundação" e a
+> validação crua do push-to-talk → cola já estão **feitas** (ver *Feito*). O próximo trabalho é
+> tornar o app **abrível por um ícone**, subindo **elevado (Administrador)** — sem isso o hotkey
+> global não captura as teclas. Comece pelo nível **cru** (atalho `.lnk` do dev install apontando
+> para `pythonw -m wisprflow`, com *run as administrator*), detalhado em *Launcher* abaixo; o
+> asset de ícone (`.ico`/`.icns`, seção *Ícone do executável*) e o app empacotado vêm em seguida.
+> As fases de produto (**Polimento por LLM = v1.1** e seguintes, em *Visão de produto*) ficam
+> **depois** deste passo — não as inicie antes.
 
 ### Ícone do executável
 
@@ -49,9 +71,10 @@ Hoje só abre por linha de comando (`python -m wisprflow`) — não é um app qu
 > um atalho que dispara a tarefa agendada elevada (reaproveitando o caminho do
 > `autostart.py`, que já roda elevado via `schtasks`).
 
-**Sequência combinada (jun/2026):** primeiro fazer funcionar **na forma crua** — rodar
-elevado via terminal/dev install e validar o fluxo de ponta a ponta (push-to-talk → cola).
-O app empacotado + launcher com ícone vêm **depois**, como etapa de produto — não antes.
+**Sequência combinada (jun/2026):** a forma crua **já foi validada** — push-to-talk → cola roda
+de ponta a ponta (executando elevado via terminal/dev install), inclusive com a correção do AltGr
+(ver *Feito*). **Agora** vem o launcher com ícone (nível cru → app empacotado), como etapa de
+produto. Este é o próximo passo a executar.
 
 ## Comparação com a Wispr Flow (wisprflow.ai)
 
