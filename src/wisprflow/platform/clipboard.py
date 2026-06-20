@@ -12,13 +12,12 @@ from __future__ import annotations
 import sys
 import time
 
-import pyperclip
-
 _IS_MACOS = sys.platform == "darwin"
 
 
 def paste_text(text: str, *, copy_delay: float = 0.05, restore_delay: float = 0.15) -> None:
     """Cola ``text`` na janela em foco e restaura o clipboard anterior."""
+    import pyperclip
     from pynput.keyboard import Controller, Key
 
     try:

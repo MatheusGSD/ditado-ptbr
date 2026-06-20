@@ -1,0 +1,231 @@
+"""Testes da ponte JS↔Python (ui/api.py) — só os métodos de I/O de disco.
+
+Cobrem leitura/escrita do metadata.jsonl (histórico, correção, exclusão), que é
+lógica pura sobre arquivos. Os métodos que dependem de áudio/clipboard/pynput
+(play_audio, reuse, list_microphones) NÃO são testados — seguem a convenção do
+repo de não tocar áudio/GUI.
+
+config.METADATA_FILE / AUDIO_DIR / DATA_DIR são redirecionados para tmp_path.
+"""
+
+import json
+
+import pytest
+
+from wisprflow import config, settings
+from wisprflow.ui.api import Api
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "AUDIO_DIR", audio_dir)
+    monkeypatch.setattr(config, "METADATA_FILE", tmp_path / "metadata.jsonl")
+    monkeypatch.setattr(config, "ADAPTER_DIR", tmp_path / "adapter")
+    return Api()
+
+
+def _seed(tmp_path, entries):
+    with open(tmp_path / "metadata.jsonl", "w", encoding="utf-8") as f:
+        for e in entries:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+
+def test_list_history_vazio(api):
+    assert api.list_history() == []
+
+
+def test_list_history_mapeia_e_ordena(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {"id": "100", "audio": "audio/100.wav", "transcription": "primeiro", "source": "free", "timestamp": 100.0},
+            {"id": "200", "audio": "audio/200.wav", "transcription": "segundo", "source": "free", "timestamp": 200.0},
+        ],
+    )
+    hist = api.list_history()
+    assert [h["id"] for h in hist] == ["200", "100"]  # mais recente primeiro
+    assert hist[0]["texto"] == "segundo"
+    assert hist[0]["ts"] == 200.0
+    assert hist[0]["audio"] is True
+
+
+def test_list_history_prefere_ground_truth(api, tmp_path):
+    _seed(
+        tmp_path,
+        [{"id": "1", "transcription": "cru", "ground_truth": "corrigido", "source": "free", "timestamp": 1.0}],
+    )
+    hist = api.list_history()
+    assert hist[0]["texto"] == "corrigido"
+    assert hist[0]["editado"] is True
+
+
+def test_update_entry_preserva_transcription(api, tmp_path):
+    _seed(tmp_path, [{"id": "1", "transcription": "errado", "source": "free", "timestamp": 1.0}])
+    res = api.update_entry("1", "certo")
+    assert res["ok"] is True
+    saved = json.loads((tmp_path / "metadata.jsonl").read_text(encoding="utf-8").strip())
+    assert saved["transcription"] == "errado"  # original do Whisper preservado (flywheel)
+    assert saved["ground_truth"] == "certo"
+
+
+def test_list_history_oculta_read_aloud(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {"id": "1", "transcription": "ditado livre", "source": "free", "timestamp": 1.0},
+            {"id": "2", "transcription": "saída", "ground_truth": "frase de referência",
+             "source": "read_aloud", "timestamp": 2.0, "wer": 0.1},
+        ],
+    )
+    hist = api.list_history()
+    assert [h["id"] for h in hist] == ["1"]  # read_aloud não entra no histórico do usuário
+
+
+def test_update_entry_recusa_read_aloud(api, tmp_path):
+    _seed(
+        tmp_path,
+        [{"id": "2", "transcription": "x", "ground_truth": "referência",
+          "source": "read_aloud", "timestamp": 2.0}],
+    )
+    res = api.update_entry("2", "corrigido")
+    assert res["ok"] is False
+    saved = json.loads((tmp_path / "metadata.jsonl").read_text(encoding="utf-8").strip())
+    assert saved["ground_truth"] == "referência"  # referência de treino intacta
+
+
+def test_update_entry_inexistente(api, tmp_path):
+    _seed(tmp_path, [{"id": "1", "transcription": "x", "source": "free", "timestamp": 1.0}])
+    assert api.update_entry("999", "y")["ok"] is False
+
+
+def test_update_entry_texto_vazio(api, tmp_path):
+    _seed(tmp_path, [{"id": "1", "transcription": "x", "source": "free", "timestamp": 1.0}])
+    assert api.update_entry("1", "   ")["ok"] is False
+
+
+def test_delete_entry_remove_linha_e_wav(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {"id": "1", "audio": "audio/1.wav", "transcription": "a", "source": "free", "timestamp": 1.0},
+            {"id": "2", "audio": "audio/2.wav", "transcription": "b", "source": "free", "timestamp": 2.0},
+        ],
+    )
+    wav = tmp_path / "audio" / "1.wav"
+    wav.write_bytes(b"fake")
+    res = api.delete_entry("1")
+    assert res["ok"] is True
+    assert not wav.exists()
+    remaining = [json.loads(line) for line in (tmp_path / "metadata.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["id"] for e in remaining] == ["2"]
+
+
+def test_data_stats(api, tmp_path):
+    _seed(tmp_path, [{"id": "1", "audio": "audio/1.wav", "transcription": "a", "source": "free", "timestamp": 1.0}])
+    (tmp_path / "audio" / "1.wav").write_bytes(b"x" * 2048)
+    (tmp_path / "audio" / "2.wav").write_bytes(b"y" * 1024)
+    st = api.data_stats()
+    assert st["bytes"] == 3072
+    assert st["audio_count"] == 2
+    assert st["entry_count"] == 1
+    assert st["human"].endswith("KB")
+
+
+def test_delete_all(api, tmp_path):
+    _seed(tmp_path, [{"id": "1", "audio": "audio/1.wav", "transcription": "a", "source": "free", "timestamp": 1.0}])
+    (tmp_path / "audio" / "1.wav").write_bytes(b"x")
+    (tmp_path / "audio" / "2.wav").write_bytes(b"y")
+    res = api.delete_all()
+    assert res["ok"] is True
+    assert res["removed_audio"] == 2
+    assert not (tmp_path / "metadata.jsonl").exists()
+    assert api.list_history() == []
+    assert api.data_stats()["bytes"] == 0
+
+
+def test_get_status_offline_sem_arquivo(api, tmp_path, monkeypatch):
+    from wisprflow import settings
+
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    assert api.get_status()["state"] == "offline"
+
+
+def test_get_status_reflete_estado_com_pid_vivo(api, tmp_path, monkeypatch):
+    from wisprflow import settings
+
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    settings.write_status("gravando")  # grava com o PID deste processo (vivo)
+    assert api.get_status()["state"] == "gravando"
+
+
+def test_get_status_offline_com_pid_morto(api, tmp_path, monkeypatch):
+    from wisprflow import settings
+
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    (tmp_path / "status.json").write_text(
+        json.dumps({"state": "gravando", "pid": 2**31 - 1}), encoding="utf-8"
+    )
+    assert api.get_status()["state"] == "offline"
+
+
+def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
+    # Sem runtime.json, capabilities cai na escolha de settings (default "auto").
+    from wisprflow import autostart, settings
+
+    monkeypatch.setattr(settings, "RUNTIME_FILE", tmp_path / "runtime.json")
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(autostart, "is_installed", lambda: False)  # evita subprocess
+    caps = api.capabilities()
+    assert caps["device"] == "auto"
+    assert caps["model_id"] == config.MODEL_ID
+    assert caps["lora"] is False
+    assert caps["data_dir"] == str(tmp_path)
+    assert "version" in caps
+
+
+# ---------------------------------------------------------------- polimento (LLM)
+
+
+def _isolate_settings(tmp_path, monkeypatch):
+    """Redireciona o store e isola a chave (sem env/.env) para os testes de polimento."""
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # sem .env aqui → chave só vem do settings
+
+
+def test_set_polish_persiste_e_mascara_a_chave(tmp_path, monkeypatch):
+    _isolate_settings(tmp_path, monkeypatch)
+    api = Api()
+    r = api.set_polish(
+        {"polish_enabled": True, "openrouter_model": "vendor/m", "openrouter_api_key": "sk-secreta"}
+    )
+    assert r["enabled"] is True and r["model"] == "vendor/m" and r["key_set"] is True
+    assert "openrouter_api_key" not in r  # get_polish NUNCA expõe a chave
+    # o disco guarda a chave real…
+    assert settings.load_settings()["openrouter_api_key"] == "sk-secreta"
+    # …mas a ponte JS a mascara em get_settings E save_settings
+    assert api.get_settings()["openrouter_api_key"] == ""
+    assert api.save_settings({"polish_enabled": True})["openrouter_api_key"] == ""
+
+
+def test_set_polish_ignora_chaves_fora_do_allowlist(tmp_path, monkeypatch):
+    _isolate_settings(tmp_path, monkeypatch)
+    api = Api()
+    api.set_polish({"hotkey": "f9", "device": "cuda", "polish_enabled": True})
+    cfg = settings.load_settings()
+    assert cfg["polish_enabled"] is True
+    assert cfg["hotkey"] != "f9"  # set_polish não toca chaves fora das 3 de polimento
+    assert cfg["device"] != "cuda"
+
+
+def test_get_polish_sem_chave(tmp_path, monkeypatch):
+    _isolate_settings(tmp_path, monkeypatch)
+    p = Api().get_polish()
+    assert p["key_set"] is False
+    assert p["enabled"] is False
+    assert p["provider"] == "openrouter"
+    assert p["model"]  # default não-vazio
+    assert isinstance(p["models"], list) and p["models"]

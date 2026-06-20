@@ -17,10 +17,30 @@ quando frozen, então não é preciso listar seus submódulos/deps em hiddenimpo
 """
 
 import os
+import sys
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 _SRC = os.path.join(SPECPATH, "..", "src")
+
+# Ícone do executável: gerado no build a partir do glifo de microfone (fonte única
+# em wisprflow.icon), então não há binário versionado em packaging/. Best-effort —
+# se o Pillow/import falhar, o build segue com o ícone padrão do PyInstaller.
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+ICON_PATH = os.path.join(SPECPATH, "icon.ico")
+try:
+    from wisprflow.icon import write_ico
+
+    write_ico(ICON_PATH)
+    print(f"[spec] icone gerado: {ICON_PATH}")
+except Exception as exc:  # pragma: no cover - build-time best-effort
+    print(f"[spec] aviso: nao foi possivel gerar o icone ({exc}); seguindo sem icon=")
+    ICON_PATH = None
 
 hiddenimports = [
     "transformers",
@@ -33,11 +53,17 @@ hiddenimports = [
     "_sounddevice_data",
     "pynput",
     "pynput.keyboard",
+    "pyperclip",  # importado lazy em platform/clipboard.py (cola no cursor)
+    "soundfile",  # importado lazy em ui/api.py (player "ouvir" do Histórico)
     "platformdirs",
     "tkinter",  # overlay "● ouvindo" (importado lazy em platform/indicator.py)
     "wisprflow",
     "wisprflow.app",
+    "wisprflow.icon",  # glifo de microfone da bandeja (importado por app.py)
+    "wisprflow.polish",  # polimento por LLM (online durante o ditado, import lazy em app.py)
     "wisprflow.config",
+    "wisprflow.settings",
+    "wisprflow.autostart",  # importado lazy em ui/api.py (autostart toggle)
     "wisprflow.model",
     "wisprflow.platform",
     "wisprflow.platform.clipboard",
@@ -46,10 +72,24 @@ hiddenimports = [
     "wisprflow.platform.terminal",
     "wisprflow.platform.logfile",
     "wisprflow.training.data_collector",
+    # Janela do app (Histórico/Configurações) — núcleo de ditado, vai no build.
+    "wisprflow.ui",
+    "wisprflow.ui.window",
+    "wisprflow.ui.api",  # ponte JS↔Python, importada lazy em window.open_window
 ]
 
+# Backends de GUI do pywebview (no Windows: winforms/edgechromium via pythonnet).
+# Se faltar algum backend no build, confira se o runtime de GUI correspondente
+# (ex.: WebView2 / pythonnet) está instalado no ambiente de empacotamento.
+hiddenimports += collect_submodules("webview")
+
 datas = collect_data_files("transformers") + collect_data_files("sounddevice")
-binaries = collect_dynamic_libs("sounddevice")
+datas += collect_data_files("webview")
+# Mockup web da UI (arquivo único, offline) → extraído em wisprflow/ui/web/.
+datas += [
+    (os.path.join(_SRC, "wisprflow", "ui", "web", "index.html"), "wisprflow/ui/web"),
+]
+binaries = collect_dynamic_libs("sounddevice") + collect_dynamic_libs("soundfile")
 
 a = Analysis(
     ["run_wisprflow.py"],
@@ -82,6 +122,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=ICON_PATH,
 )
 coll = COLLECT(
     exe,

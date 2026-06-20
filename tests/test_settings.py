@@ -1,0 +1,122 @@
+"""Testes do store de settings e da validação de hotkey — só lógica pura.
+
+Seguem a convenção do repo: nada de modelo, áudio ou GUI. O ``settings.json`` é
+redirecionado para um tmp_path via monkeypatch nos atributos do módulo.
+"""
+
+import os
+
+from wisprflow import settings
+from wisprflow.platform import hotkey
+
+
+def _redirect(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(settings, "RUNTIME_FILE", tmp_path / "runtime.json")
+
+
+def test_defaults_quando_sem_arquivo(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    cfg = settings.load_settings()
+    assert cfg == dict(settings.DEFAULTS)
+    assert cfg["device"] == "auto"
+
+
+def test_polish_defaults_e_round_trip(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    cfg = settings.load_settings()
+    assert cfg["polish_enabled"] is False  # offline por padrão
+    assert cfg["openrouter_model"] == "google/gemma-3-4b-it"
+    assert cfg["openrouter_api_key"] == ""
+    settings.save_settings({"polish_enabled": True, "openrouter_api_key": "k"})
+    cfg2 = settings.load_settings()
+    assert cfg2["polish_enabled"] is True
+    assert cfg2["openrouter_api_key"] == "k"
+
+
+def test_save_load_round_trip(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    settings.save_settings({"hotkey": "f9", "device": "cpu"})
+    cfg = settings.load_settings()
+    assert cfg["hotkey"] == "f9"
+    assert cfg["device"] == "cpu"
+    # chaves não tocadas mantêm o padrão
+    assert cfg["microphone"] is None
+
+
+def test_save_ignora_chaves_desconhecidas(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    out = settings.save_settings({"lixo": 123, "device": "xpu"})
+    assert "lixo" not in out
+    assert out["device"] == "xpu"
+    assert "lixo" not in settings.load_settings()
+
+
+def test_load_tolera_json_corrompido(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    (tmp_path / "settings.json").write_text("{ não é json", encoding="utf-8")
+    assert settings.load_settings() == dict(settings.DEFAULTS)
+
+
+def test_effective_device(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    assert settings.effective_device() is None  # "auto" → None (deixa get_device decidir)
+    settings.save_settings({"device": "cuda"})
+    assert settings.effective_device() == "cuda"
+
+
+def test_runtime_write_read(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    assert settings.read_runtime() == {}
+    settings.write_runtime({"device": "xpu", "device_name": "Intel Arc", "version": "0.2.0"})
+    rt = settings.read_runtime()
+    assert rt["device"] == "xpu"
+    assert rt["device_name"] == "Intel Arc"
+
+
+def test_status_write_read_clear(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    assert settings.read_status() == {}
+    settings.write_status("gravando", "detalhe")
+    s = settings.read_status()
+    assert s["state"] == "gravando"
+    assert s["detail"] == "detalhe"
+    assert s["pid"] == os.getpid()
+    settings.clear_status()
+    assert settings.read_status() == {}
+
+
+def test_pid_alive():
+    assert settings.pid_alive(os.getpid()) is True
+    assert settings.pid_alive(0) is False
+    assert settings.pid_alive(2**31 - 1) is False  # pid altíssimo, improvável de existir
+    assert settings.pid_alive("nan") is False
+    assert settings.pid_alive(None) is False
+
+
+def test_window_lock_e_comando(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "WINDOW_LOCK", tmp_path / "window.lock")
+    monkeypatch.setattr(settings, "WINDOW_CMD", tmp_path / "window_cmd.json")
+    assert settings.window_is_open() is False
+    settings.write_window_lock()  # grava o PID deste processo (vivo)
+    assert settings.window_is_open() is True
+    settings.clear_window_lock()
+    assert settings.window_is_open() is False
+    settings.write_window_command("config")
+    assert settings.read_window_command()["screen"] == "config"
+
+
+def test_window_is_open_pid_morto(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "WINDOW_LOCK", tmp_path / "window.lock")
+    (tmp_path / "window.lock").write_text(str(2**31 - 1), encoding="utf-8")  # PID improvável
+    assert settings.window_is_open() is False
+
+
+def test_is_valid_hotkey():
+    assert hotkey.is_valid_hotkey("right ctrl")
+    assert hotkey.is_valid_hotkey("RIGHT CTRL")  # normaliza caixa/espaços
+    assert hotkey.is_valid_hotkey("f9")
+    assert hotkey.is_valid_hotkey("a")  # caractere único
+    assert not hotkey.is_valid_hotkey("ctrl + a")  # acorde não é push-to-talk
+    assert not hotkey.is_valid_hotkey("")
+    assert not hotkey.is_valid_hotkey("ab")  # mais de um caractere e fora do mapa

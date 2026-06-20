@@ -25,7 +25,9 @@ def _word_level_errors(reference: str, hypothesis: str) -> list:
 def analyze_errors(dataset_dir: str | Path | None = None) -> dict:
     """Lê metadata.jsonl e retorna análise de erros por palavra.
 
-    Considera apenas entradas com ``source='read_aloud'`` e ``ground_truth``.
+    Considera entradas com ``ground_truth`` E ``transcription`` — ou seja, leitura
+    guiada (referência vs. saída do Whisper) e ditado livre corrigido no Histórico
+    (correção do usuário vs. saída original). As palavras que diferem são os erros.
     """
     dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATA_DIR
     metadata_file = dataset_dir / "metadata.jsonl"
@@ -41,10 +43,10 @@ def analyze_errors(dataset_dir: str | Path | None = None) -> dict:
             if not line:
                 continue
             entry = json.loads(line)
-            if entry.get("source") != "read_aloud":
-                continue
             ground_truth = entry.get("ground_truth", "")
             transcription = entry.get("transcription", "")
+            # Precisa de ambos: o alvo verificado (ground_truth) e a saída do
+            # modelo (transcription). Vale p/ read_aloud e correções de ditado livre.
             if not ground_truth or not transcription:
                 continue
 

@@ -24,6 +24,8 @@ dependencies = [
     "Pillow",
     "pyperclip",
     "platformdirs",
+    "pywebview",
+    "pythonnet; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -36,16 +38,22 @@ build = ["pyinstaller"]
 
 [project.scripts]
 wisprflow = "wisprflow.app:main"
+wisprflow-ui = "wisprflow.ui.window:main"
 wisprflow-read-aloud = "wisprflow.training.read_aloud:main"
 wisprflow-generate = "wisprflow.training.adaptive_generator:main"
 wisprflow-train = "wisprflow.training.finetune:main"
 wisprflow-autostart = "wisprflow.autostart:main"
+wisprflow-launcher = "wisprflow.launcher:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# O mockup web da UI é um data file dentro do pacote (instalação via wheel).
+[tool.setuptools.package-data]
+"wisprflow.ui" = ["web/*.html"]
 
 [tool.ruff]
 line-length = 100

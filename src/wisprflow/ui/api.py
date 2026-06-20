@@ -1,0 +1,456 @@
+"""Ponte JS↔Python da janela (``js_api`` do pywebview).
+
+Os métodos públicos desta classe ficam disponíveis no JS como
+``window.pywebview.api.<metodo>(...)`` e retornam valores serializáveis em JSON.
+São o único caminho do mockup web para o backend real: ler/gravar settings,
+listar e editar o histórico, tocar áudio, colar no cursor, enumerar microfones,
+abrir a pasta de dados e refletir o dispositivo/versão reais.
+
+Roda no PROCESSO da janela (separado da bandeja), que tem acesso a arquivos mas
+NÃO carrega o modelo Whisper. Por isso tudo aqui é I/O de disco, clipboard ou
+enumeração de dispositivos — nada de transcrição/estado de gravação ao vivo
+(isso viria do processo da bandeja via IPC, fora deste escopo).
+
+Imports pesados (sounddevice, soundfile, pyperclip, pynput) são lazy dentro dos
+métodos, seguindo a convenção do projeto — importar este módulo segue barato.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+
+from .. import config, settings
+
+try:
+    from .. import __version__ as VERSION
+except Exception:  # pragma: no cover - defensivo
+    VERSION = "0.0.0"
+
+logger = logging.getLogger(__name__)
+
+
+def _read_metadata() -> list[dict]:
+    """Lê todas as entradas de ``metadata.jsonl`` (lista vazia se não existir)."""
+    path = config.METADATA_FILE
+    if not path.exists():
+        return []
+    entries: list[dict] = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    entries.append(json.loads(line))
+    except (OSError, json.JSONDecodeError):
+        logger.exception("Falha ao ler metadata.jsonl")
+    return entries
+
+
+def _write_metadata(entries: list[dict]) -> None:
+    """Regrava ``metadata.jsonl`` inteiro de forma atômica (tmp + os.replace)."""
+    path = config.METADATA_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        for e in entries:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
+def _display_text(entry: dict) -> str:
+    """Texto a exibir: a correção do usuário (ground_truth) tem prioridade."""
+    return entry.get("ground_truth") or entry.get("transcription") or ""
+
+
+def _human_size(n: int) -> str:
+    """Formata bytes de forma legível (B/KB/MB/GB)."""
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GB"
+
+
+class Api:
+    """Objeto exposto ao JS como ``window.pywebview.api``."""
+
+    def __init__(self) -> None:
+        self._window = None  # referência à janela pywebview (para minimizar)
+        # Ignora um comando de troca de tela pré-existente: a janela já abriu na
+        # tela certa (via --tela). Só reage a comandos posteriores ao início.
+        self._last_cmd_ts = settings.read_window_command().get("ts", 0)
+
+    def set_window(self, window) -> None:
+        """Guarda a janela criada (usada por ``reuse`` para minimizar e colar)."""
+        self._window = window
+
+    # ----------------------------------------------------------------- settings
+    def get_settings(self) -> dict:
+        cfg = settings.load_settings()
+        cfg["openrouter_api_key"] = ""  # nunca devolve a chave ao JS (use get_polish.key_set)
+        return cfg
+
+    def save_settings(self, partial: dict) -> dict:
+        result = settings.save_settings(partial or {})
+        result["openrouter_api_key"] = ""  # idem: não ecoa a chave de volta
+        return result
+
+    # --------------------------------------------------------------- capabilities
+    def capabilities(self) -> dict:
+        """Estado estático/de runtime para a UI (device, modelo, LoRA, versão, autostart).
+
+        Lê o ``runtime.json`` escrito pelo app de ditado no último start (evita
+        importar torch aqui). Se o app nunca rodou, cai na escolha salva em
+        settings (ou "auto").
+        """
+        runtime = settings.read_runtime()
+        device = runtime.get("device") or settings.load_settings().get("device") or "auto"
+        device_name = runtime.get("device_name") or ""
+        lora = (config.ADAPTER_DIR / "adapter_config.json").exists()
+        return {
+            "device": device,  # "xpu" | "cuda" | "mps" | "cpu" | "auto"
+            "device_label": device.upper() if device and device != "auto" else "—",
+            "device_name": device_name,
+            "model_id": config.MODEL_ID,
+            "lora": lora,
+            "version": VERSION,
+            "data_dir": str(config.DATA_DIR),
+            "autostart": self.get_autostart(),
+        }
+
+    def get_status(self) -> dict:
+        """Estado ao vivo do app de ditado (para polling da janela).
+
+        Verifica o PID publicado: se o app não está mais rodando, devolve
+        "offline" em vez de um estado obsoleto.
+        """
+        s = settings.read_status()
+        if not s:
+            return {"state": "offline"}
+        pid = s.get("pid")
+        if pid and not settings.pid_alive(pid):
+            return {"state": "offline"}
+        return {"state": s.get("state", "offline"), "detail": s.get("detail", "")}
+
+    def poll_command(self) -> dict:
+        """Comando pendente da bandeja (trocar de tela + focar). {} se nenhum novo."""
+        cmd = settings.read_window_command()
+        ts = cmd.get("ts", 0)
+        if ts and ts > self._last_cmd_ts:
+            self._last_cmd_ts = ts
+            try:
+                if self._window is not None:
+                    self._window.restore()  # traz a janela à frente
+            except Exception:
+                pass
+            return {"screen": cmd.get("screen")}
+        return {}
+
+    # ------------------------------------------------------------------- histórico
+    def list_history(self) -> list[dict]:
+        """Entradas do histórico, mais recentes primeiro, no formato que o JS espera."""
+        out = []
+        for e in _read_metadata():
+            eid = e.get("id")
+            if eid is None:
+                continue
+            # O Histórico mostra o ditado livre. Entradas de leitura guiada
+            # (read_aloud) pertencem ao fluxo de treino: seu ground_truth é a
+            # frase de referência, não uma transcrição editável — não entram aqui.
+            if e.get("source") == "read_aloud":
+                continue
+            out.append(
+                {
+                    "id": str(eid),
+                    "texto": _display_text(e),
+                    "ts": e.get("timestamp"),  # epoch (segundos)
+                    "audio": bool(e.get("audio")),
+                    "source": e.get("source", "free"),
+                    "editado": bool(e.get("ground_truth")) and e.get("source") == "free",
+                }
+            )
+        out.sort(key=lambda x: x["ts"] or 0, reverse=True)
+        return out
+
+    def update_entry(self, entry_id: str, texto: str) -> dict:
+        """Persiste uma correção sem perder o par de treino.
+
+        Grava a correção em ``ground_truth`` e PRESERVA ``transcription`` (a saída
+        crua do Whisper). Assim a correção do usuário vira matéria-prima do
+        flywheel em vez de sobrescrever o sinal original.
+        """
+        entry_id = str(entry_id)
+        texto = (texto or "").strip()
+        if not texto:
+            return {"ok": False, "error": "Texto vazio."}
+        entries = _read_metadata()
+        found = False
+        for e in entries:
+            if str(e.get("id")) == entry_id:
+                # Não sobrescrever a referência de treino de uma leitura guiada.
+                if e.get("source") == "read_aloud":
+                    return {"ok": False, "error": "Entradas de leitura guiada não são editáveis."}
+                e["ground_truth"] = texto
+                found = True
+                break
+        if not found:
+            return {"ok": False, "error": "Entrada não encontrada."}
+        try:
+            _write_metadata(entries)
+        except OSError as exc:
+            logger.exception("Falha ao gravar correção")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "texto": texto}
+
+    def delete_entry(self, entry_id: str) -> dict:
+        """Remove a entrada do metadata.jsonl e apaga o .wav correspondente."""
+        entry_id = str(entry_id)
+        entries = _read_metadata()
+        kept = [e for e in entries if str(e.get("id")) != entry_id]
+        removed = next((e for e in entries if str(e.get("id")) == entry_id), None)
+        if removed is None:
+            return {"ok": False, "error": "Entrada não encontrada."}
+        try:
+            _write_metadata(kept)
+        except OSError as exc:
+            logger.exception("Falha ao remover entrada")
+            return {"ok": False, "error": str(exc)}
+        # Apaga o áudio associado (best-effort).
+        rel = removed.get("audio")
+        wav = (config.DATA_DIR / rel) if rel else (config.AUDIO_DIR / f"{entry_id}.wav")
+        try:
+            Path(wav).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Áudio não removido: %s", wav)
+        return {"ok": True}
+
+    # ----------------------------------------------------------------------- áudio
+    def play_audio(self, entry_id: str) -> dict:
+        """Toca o .wav da entrada (não bloqueante). Interrompe qualquer reprodução anterior."""
+        entry_id = str(entry_id)
+        entry = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
+        rel = entry.get("audio") if entry else None
+        wav = (config.DATA_DIR / rel) if rel else (config.AUDIO_DIR / f"{entry_id}.wav")
+        if not Path(wav).exists():
+            return {"ok": False, "error": "Áudio não encontrado."}
+        try:
+            import sounddevice as sd
+            import soundfile as sf
+
+            data, samplerate = sf.read(str(wav), dtype="float32")
+            sd.stop()
+            sd.play(data, samplerate)
+            duration = (len(data) / samplerate) if samplerate else 0.0
+        except Exception as exc:
+            logger.exception("Falha ao tocar áudio")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "duration": duration}
+
+    def stop_audio(self) -> dict:
+        try:
+            import sounddevice as sd
+
+            sd.stop()
+        except Exception:
+            pass
+        return {"ok": True}
+
+    # --------------------------------------------------------------- clipboard
+    def copy_text(self, text: str) -> dict:
+        """Copia para a área de transferência pelo lado Python (confiável no webview)."""
+        try:
+            import pyperclip
+
+            pyperclip.copy(text or "")
+        except Exception as exc:
+            logger.exception("Falha ao copiar")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
+
+    def reuse(self, text: str) -> dict:
+        """Reaproveita uma transcrição colando-a no app que estava em foco.
+
+        Minimiza a janela (devolve o foco ao app anterior) e cola via
+        ``paste_text``. Se algo falhar, garante o texto na área de transferência
+        para o usuário colar manualmente.
+        """
+        text = text or ""
+        # Garante o texto no clipboard de qualquer forma (fallback seguro).
+        try:
+            import pyperclip
+
+            pyperclip.copy(text)
+        except Exception:
+            pass
+        try:
+            if self._window is not None:
+                self._window.minimize()
+            import time
+
+            from ..platform import paste_text
+
+            time.sleep(0.25)  # dá tempo do SO devolver o foco ao app anterior
+            paste_text(text)
+            return {"ok": True, "mode": "pasted"}
+        except Exception as exc:
+            logger.exception("Falha ao colar no cursor")
+            return {"ok": True, "mode": "copied", "error": str(exc)}
+
+    # ---------------------------------------------------------------- microfones
+    def list_microphones(self) -> list[dict]:
+        """Dispositivos de entrada disponíveis [{index, name}] via sounddevice."""
+        try:
+            import sounddevice as sd
+
+            devices = sd.query_devices()
+        except Exception:
+            logger.exception("Falha ao enumerar microfones")
+            return []
+        mics = []
+        for idx, dev in enumerate(devices):
+            if dev.get("max_input_channels", 0) > 0:
+                mics.append({"index": idx, "name": dev.get("name", f"Dispositivo {idx}")})
+        return mics
+
+    # ---------------------------------------------------------------- pasta dados
+    def open_data_dir(self) -> dict:
+        """Abre a pasta de dados (DATA_DIR) no explorador do SO."""
+        path = config.DATA_DIR
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            if sys.platform.startswith("win"):
+                os.startfile(str(path))  # noqa: S606 - caminho interno conhecido
+            elif sys.platform == "darwin":
+                import subprocess
+
+                subprocess.run(["open", str(path)])  # noqa: S603,S607
+            else:
+                import subprocess
+
+                subprocess.run(["xdg-open", str(path)])  # noqa: S603,S607
+        except Exception as exc:
+            logger.exception("Falha ao abrir a pasta de dados")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "path": str(path)}
+
+    # --------------------------------------------------------------- privacidade
+    def data_stats(self) -> dict:
+        """Tamanho total dos áudios + contagens (para a seção de privacidade)."""
+        total_bytes = 0
+        audio_count = 0
+        try:
+            if config.AUDIO_DIR.exists():
+                for f in config.AUDIO_DIR.iterdir():
+                    if f.is_file():
+                        try:
+                            total_bytes += f.stat().st_size
+                        except OSError:
+                            continue
+                        if f.suffix == ".wav":
+                            audio_count += 1
+        except OSError:
+            pass
+        return {
+            "bytes": total_bytes,
+            "human": _human_size(total_bytes),
+            "audio_count": audio_count,
+            "entry_count": len(_read_metadata()),
+        }
+
+    def delete_all(self) -> dict:
+        """Apaga TODAS as transcrições e áudios (metadata.jsonl + audio/*.wav).
+
+        Preserva o adaptador LoRA (modelo treinado) e a fila de frases — só
+        remove as gravações/transcrições do usuário.
+        """
+        removed = 0
+        try:
+            if config.AUDIO_DIR.exists():
+                for f in list(config.AUDIO_DIR.iterdir()):
+                    if f.is_file() and f.suffix == ".wav":
+                        try:
+                            f.unlink()
+                            removed += 1
+                        except OSError:
+                            continue
+        except OSError:
+            pass
+        try:
+            config.METADATA_FILE.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.exception("Falha ao apagar metadata")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "removed_audio": removed}
+
+    # ------------------------------------------------------------------- atalho
+    def set_hotkey(self, name: str) -> dict:
+        """Valida (contra hotkey.is_valid_hotkey) e persiste o atalho de push-to-talk."""
+        from ..platform.hotkey import is_valid_hotkey
+
+        name = (name or "").strip().lower()
+        if not is_valid_hotkey(name):
+            return {"ok": False, "error": "Use uma única tecla (ex.: Ctrl direito, F9)."}
+        settings.save_settings({"hotkey": name})
+        return {"ok": True, "hotkey": name, "aplicar": "Vale ao reiniciar o Flow PT."}
+
+    # ---------------------------------------------------------------- autostart
+    def get_autostart(self) -> bool:
+        from .. import autostart
+
+        return autostart.is_installed()
+
+    def set_autostart(self, enabled: bool) -> dict:
+        """Instala/remove o autostart. Captura SystemExit (autostart sai em falha)."""
+        from .. import autostart
+
+        try:
+            if enabled:
+                autostart.install()
+            else:
+                autostart.remove()
+        except SystemExit:
+            return {"ok": False, "error": "Sem privilégio (rode como Administrador)."}
+        except Exception as exc:
+            logger.exception("Falha no autostart")
+            return {"ok": False, "error": str(exc)}
+        installed = autostart.is_installed()
+        settings.save_settings({"autostart": installed})
+        return {"ok": True, "autostart": installed}
+
+    # ----------------------------------------------------------- polimento (LLM)
+    def get_polish(self) -> dict:
+        """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``."""
+        from .. import polish
+
+        cfg = settings.load_settings()
+        return {
+            "enabled": bool(cfg.get("polish_enabled")),
+            "model": cfg.get("openrouter_model") or polish.DEFAULT_MODEL,
+            "provider": "openrouter",
+            "key_set": bool(polish.resolve_api_key(cfg)),  # settings → env → .env
+            "models": polish.SUGGESTED_MODELS,
+        }
+
+    def set_polish(self, partial: dict) -> dict:
+        """Persiste config do polimento e devolve ``get_polish()``.
+
+        Aceita as chaves de settings ``polish_enabled`` / ``openrouter_model`` /
+        ``openrouter_api_key`` (campos ausentes não mudam). Recebe um dict porque é
+        assim que o pywebview repassa os argumentos do JS (como ``save_settings``).
+        """
+        partial = partial or {}
+        allowed: dict = {}
+        if "polish_enabled" in partial:
+            allowed["polish_enabled"] = bool(partial["polish_enabled"])
+        if "openrouter_model" in partial:
+            allowed["openrouter_model"] = str(partial["openrouter_model"] or "").strip()
+        if "openrouter_api_key" in partial:
+            allowed["openrouter_api_key"] = str(partial["openrouter_api_key"] or "").strip()
+        if allowed:
+            settings.save_settings(allowed)
+        return self.get_polish()

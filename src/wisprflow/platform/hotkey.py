@@ -13,6 +13,37 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+# Nomes amigáveis aceitos como tecla de push-to-talk (devem casar com as chaves
+# de _build_key_map). Mantido como constante PURA (sem pynput) para que a janela
+# de Configurações valide um atalho sem importar pynput nem abrir um listener.
+KEY_NAMES: tuple[str, ...] = (
+    "right ctrl",
+    "left ctrl",
+    "ctrl",
+    "right shift",
+    "left shift",
+    "shift",
+    "right alt",
+    "left alt",
+    "alt",
+    "alt gr",
+    "caps lock",
+    "tab",
+    "space",
+    *(f"f{i}" for i in range(1, 13)),
+)
+
+
+def is_valid_hotkey(name: str) -> bool:
+    """True se ``name`` é uma tecla única válida para push-to-talk.
+
+    Aceita os nomes amigáveis de ``KEY_NAMES`` ou um único caractere. Espelha o
+    que ``_resolve`` consegue resolver, mas sem importar pynput — seguro para
+    validar a escolha do usuário no processo da janela.
+    """
+    name = (name or "").strip().lower()
+    return name in KEY_NAMES or len(name) == 1
+
 
 def _build_key_map():
     """Mapeia nomes amigáveis de tecla → tupla de teclas pynput aceitáveis."""
@@ -25,9 +56,13 @@ def _build_key_map():
         "right shift": (kb.Key.shift_r,),
         "left shift": (kb.Key.shift_l,),
         "shift": (kb.Key.shift, kb.Key.shift_l, kb.Key.shift_r),
-        "right alt": (kb.Key.alt_r,),
+        # AltGr: em teclados PT-BR (ABNT2) a tecla física "Alt direito" é AltGr,
+        # e o Windows/pynput a reporta como `alt_gr` (+ um Ctrl esquerdo fantasma),
+        # NÃO como `alt_r`. Aceitar os dois faz o "right alt" funcionar em ambos os
+        # layouts (US reporta alt_r; ABNT2 reporta alt_gr para a mesma tecla).
+        "right alt": (kb.Key.alt_r, kb.Key.alt_gr),
         "left alt": (kb.Key.alt_l,),
-        "alt": (kb.Key.alt, kb.Key.alt_l, kb.Key.alt_r),
+        "alt": (kb.Key.alt, kb.Key.alt_l, kb.Key.alt_r, kb.Key.alt_gr),
         "alt gr": (kb.Key.alt_gr,),
         "caps lock": (kb.Key.caps_lock,),
         "tab": (kb.Key.tab,),
