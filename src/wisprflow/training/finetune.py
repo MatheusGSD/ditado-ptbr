@@ -33,6 +33,7 @@ from transformers import (
 )
 
 from .. import config
+from .selection import training_text
 
 MIN_ENTRIES = 10
 
@@ -79,12 +80,15 @@ def _load_dataset(hard_only: bool = True) -> Dataset:
             if not line:
                 continue
             entry = json.loads(line)
-            if hard_only and entry.get("source") != "read_aloud":
-                continue
-            text = entry.get("ground_truth") or entry.get("transcription", "")
+            # Pares verificados por humano: leitura guiada OU ditado livre
+            # corrigido no Histórico (ambos têm ground_truth).
+            text = training_text(entry, hard_only=hard_only)
             if not text:
                 continue
-            audio_path = config.DATA_DIR / entry["audio"]
+            rel = entry.get("audio")
+            if not rel:
+                continue
+            audio_path = config.DATA_DIR / rel
             if not audio_path.exists():
                 continue
             records.append({"audio_path": str(audio_path), "text": text})
@@ -92,7 +96,7 @@ def _load_dataset(hard_only: bool = True) -> Dataset:
     if len(records) < MIN_ENTRIES:
         raise ValueError(
             f"Apenas {len(records)} entradas válidas (mínimo: {MIN_ENTRIES}). "
-            "Execute mais sessões de leitura guiada antes de treinar."
+            "Faça sessões de leitura guiada ou corrija transcrições no Histórico antes de treinar."
         )
 
     print(f"Dataset: {len(records)} entradas carregadas.")

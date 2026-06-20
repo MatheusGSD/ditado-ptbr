@@ -1,0 +1,219 @@
+"""Store de preferências do usuário (``settings.json`` em ``DATA_DIR``).
+
+``config.py`` é só constantes + variáveis de ambiente (imutável em runtime). As
+escolhas feitas na janela de Configurações — atalho, microfone, dispositivo,
+iniciar com o sistema — precisam de um lugar persistente e compartilhado entre o
+processo da bandeja (``wisprflow.app``) e o processo separado da janela
+(``wisprflow.ui``). Este módulo é essa fonte de verdade única.
+
+Além disso, mantém um ``runtime.json`` efêmero: o app de ditado grava ali o
+dispositivo realmente carregado (ex.: ``xpu`` / nome da GPU) ao iniciar, para que
+a janela exiba o status real sem precisar importar ``torch`` nem carregar o
+modelo (ela roda noutro processo, sem o modelo). É um retrato do último start —
+não estado ao vivo.
+
+Só depende de ``config`` (barato); nada de torch/áudio aqui.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from . import config
+
+SETTINGS_FILE: Path = config.DATA_DIR / "settings.json"
+RUNTIME_FILE: Path = config.DATA_DIR / "runtime.json"
+STATUS_FILE: Path = config.DATA_DIR / "status.json"
+WINDOW_LOCK: Path = config.DATA_DIR / "window.lock"
+WINDOW_CMD: Path = config.DATA_DIR / "window_cmd.json"
+
+# Chaves reconhecidas + seus padrões. Só estas são lidas/gravadas (entradas
+# desconhecidas no arquivo são ignoradas, evitando lixo de versões futuras).
+DEFAULTS: dict = {
+    "hotkey": config.HOTKEY,  # nome aceito por platform.hotkey (ex.: "right ctrl")
+    "microphone": None,  # None = auto-detectar; senão índice do sounddevice
+    "device": "auto",  # "auto" | "cpu" | "xpu" | "cuda" | "mps"
+    "autostart": None,  # None = ainda não definido pelo usuário; senão bool
+}
+
+
+def _read_json(path: Path) -> dict:
+    """Lê um JSON de dicionário; devolve {} em qualquer falha (arquivo/parse)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    """Grava JSON de forma atômica (tmp + os.replace) para não corromper o arquivo."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------------------
+# Preferências do usuário
+# ---------------------------------------------------------------------------
+
+
+def load_settings() -> dict:
+    """Retorna os settings (padrões + sobrescritas do arquivo, só chaves conhecidas)."""
+    data = dict(DEFAULTS)
+    stored = _read_json(SETTINGS_FILE)
+    data.update({k: v for k, v in stored.items() if k in DEFAULTS})
+    return data
+
+
+def save_settings(partial: dict) -> dict:
+    """Mescla ``partial`` (só chaves conhecidas) sobre o atual, grava e retorna o resultado."""
+    current = load_settings()
+    current.update({k: v for k, v in partial.items() if k in DEFAULTS})
+    _write_json_atomic(SETTINGS_FILE, current)
+    return current
+
+
+def effective_device() -> str | None:
+    """Dispositivo a passar para ``model.load_model``.
+
+    ``None`` quando "auto" (deixa ``config.get_device()`` escolher); senão o
+    nome explícito salvo pelo usuário.
+    """
+    device = load_settings().get("device", "auto")
+    return None if device in (None, "auto") else str(device)
+
+
+# ---------------------------------------------------------------------------
+# Runtime (retrato do último start do app de ditado)
+# ---------------------------------------------------------------------------
+
+
+def write_runtime(info: dict) -> None:
+    """Grava o retrato de runtime (device/nome/versão) para a janela ler. Best-effort."""
+    try:
+        _write_json_atomic(RUNTIME_FILE, info)
+    except OSError:
+        pass
+
+
+def read_runtime() -> dict:
+    """Lê o retrato de runtime; {} se o app de ditado nunca rodou nesta máquina."""
+    return _read_json(RUNTIME_FILE)
+
+
+# ---------------------------------------------------------------------------
+# Status ao vivo (estado do app de ditado, lido pela janela por polling)
+# ---------------------------------------------------------------------------
+#
+# O app de ditado (processo da bandeja) publica seu estado aqui a cada transição
+# (carregando/aguardando/gravando/transcrevendo/erro) junto do próprio PID. A
+# janela (processo separado) faz polling e reflete na sidebar. O PID permite à
+# janela distinguir "app rodando" de "app fechado" (status obsoleto).
+
+
+def write_status(state: str, detail: str = "") -> None:
+    """Publica o estado atual do app de ditado. Best-effort (não derruba o app)."""
+    try:
+        _write_json_atomic(
+            STATUS_FILE, {"state": state, "detail": detail, "pid": os.getpid(), "ts": time.time()}
+        )
+    except OSError:
+        pass
+
+
+def read_status() -> dict:
+    """Lê o status publicado; {} se o app nunca rodou ou o arquivo sumiu."""
+    return _read_json(STATUS_FILE)
+
+
+def clear_status() -> None:
+    """Remove o status (chamado ao sair do app → a janela passa a mostrar offline)."""
+    try:
+        STATUS_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def pid_alive(pid) -> bool:
+    """True se o processo ``pid`` ainda está vivo (multiplataforma, sem psutil)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform.startswith("win"):
+        import ctypes
+
+        # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000 — só consulta, não mexe.
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)  # POSIX: sinal 0 só testa existência
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # existe, mas de outro usuário
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Instância única da janela + comando de troca de tela (app→janela)
+# ---------------------------------------------------------------------------
+#
+# A janela grava seu PID num lock ao abrir e o remove ao fechar. A bandeja, ao
+# pedir para abrir a janela, checa o lock: se já há uma janela viva, em vez de
+# abrir uma segunda, grava um "comando" (qual tela mostrar) que a janela existente
+# lê por polling e usa para trazer-se à frente e trocar de tela.
+
+
+def write_window_lock(pid: int | None = None) -> None:
+    """Grava o lock da janela com ``pid`` (padrão: o processo atual).
+
+    A bandeja grava com o PID do filho logo após o Popen (fecha a janela do
+    TOCTOU); a própria janela regrava com o seu PID em ``open_window`` (mesmo valor).
+    """
+    try:
+        WINDOW_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        WINDOW_LOCK.write_text(str(pid if pid is not None else os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_window_lock() -> None:
+    try:
+        WINDOW_LOCK.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def window_is_open() -> bool:
+    """True se há um processo de janela vivo (lock presente e PID ativo)."""
+    try:
+        pid = int(WINDOW_LOCK.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return pid_alive(pid)
+
+
+def write_window_command(screen: str | None) -> None:
+    """Pede à janela existente que mostre ``screen`` e venha à frente."""
+    try:
+        _write_json_atomic(WINDOW_CMD, {"screen": screen or "historico", "ts": time.time()})
+    except OSError:
+        pass
+
+
+def read_window_command() -> dict:
+    return _read_json(WINDOW_CMD)

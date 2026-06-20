@@ -1,0 +1,1555 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Flow PT — Ditado por voz</title>
+<!--
+  Flow PT — interface do app (ditado por voz local, PT-BR).
+  Arquivo único, 100% offline: nenhum CDN, fonte externa ou dependência.
+  Dentro do pywebview, o JS conversa com o backend pela ponte
+  window.pywebview.api (ver wisprflow/ui/api.py): histórico real, settings,
+  áudio, atalho, autostart, etc. Aberto num navegador comum (sem ponte), cai
+  em MODO MOCK e segue navegável como maquete. Os "TODO" restantes marcam só o
+  Polimento por LLM (fase pós-v1). A janela é nativa (pywebview): NÃO há barra
+  de título nem botões min/max/close no HTML.
+-->
+<style>
+  /* ===================================================================
+     Paleta e tokens
+     =================================================================== */
+  :root {
+    --paper:        #FAF9F6;  /* fundo da área de conteúdo            */
+    --sidebar:      #F2F0EB;  /* fundo da barra lateral               */
+    --card:         #FFFFFF;  /* cartões                              */
+    --border:       #ECEAE4;  /* borda sutil                          */
+    --border-strong:#E0DDD4;  /* borda em controles/hover             */
+    --ink:          #1C1B19;  /* texto primário                       */
+    --muted:        #6B6862;  /* texto secundário                     */
+    --faint:        #A8A49B;  /* ícone decorativo / controle desabilitado */
+    --faint-text:   #6E6A62;  /* texto secundário discreto (passa AA)  */
+    --accent:       #0E7C66;  /* teal — ativo, toggles, links         */
+    --accent-soft:  #E3F0EC;  /* fundo teal bem claro                 */
+    --primary:      #1A1A1A;  /* botão primário escuro                */
+    --danger:       #B23B3B;  /* ação destrutiva (excluir)            */
+    --green:        #2E9E5B;  /* bolinha de status "offline"          */
+    --shadow:       0 1px 2px rgba(28, 27, 25, .06), 0 1px 3px rgba(28, 27, 25, .04);
+    --shadow-pop:   0 8px 24px rgba(28, 27, 25, .12);
+    --radius:       12px;
+    --radius-sm:    8px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Foco visível e acessível em qualquer elemento interativo */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  button { font-family: inherit; font-size: inherit; color: inherit; }
+
+  ::selection { background: var(--accent-soft); }
+
+  /* ===================================================================
+     Shell: sidebar + conteúdo
+     =================================================================== */
+  .app {
+    display: flex;
+    height: 100vh;
+    min-width: 960px;       /* layout pensado para ~960–1280px */
+    overflow: hidden;
+  }
+
+  /* ---- Sidebar ---- */
+  .sidebar {
+    width: 224px;
+    flex: 0 0 224px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 18px 14px 14px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 8px 18px;
+  }
+  .brand .glyph {
+    width: 30px; height: 30px;
+    border-radius: 9px;
+    background: var(--accent);
+    display: grid; place-items: center;
+    color: #fff;
+    flex: 0 0 auto;
+  }
+  .brand .wordmark {
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -.01em;
+  }
+  .brand .wordmark small {
+    color: var(--muted);
+    font-weight: 500;
+    margin-left: 2px;
+  }
+
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    padding: 9px 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    text-align: left;
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: background .12s ease, color .12s ease, border-color .12s ease;
+  }
+  .nav-item .ico { flex: 0 0 auto; color: currentColor; opacity: .9; }
+  .nav-item:hover:not(.is-active):not(:disabled) {
+    background: rgba(28, 27, 25, .045);
+    color: var(--ink);
+  }
+  .nav-item.is-active {
+    background: var(--card);
+    border-color: var(--border);
+    color: var(--accent);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+  .nav-item:disabled {
+    color: var(--faint);
+    cursor: default;
+  }
+  .nav-item .grow { flex: 1 1 auto; }
+
+  .badge-soon {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: var(--faint-text);
+    background: rgba(28, 27, 25, .05);
+    border-radius: 999px;
+    padding: 2px 7px;
+    white-space: nowrap;
+  }
+
+  .nav-caption {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--faint-text);
+    padding: 16px 12px 6px;
+  }
+
+  .sidebar-foot {
+    margin-top: auto;
+    padding: 12px 10px 2px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .status {
+    display: flex; align-items: center; gap: 7px;
+    font-size: 12px; color: var(--muted);
+  }
+  .status .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 3px rgba(46, 158, 91, .15);
+    flex: 0 0 auto;
+  }
+  /* Estados ao vivo do ponto de status (cor + pulso na gravação) */
+  .status .dot.is-rec  { background: var(--danger); box-shadow: 0 0 0 3px rgba(178, 59, 59, .18); animation: pulse 1.2s ease-in-out infinite; }
+  .status .dot.is-busy { background: #C98A00; box-shadow: 0 0 0 3px rgba(201, 138, 0, .18); }
+  .status .dot.is-off  { background: var(--faint); box-shadow: none; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+  .status .ver { color: var(--faint-text); }
+
+  /* ---- Área de conteúdo ---- */
+  .content {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 32px 40px 40px;
+  }
+  .content-inner { max-width: 860px; margin: 0 auto; }
+
+  .screen { display: none; }
+  .screen.is-active { display: block; animation: fade .18s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  .page-title { font-size: 22px; font-weight: 680; letter-spacing: -.02em; margin: 0; }
+  .page-sub   { color: var(--muted); margin: 4px 0 0; font-size: 13px; }
+
+  /* ===================================================================
+     Busca
+     =================================================================== */
+  .search {
+    position: relative;
+    display: flex; align-items: center;
+    width: 260px;
+  }
+  .search .ico {
+    position: absolute; left: 11px;
+    color: var(--faint-text); pointer-events: none;
+  }
+  .search input {
+    width: 100%;
+    padding: 9px 12px 9px 34px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .search input::placeholder { color: var(--faint-text); }
+  .search input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  /* ===================================================================
+     Histórico
+     =================================================================== */
+  .day-group { margin-bottom: 22px; }
+  .day-label {
+    font-size: 11px; font-weight: 600;
+    letter-spacing: .06em; text-transform: uppercase;
+    color: var(--faint-text);
+    margin: 0 0 8px 4px;
+  }
+
+  .entries {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+
+  .entry {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 13px 14px;
+    border-bottom: 1px solid var(--border);
+    position: relative;
+  }
+  .entry:last-child { border-bottom: 0; }
+  .entry:hover { background: #FCFBF8; }
+
+  .entry .time {
+    flex: 0 0 46px;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    padding-top: 1px;
+  }
+  .entry .text {
+    flex: 1 1 auto;
+    color: var(--ink);
+    font-size: 13.5px;
+    min-width: 0;
+    word-wrap: break-word;
+  }
+  .entry .text[contenteditable="true"] {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+    background: #fff;
+  }
+
+  .entry .actions {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+    transform: translateX(4px);
+    transition: opacity .12s ease, transform .12s ease;
+    align-self: center;
+  }
+  .entry:hover .actions,
+  .entry:focus-within .actions { opacity: 1; transform: none; }
+
+  .icon-btn {
+    width: 30px; height: 30px;
+    display: grid; place-items: center;
+    border: 0; border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background .1s ease, color .1s ease;
+  }
+  .icon-btn:hover { background: rgba(28, 27, 25, .07); color: var(--ink); }
+  .icon-btn.danger:hover { background: #F7E9E9; color: var(--danger); }
+  /* entrada tocando: botão "ouvir" vira "parar" em destaque e as ações ficam visíveis */
+  .icon-btn.is-playing { background: var(--accent-soft); color: var(--accent); }
+  .entry.is-playing .actions { opacity: 1; transform: none; }
+
+  .hist-foot {
+    display: flex; align-items: center; gap: 7px;
+    color: var(--faint-text); font-size: 12px;
+    margin-top: 18px; padding-left: 4px;
+  }
+
+  /* ---- Estado vazio / sem resultados ---- */
+  .empty {
+    text-align: center;
+    padding: 64px 20px;
+    color: var(--muted);
+  }
+  .empty .ring {
+    width: 64px; height: 64px;
+    margin: 0 auto 18px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: grid; place-items: center;
+  }
+  .empty h3 { margin: 0 0 6px; font-size: 16px; font-weight: 620; color: var(--ink); }
+  .empty p  { margin: 0 0 18px; font-size: 13px; }
+
+  /* ---- Banner de setup/onboarding ---- */
+  .banner {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 12px 14px; margin-bottom: 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: #FCFBF8;
+    font-size: 13px; line-height: 1.45;
+    color: var(--ink);
+  }
+  .banner[hidden] { display: none; }
+  .banner .b-ico { flex: 0 0 auto; margin-top: 1px; color: var(--muted); }
+  .banner.is-busy { border-color: #BFE0D6; background: var(--accent-soft); }
+  .banner.is-busy .b-ico { color: var(--accent); }
+  .banner.is-warn { border-color: #E6C9A8; background: #FBF3E8; }
+  .banner.is-warn .b-ico { color: #9A6B1F; }
+
+  /* ===================================================================
+     Botões
+     =================================================================== */
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 8px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 13px; font-weight: 550;
+    cursor: pointer;
+    transition: background .1s ease, border-color .1s ease;
+  }
+  .btn:hover { background: #F6F4EF; border-color: #D4D0C6; }
+  .btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+  }
+  .btn-primary:hover { background: #000; border-color: #000; }
+  .btn-danger { color: var(--danger); border-color: #E3C4C4; }
+  .btn-danger:hover { background: #F7E9E9; border-color: var(--danger); }
+  .btn-danger.is-armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+  /* ===================================================================
+     Configurações
+     =================================================================== */
+  .settings-section { margin-bottom: 26px; }
+  .section-cap {
+    font-size: 11px; font-weight: 600;
+    letter-spacing: .06em; text-transform: uppercase;
+    color: var(--faint-text);
+    margin: 0 0 9px 4px;
+    display: flex; align-items: center; gap: 8px;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .card.is-dim { opacity: .62; }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 15px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .row:last-child { border-bottom: 0; }
+
+  .row .label { font-size: 13.5px; font-weight: 580; color: var(--ink); }
+  .row .desc  { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .row .desc code {
+    background: rgba(28,27,25,.05);
+    border-radius: 5px; padding: 1px 5px;
+    font-size: 11.5px;
+  }
+  .row .control { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+
+  /* kbd chip do atalho */
+  kbd {
+    display: inline-block;
+    font-family: inherit;
+    font-size: 12px; font-weight: 600;
+    color: var(--ink);
+    background: #F4F2EC;
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    border-radius: 7px;
+    padding: 4px 9px;
+    min-width: 22px; text-align: center;
+  }
+
+  /* select estilizado (mantém o <select> nativo p/ acessibilidade) */
+  .select {
+    position: relative; display: inline-flex; align-items: center;
+  }
+  .select select {
+    appearance: none; -webkit-appearance: none;
+    font-family: inherit; font-size: 13px; color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    padding: 8px 34px 8px 12px;
+    min-width: 210px;
+    cursor: pointer;
+  }
+  .select select:hover { border-color: #D4D0C6; }
+  .select select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .select select:disabled { color: var(--faint); cursor: default; background: #FAF9F6; }
+  .select .chev {
+    position: absolute; right: 11px; pointer-events: none;
+    color: var(--muted);
+  }
+
+  /* toggle / switch */
+  .switch {
+    --w: 42px; --h: 24px;
+    position: relative;
+    width: var(--w); height: var(--h);
+    border: 0; padding: 0;
+    border-radius: 999px;
+    background: #D8D4CB;
+    cursor: pointer;
+    transition: background .15s ease;
+    flex: 0 0 auto;
+  }
+  .switch .knob {
+    position: absolute; top: 3px; left: 3px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0,0,0,.25);
+    transition: transform .15s ease;
+  }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"] .knob { transform: translateX(18px); }
+  .switch:disabled { cursor: default; opacity: .5; }
+
+  /* campos de texto (preview LLM, desabilitados) */
+  .field {
+    font-family: inherit; font-size: 13px; color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    padding: 8px 12px;
+    width: 230px;
+  }
+  .field:disabled { background: #FAF9F6; color: var(--faint); cursor: not-allowed; }
+  .field::placeholder { color: var(--faint); }
+
+  /* sub-bloco do Polimento por LLM */
+  .sub {
+    padding: 6px 18px 16px;
+    display: grid; gap: 12px;
+    background: #FCFBF8;
+    border-top: 1px solid var(--border);
+  }
+  .seg {
+    display: inline-flex; padding: 3px; gap: 3px;
+    background: #F1EFE9; border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .seg button {
+    border: 0; background: transparent; cursor: not-allowed;
+    padding: 5px 13px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 550; color: var(--faint);
+  }
+  .seg button[aria-pressed="true"] { background: #fff; color: var(--muted); box-shadow: var(--shadow); }
+  .sub-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .sub-row .label { font-size: 13px; font-weight: 550; color: var(--faint); }
+
+  .pill-soon {
+    font-size: 10px; font-weight: 600; letter-spacing: .02em;
+    color: #0B6B58;  /* teal escurecido — passa AA sobre accent-soft */
+    background: var(--accent-soft);
+    border-radius: 999px; padding: 2px 8px;
+  }
+
+  .settings-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--faint-text); font-size: 12px;
+    margin-top: 22px; padding: 0 4px;
+  }
+
+  /* ===================================================================
+     Captura de atalho (estado inline ao clicar "Alterar")
+     =================================================================== */
+  .capturing kbd { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+  /* ===================================================================
+     Toast
+     =================================================================== */
+  .toast {
+    position: fixed; left: 50%; bottom: 26px;
+    transform: translateX(-50%) translateY(12px);
+    background: var(--primary); color: #fff;
+    font-size: 13px; font-weight: 500;
+    padding: 10px 16px; border-radius: 10px;
+    box-shadow: var(--shadow-pop);
+    opacity: 0; pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+    z-index: 50;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* A <section> da tela recebe foco ao trocar de tela (orientação p/ leitor de
+     tela) — sem desenhar um contorno grande no container. */
+  .screen:focus { outline: none; }
+
+  /* ===================================================================
+     Movimento reduzido — respeita a preferência do SO (WCAG 2.3.3)
+     =================================================================== */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+      scroll-behavior: auto !important;
+    }
+    .screen.is-active { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="glyph" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+          <path d="M5 11a7 7 0 0 0 14 0"></path>
+          <line x1="12" y1="18" x2="12" y2="22"></line>
+        </svg>
+      </span>
+      <span class="wordmark">Flow <small>PT</small></span>
+    </div>
+
+    <nav class="nav" aria-label="Navegação principal">
+      <!-- Itens ATIVOS -->
+      <button class="nav-item is-active" data-screen="historico" aria-current="page">
+        <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 3v5h5"></path>
+          <path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"></path>
+          <path d="M12 7v5l3 2"></path>
+        </svg>
+        <span class="grow">Histórico</span>
+      </button>
+
+      <button class="nav-item" data-screen="config">
+        <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span class="grow">Configurações</span>
+      </button>
+
+      <!-- Navegação FUTURA (desabilitada) -->
+      <div class="nav-caption">Em breve</div>
+
+      <button class="nav-item" disabled aria-disabled="true">
+        <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15l-1.9-4.1L5.5 9l4.6-1.4L12 3z"></path>
+          <path d="M19 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"></path>
+        </svg>
+        <span class="grow">Polimento</span>
+        <span class="badge-soon">em breve</span>
+      </button>
+
+      <button class="nav-item" disabled aria-disabled="true">
+        <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+        <span class="grow">Dicionário</span>
+        <span class="badge-soon">em breve</span>
+      </button>
+
+      <button class="nav-item" disabled aria-disabled="true">
+        <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="16 18 22 12 16 6"></polyline>
+          <polyline points="8 6 2 12 8 18"></polyline>
+        </svg>
+        <span class="grow">Snippets</span>
+        <span class="badge-soon">em breve</span>
+      </button>
+
+      <button class="nav-item" disabled aria-disabled="true">
+        <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 10v6"></path>
+          <path d="M2 10l10-5 10 5-10 5-10-5z"></path>
+          <path d="M6 12v5c0 1 2.7 2.5 6 2.5s6-1.5 6-2.5v-5"></path>
+        </svg>
+        <span class="grow">Treino</span>
+        <span class="badge-soon">em breve</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <!-- Device/versão reais vêm de Api.capabilities() (runtime.json). "offline"
+           é fixo: é a proposta do produto. -->
+      <div class="status"><span class="dot" aria-hidden="true"></span> <span id="stat-word">offline</span> · <span id="stat-device">XPU</span></div>
+      <div class="status"><span class="ver" id="stat-version">v0.2.0</span></div>
+    </div>
+  </aside>
+
+  <!-- ================= CONTEÚDO ================= -->
+  <main class="content">
+    <div class="content-inner">
+
+      <!-- ---------- TELA 1: HISTÓRICO ---------- -->
+      <section id="screen-historico" class="screen is-active" aria-labelledby="hist-title">
+        <!-- Banner de setup/onboarding — dirigido por Api.get_status() (oculto por padrão). -->
+        <div id="setup-banner" class="banner" role="status" aria-live="polite" hidden>
+          <span class="b-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="13"></line><line x1="12" y1="16.5" x2="12" y2="16.5"></line></svg>
+          </span>
+          <span class="b-text" id="setup-text"></span>
+        </div>
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" id="hist-title">Histórico</h1>
+            <p class="page-sub">Tudo que você ditou, salvo só aqui no seu computador.</p>
+          </div>
+          <div class="search" role="search">
+            <span class="ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+            </span>
+            <input id="search" type="search" placeholder="Buscar nas transcrições…" aria-label="Buscar nas transcrições" autocomplete="off" />
+          </div>
+        </div>
+
+        <!-- Lista renderizada via JS a partir do mock (ver TRANSCRICOES) -->
+        <div id="hist-list"></div>
+
+        <div class="hist-foot" id="hist-foot">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          Armazenado localmente. Nada é enviado para a nuvem.
+        </div>
+      </section>
+
+      <!-- ---------- TELA 2: CONFIGURAÇÕES ---------- -->
+      <section id="screen-config" class="screen" aria-labelledby="cfg-title">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" id="cfg-title">Configurações</h1>
+            <p class="page-sub">Ajuste a captura, o processamento e onde os dados ficam.</p>
+          </div>
+        </div>
+
+        <!-- Captura -->
+        <div class="settings-section">
+          <p class="section-cap">Captura</p>
+          <div class="card">
+            <!-- 1. Atalho -->
+            <div class="row" id="row-atalho">
+              <div>
+                <div class="label">Atalho de ditado</div>
+                <div class="desc">Segure <strong>Ctrl direito</strong> e fale. Solte para transcrever.</div>
+              </div>
+              <div class="control">
+                <!-- Atalho real via Api.get_settings()/set_hotkey() (valida contra hotkey.py) -->
+                <kbd id="hotkey-chip">Ctrl direito</kbd>
+                <button class="btn" id="btn-alterar">Alterar</button>
+              </div>
+            </div>
+
+            <!-- 2. Microfone -->
+            <div class="row">
+              <div>
+                <div class="label">Microfone</div>
+                <div class="desc">Dispositivo de entrada usado na gravação.</div>
+              </div>
+              <div class="control">
+                <!-- Populado por Api.list_microphones() (sounddevice). Os itens
+                     abaixo são só fallback quando aberto fora do pywebview. -->
+                <div class="select">
+                  <select id="sel-mic" aria-label="Microfone">
+                    <option value="">Auto-detectar</option>
+                    <option>Microfone interno (Realtek)</option>
+                    <option>Headset Logitech H390</option>
+                    <option>Webcam C920 — Microfone</option>
+                    <option>Yeti Nano</option>
+                  </select>
+                  <span class="chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transcrição -->
+        <div class="settings-section">
+          <p class="section-cap">Transcrição</p>
+          <div class="card">
+            <!-- 3. Processamento -->
+            <div class="row">
+              <div>
+                <div class="label">Processamento</div>
+                <div class="desc">Onde o modelo roda. <code>Automático</code> escolhe o melhor disponível.</div>
+              </div>
+              <div class="control">
+                <!-- Reflete settings.device; "Automático" usa config.get_device(). -->
+                <div class="select">
+                  <select id="sel-device" aria-label="Processamento">
+                    <option value="auto">Automático</option>
+                    <option value="cpu">CPU</option>
+                    <option value="xpu">XPU (Intel Arc)</option>
+                    <option value="cuda">CUDA</option>
+                    <option value="mps">MPS</option>
+                  </select>
+                  <span class="chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Modelo -->
+            <div class="row">
+              <div>
+                <div class="label">Modelo</div>
+                <div class="desc">Adaptador LoRA: <strong id="lora-state">—</strong></div>
+              </div>
+              <div class="control">
+                <!-- Adaptador LoRA real via Api.capabilities().lora (adapter_config.json) -->
+                <div class="select">
+                  <select aria-label="Modelo">
+                    <option>distil-whisper-large-v3-ptbr</option>
+                  </select>
+                  <span class="chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6. Idioma de transcrição (fixo) -->
+            <div class="row">
+              <div>
+                <div class="label">Idioma de transcrição</div>
+                <div class="desc">Otimizado para PT-BR. Fixo nesta versão.</div>
+              </div>
+              <div class="control">
+                <div class="select">
+                  <select aria-label="Idioma de transcrição" disabled>
+                    <option>Português</option>
+                  </select>
+                  <span class="chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Polimento por LLM (em breve) -->
+        <div class="settings-section">
+          <p class="section-cap">Polimento por LLM <span class="pill-soon">em breve</span></p>
+          <div class="card is-dim" aria-disabled="true">
+            <div class="row">
+              <div>
+                <div class="label">Refinar texto com um LLM</div>
+                <div class="desc">Corrige pontuação e cacoetes depois da transcrição.</div>
+              </div>
+              <div class="control">
+                <!-- Toggle desligado e desabilitado (preview) -->
+                <button class="switch" role="switch" aria-checked="false" aria-label="Ativar polimento por LLM" disabled>
+                  <span class="knob"></span>
+                </button>
+              </div>
+            </div>
+            <div class="sub" aria-hidden="true">
+              <div class="sub-row">
+                <span class="label">Provedor</span>
+                <div class="seg" role="group" aria-label="Provedor do LLM">
+                  <button aria-pressed="true" disabled>Local</button>
+                  <button aria-pressed="false" disabled>OpenRouter</button>
+                </div>
+              </div>
+              <div class="sub-row">
+                <span class="label">Chave da API</span>
+                <!-- TODO: OPENROUTER_API_KEY do .env -->
+                <input class="field" type="password" placeholder="sk-or-•••••••••••••" value="" disabled />
+              </div>
+              <div class="sub-row">
+                <span class="label">Modelo</span>
+                <!-- TODO: OPENROUTER_MODEL (padrão google/gemini-2.0-flash-001) -->
+                <input class="field" type="text" placeholder="google/gemini-2.0-flash-001" disabled />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sistema -->
+        <div class="settings-section">
+          <p class="section-cap">Sistema</p>
+          <div class="card">
+            <!-- 7. Iniciar com o sistema -->
+            <div class="row">
+              <div>
+                <div class="label">Iniciar com o sistema</div>
+                <div class="desc">Abre o Flow PT na bandeja ao ligar o computador.</div>
+              </div>
+              <div class="control">
+                <!-- Estado real via Api.get_autostart(); alterna por Api.set_autostart(). -->
+                <button class="switch" id="sw-autostart" role="switch" aria-checked="false" aria-label="Iniciar com o sistema">
+                  <span class="knob"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 8. Pasta de dados -->
+            <div class="row">
+              <div>
+                <div class="label">Pasta de dados</div>
+                <div class="desc">Áudios, transcrições e adaptador LoRA.</div>
+              </div>
+              <div class="control">
+                <!-- Caminho real via Api.capabilities().data_dir -->
+                <code class="desc" id="data-dir-path" style="font-size:11.5px">C:\Users\Você\AppData\Local\wisprflow</code>
+                <button class="btn" id="btn-abrir">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+                  Abrir
+                </button>
+              </div>
+            </div>
+
+            <!-- 9. Apagar tudo (privacidade) -->
+            <div class="row">
+              <div>
+                <div class="label">Apagar todos os dados</div>
+                <div class="desc">Remove áudios e transcrições deste computador (o modelo treinado é mantido). <span id="data-size"></span></div>
+              </div>
+              <div class="control">
+                <button class="btn btn-danger" id="btn-apagar-tudo">Apagar tudo</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-foot">
+          <span>Tudo processado e salvo localmente.</span>
+          <span id="cfg-version">Flow PT v0.2.0</span>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   Ponte JS↔Python (pywebview). A janela nativa injeta window.pywebview.api
+   (ver wisprflow/ui/api.py) — é o único caminho para o backend real. Aberto
+   fora do pywebview (navegador comum), caímos em MODO MOCK para o arquivo
+   seguir sendo uma maquete navegável.
+   ===================================================================== */
+const state = { live: false, editing: false };
+let API = null;
+
+const bridgeReady = new Promise(resolve => {
+  if (window.pywebview && window.pywebview.api) { API = window.pywebview.api; return resolve(true); }
+  window.addEventListener("pywebviewready", () => {
+    API = (window.pywebview && window.pywebview.api) || null;
+    resolve(!!API);
+  }, { once: true });
+  // Sem pywebview (navegador puro): libera em modo mock após um instante.
+  setTimeout(() => { if (!API) resolve(false); }, 400);
+});
+
+/* ---------- Dados de exemplo (só no modo mock) ---------- */
+function mockEntries() {
+  const h = 3600, d = 86400, now = Math.floor(Date.now() / 1000);
+  const seed = [
+    [now - 1 * h,        "Oi, tudo bem? Consegui terminar a parte do relatório que faltava, depois te mando por e-mail."],
+    [now - 2 * h,        "Lembrar de comprar café, pão de forma e aquele azeite português que acabou ontem."],
+    [now - 3 * h,        "A reunião de quinta foi remarcada para sexta às quatorze horas. Avisa o pessoal do time, por favor."],
+    [now - 6 * h,        "Preciso revisar o pull request antes do almoço, tem uns testes quebrando na pipeline."],
+    [now - 1 * d,        "Anota aí: ligar para a clínica e remarcar a consulta do dia vinte para a semana que vem."],
+    [now - 1 * d - 2*h,  "Acho que a gente devia simplificar o onboarding, está com passos demais e a galera desiste no meio."],
+    [now - 5 * d,        "Bom dia! Segue o resumo da call de ontem com o cliente — vou destacar os três pontos principais."],
+    [now - 5 * d - 3*h,  "Ideia para o app: um atalho global que transcreve e já cola no campo onde o cursor está."],
+  ];
+  return seed.map(([ts, texto], i) => ({ id: "mock-" + i, texto, ts, audio: true, source: "free", editado: false }));
+}
+
+// Lista de trabalho. Vem de Api.list_history() (real) ou de mockEntries() (mock).
+let transcricoes = [];
+
+/* ---------- Formatação de data/hora e de atalho ---------- */
+function timeLabel(ts) {
+  if (!ts) return "";
+  return new Date(ts * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+function groupLabel(ts) {
+  if (!ts) return "Sem data";
+  const date = new Date(ts * 1000);
+  const a = new Date(); a.setHours(0, 0, 0, 0);
+  const b = new Date(date); b.setHours(0, 0, 0, 0);
+  const diff = Math.round((a - b) / 86400000);
+  if (diff <= 0) return "Hoje";
+  if (diff === 1) return "Ontem";
+  return date.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
+}
+
+const HOTKEY_LABELS = {
+  "right ctrl": "Ctrl direito", "left ctrl": "Ctrl esquerdo", "ctrl": "Ctrl",
+  "right shift": "Shift direito", "left shift": "Shift esquerdo", "shift": "Shift",
+  "right alt": "Alt direito", "left alt": "Alt esquerdo", "alt": "Alt", "alt gr": "Alt Gr",
+  "caps lock": "Caps Lock", "tab": "Tab", "space": "Espaço",
+};
+function friendlyHotkey(name) {
+  if (!name) return "—";
+  return HOTKEY_LABELS[name] || (name.length === 1 ? name.toUpperCase() : name);
+}
+// Tecla física (e.code) → nome canônico aceito pelo backend (platform/hotkey.py).
+// Retorna null se não for uma tecla ÚNICA válida de push-to-talk (sem acordes).
+function codeToHotkey(e) {
+  const c = e.code || "";
+  const map = {
+    ControlRight: "right ctrl", ControlLeft: "left ctrl",
+    ShiftRight: "right shift", ShiftLeft: "left shift",
+    AltRight: "right alt", AltLeft: "left alt",
+    CapsLock: "caps lock", Tab: "tab", Space: "space",
+  };
+  if (map[c]) return map[c];
+  if (/^F([1-9]|1[0-2])$/.test(c)) return c.toLowerCase();   // F1..F12 → f1..f12
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase(); // KeyA → a
+  if (/^Digit[0-9]$/.test(c)) return c.slice(5);             // Digit1 → 1
+  return null;
+}
+
+/* ---------- Ícones SVG inline (sem libs) ---------- */
+const ICON = {
+  ouvir:  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>',
+  parar:  '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>',
+  copiar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+  reusar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20"></polyline><path d="M20 4v7a4 4 0 0 1-4 4H4"></path></svg>',
+  editar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>',
+  excluir:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>',
+};
+
+/* =====================================================================
+   Navegação client-side (troca de tela sem recarregar)
+   ===================================================================== */
+const navItems = document.querySelectorAll(".nav-item[data-screen]");
+
+function showScreen(target) {
+  const sec = document.getElementById("screen-" + target);
+  if (!sec) return;
+  navItems.forEach(b => {
+    const active = b.dataset.screen === target;
+    b.classList.toggle("is-active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("is-active"));
+  sec.classList.add("is-active");
+  document.querySelector(".content").scrollTop = 0;
+  // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
+  sec.setAttribute("tabindex", "-1");
+  sec.focus({ preventScroll: true });
+}
+
+navItems.forEach(btn => btn.addEventListener("click", () => showScreen(btn.dataset.screen)));
+// Itens "em breve" já estão com `disabled` no HTML — não navegam.
+
+// Tela inicial via fragmento da URL (#config / #historico). A janela nativa
+// (wisprflow.ui.window) usa isso para abrir direto numa tela específica.
+function applyHash() {
+  const h = (location.hash || "").replace("#", "");
+  if (h === "config" || h === "historico") showScreen(h);
+}
+applyHash();  // aplica já no load (não depende da ponte) — evita flash de tela
+window.addEventListener("hashchange", applyHash);
+
+/* =====================================================================
+   Histórico — render, busca e ações
+   ===================================================================== */
+const listEl   = document.getElementById("hist-list");
+const footEl   = document.getElementById("hist-foot");
+const searchEl = document.getElementById("search");
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+// Carrega o histórico: real (metadata.jsonl via Api) ou exemplos (modo mock).
+async function loadHistory() {
+  stopPlayback(true);  // recarga completa → interrompe qualquer reprodução
+  if (state.live && API && API.list_history) {
+    try { transcricoes = await API.list_history(); }
+    catch (e) { transcricoes = []; }
+  } else {
+    transcricoes = mockEntries();
+  }
+  render();
+}
+
+function entryHTML(t) {
+  return `
+        <div class="entry" data-id="${escapeHTML(String(t.id))}">
+          <span class="time">${escapeHTML(timeLabel(t.ts))}</span>
+          <div class="text" data-role="text">${escapeHTML(t.texto || "")}</div>
+          <div class="actions">
+            ${t.audio ? `<button class="icon-btn" data-act="ouvir" title="Ouvir" aria-label="Ouvir áudio">${ICON.ouvir}</button>` : ""}
+            <button class="icon-btn" data-act="copiar"  title="Copiar"  aria-label="Copiar texto">${ICON.copiar}</button>
+            <button class="icon-btn" data-act="reusar"  title="Reusar"  aria-label="Reusar (colar no cursor)">${ICON.reusar}</button>
+            <button class="icon-btn" data-act="editar"  title="Editar"  aria-label="Editar texto">${ICON.editar}</button>
+            <button class="icon-btn danger" data-act="excluir" title="Excluir" aria-label="Excluir transcrição">${ICON.excluir}</button>
+          </div>
+        </div>`;
+}
+
+function renderEmpty() {
+  footEl.style.display = "none";
+  // "Restaurar exemplos" só faz sentido no modo mock; no app real o vazio é
+  // simplesmente nenhuma transcrição salva ainda.
+  const restore = state.live ? "" :
+    '<button class="btn btn-primary" id="btn-restaurar">Restaurar exemplos</button>';
+  listEl.innerHTML = `
+      <div class="empty">
+        <div class="ring">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><line x1="12" y1="18" x2="12" y2="22"></line>
+          </svg>
+        </div>
+        <h3>Suas transcrições aparecem aqui.</h3>
+        <p>Segure <strong>Ctrl direito</strong>, fale, e o texto é colado onde o cursor estiver. Tudo fica no seu PC.</p>
+        ${restore}
+      </div>`;
+  const b = document.getElementById("btn-restaurar");
+  if (b) b.addEventListener("click", () => {
+    searchEl.value = "";           // evita cair em "Nada encontrado" após restaurar
+    transcricoes = mockEntries();
+    render();
+    toast("Exemplos restaurados");
+  });
+}
+
+function renderNoResults() {
+  footEl.style.display = "";
+  listEl.innerHTML = `
+      <div class="empty">
+        <div class="ring">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        </div>
+        <h3>Nada encontrado</h3>
+        <p>Nenhuma transcrição corresponde a “${escapeHTML(searchEl.value.trim())}”.</p>
+      </div>`;
+}
+
+function render() {
+  const q = (searchEl.value || "").trim().toLowerCase();
+  const filtradas = q
+    ? transcricoes.filter(t => (t.texto || "").toLowerCase().includes(q))
+    : transcricoes;
+
+  if (transcricoes.length === 0) return renderEmpty();
+  if (filtradas.length === 0) return renderNoResults();
+
+  footEl.style.display = "";
+  // Agrupa por rótulo de data dinâmico (Hoje/Ontem/<data>), do mais recente
+  // ao mais antigo. Itens do mesmo dia ficam contíguos após a ordenação.
+  const itens = filtradas.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  let html = "", grupoAtual = null;
+  for (const t of itens) {
+    const label = groupLabel(t.ts);
+    if (label !== grupoAtual) {
+      if (grupoAtual !== null) html += `</div></div>`;
+      html += `<div class="day-group"><p class="day-label">${escapeHTML(label)}</p><div class="entries">`;
+      grupoAtual = label;
+    }
+    html += entryHTML(t);
+  }
+  if (grupoAtual !== null) html += `</div></div>`;
+  listEl.innerHTML = html;
+  markPlaying();  // religa o destaque se algo estiver tocando
+}
+
+// Inicia a edição inline de uma entrada (corrige a transcrição → flywheel).
+function startEdit(entry, item) {
+  const textEl = entry.querySelector('[data-role="text"]');
+  textEl.setAttribute("contenteditable", "true");
+  textEl.setAttribute("role", "textbox");
+  textEl.setAttribute("aria-multiline", "true");
+  textEl.setAttribute("aria-label", "Editar transcrição (Enter salva, Esc cancela)");
+  textEl.focus();
+  const r = document.createRange(); r.selectNodeContents(textEl); r.collapse(false);
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+
+  state.editing = true;  // pausa o auto-refresh do histórico enquanto edita
+  let cancelado = false;
+  const teardown = () => {
+    state.editing = false;
+    textEl.removeEventListener("blur", onBlur);
+    textEl.removeEventListener("keydown", onKey);
+    ["contenteditable", "role", "aria-multiline", "aria-label"].forEach(a => textEl.removeAttribute(a));
+  };
+  const onBlur = async () => {
+    teardown();
+    if (cancelado) { textEl.textContent = item.texto; return; }
+    const novo = textEl.textContent.trim();
+    if (!novo || novo === item.texto) { textEl.textContent = item.texto; return; }
+    if (state.live && API) {
+      const res = await API.update_entry(item.id, novo);
+      if (!res || !res.ok) {
+        textEl.textContent = item.texto;
+        toast(res && res.error ? res.error : "Falha ao salvar");
+        return;
+      }
+    }
+    item.texto = novo; item.editado = true; textEl.textContent = novo;
+    toast("Transcrição atualizada");
+  };
+  const onKey = (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); textEl.blur(); }
+    else if (ev.key === "Escape") { ev.preventDefault(); cancelado = true; textEl.blur(); }
+  };
+  textEl.addEventListener("blur", onBlur);
+  textEl.addEventListener("keydown", onKey);
+}
+
+/* ---------- Reprodução de áudio com feedback visual ---------- */
+let currentPlay = null;  // { id, btn, entry, timer }
+
+function _resetPlayBtn(btn, entry) {
+  if (btn) {
+    btn.innerHTML = ICON.ouvir;
+    btn.classList.remove("is-playing");
+    btn.title = "Ouvir";
+    btn.setAttribute("aria-label", "Ouvir áudio");
+  }
+  if (entry) entry.classList.remove("is-playing");
+}
+
+function stopPlayback(callApi) {
+  if (!currentPlay) return;
+  clearTimeout(currentPlay.timer);
+  _resetPlayBtn(currentPlay.btn, currentPlay.entry);
+  currentPlay = null;
+  if (callApi && state.live && API && API.stop_audio) API.stop_audio();
+}
+
+async function togglePlay(entry, item, btn) {
+  if (currentPlay && String(currentPlay.id) === String(item.id)) { stopPlayback(true); return; }
+  stopPlayback(true);  // interrompe qualquer outra reprodução
+  // Registra a intenção ANTES do await: se um re-render ocorrer durante o await,
+  // markPlaying() (chamado por render) religa o destaque pelo id.
+  currentPlay = { id: item.id, btn, entry, timer: null };
+  let duration = 0;
+  if (state.live && API) {
+    const r = await API.play_audio(item.id);
+    if (!currentPlay || String(currentPlay.id) !== String(item.id)) return;  // parou/trocou durante o await
+    if (!r || !r.ok) { stopPlayback(false); toast((r && r.error) || "Áudio indisponível"); return; }
+    duration = r.duration || 0;
+  }
+  currentPlay.timer = setTimeout(() => stopPlayback(false), duration > 0 ? duration * 1000 + 250 : 2500);
+  markPlaying();  // aplica/religa o destaque pelo id (robusto a re-render durante o await)
+}
+
+// Reaplica o destaque de "tocando" após um re-render (busca/refresh), religando refs.
+function markPlaying() {
+  if (!currentPlay) return;
+  const entry = Array.from(listEl.querySelectorAll(".entry")).find(
+    el => el.dataset.id === String(currentPlay.id)
+  );
+  if (!entry) { currentPlay.btn = null; currentPlay.entry = null; return; }
+  const btn = entry.querySelector('.icon-btn[data-act="ouvir"]');
+  entry.classList.add("is-playing");
+  if (btn) {
+    btn.innerHTML = ICON.parar;
+    btn.classList.add("is-playing");
+    btn.title = "Parar";
+    btn.setAttribute("aria-label", "Parar reprodução");
+  }
+  currentPlay.btn = btn;
+  currentPlay.entry = entry;
+}
+
+// Ações da lista (delegação de evento)
+listEl.addEventListener("click", async e => {
+  const actBtn = e.target.closest(".icon-btn");
+  if (!actBtn) return;
+  const entry = actBtn.closest(".entry");
+  const id = entry.dataset.id;
+  const item = transcricoes.find(t => String(t.id) === String(id));
+  if (!item) return;
+  const act = actBtn.dataset.act;
+
+  if (act === "ouvir") {
+    await togglePlay(entry, item, actBtn);
+  } else if (act === "copiar") {
+    const ok = await copy(item.texto);
+    toast(ok ? "Copiado" : "Não foi possível copiar");
+  } else if (act === "reusar") {
+    if (state.live && API) {
+      const r = await API.reuse(item.texto);
+      toast(r && r.mode === "pasted"
+        ? "Colado no app anterior"
+        : "Não consegui colar — texto copiado, cole com Ctrl+V");
+    } else {
+      const ok = await copy(item.texto);
+      toast(ok ? "Copiado — cole com Ctrl+V no destino" : "Não foi possível copiar");
+    }
+  } else if (act === "editar") {
+    startEdit(entry, item);
+  } else if (act === "excluir") {
+    if (state.live && API) {
+      const r = await API.delete_entry(id);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao excluir"); return; }
+    }
+    transcricoes = transcricoes.filter(t => String(t.id) !== String(id));
+    render();
+    toast("Transcrição excluída");
+  }
+});
+
+searchEl.addEventListener("input", render);
+
+/* =====================================================================
+   Configurações — interações
+   ===================================================================== */
+const btnAlterar = document.getElementById("btn-alterar");
+const rowAtalho  = document.getElementById("row-atalho");
+const hotkeyChip = document.getElementById("hotkey-chip");
+
+// Popula Configurações com o estado real (device, microfones, LoRA, atalho,
+// autostart, pasta, versão). No modo mock mantém os valores estáticos do HTML.
+async function loadSettings() {
+  if (!(state.live && API)) return;
+  let caps = {}, cfg = {}, mics = [];
+  try {
+    caps = await API.capabilities();
+    cfg  = await API.get_settings();
+    mics = await API.list_microphones();
+  } catch (e) { return; }
+
+  const setText = (id, txt) => { const el = document.getElementById(id); if (el && txt != null) el.textContent = txt; };
+  if (caps.device_label) setText("stat-device", caps.device_label);
+  if (caps.version) { setText("stat-version", "v" + caps.version); setText("cfg-version", "Flow PT v" + caps.version); }
+  const devEl = document.getElementById("stat-device");
+  if (devEl && caps.device_name) devEl.title = caps.device_name;
+  setText("data-dir-path", caps.data_dir);
+  setText("lora-state", caps.lora ? "Ativo" : "—");
+  if (cfg.hotkey) hotkeyChip.textContent = friendlyHotkey(cfg.hotkey);
+
+  const mic = document.getElementById("sel-mic");
+  if (mic && mics.length) {
+    mic.innerHTML = '<option value="">Auto-detectar</option>' +
+      mics.map(m => `<option value="${m.index}">${escapeHTML(m.name)}</option>`).join("");
+    mic.value = (cfg.microphone == null) ? "" : String(cfg.microphone);
+    // Microfone salvo não existe mais (desconectado): não fingir "auto".
+    if (cfg.microphone != null && mic.value !== String(cfg.microphone)) {
+      const opt = document.createElement("option");
+      opt.value = String(cfg.microphone);
+      opt.textContent = `Microfone salvo (#${cfg.microphone}) — indisponível`;
+      mic.appendChild(opt);
+      mic.value = String(cfg.microphone);
+    }
+  }
+  const dev = document.getElementById("sel-device");
+  if (dev && cfg.device) dev.value = cfg.device;
+
+  const sw = document.getElementById("sw-autostart");
+  if (sw) sw.setAttribute("aria-checked", caps.autostart ? "true" : "false");
+
+  await refreshDataSize();
+}
+
+// Tamanho dos dados (seção de privacidade).
+async function refreshDataSize() {
+  const el = document.getElementById("data-size");
+  if (!el || !(state.live && API && API.data_stats)) return;
+  try {
+    const st = await API.data_stats();
+    el.textContent = st && st.entry_count
+      ? `Ocupando ${st.human} (${st.audio_count} áudio${st.audio_count === 1 ? "" : "s"}).`
+      : "Nenhum dado salvo ainda.";
+  } catch (e) {}
+}
+
+// Salvar microfone / dispositivo (vale no próximo início do app de ditado).
+const selMic = document.getElementById("sel-mic");
+if (selMic) selMic.addEventListener("change", () => {
+  if (!(state.live && API)) return;
+  API.save_settings({ microphone: selMic.value === "" ? null : Number(selMic.value) });
+  toast("Microfone salvo");
+});
+const selDev = document.getElementById("sel-device");
+if (selDev) selDev.addEventListener("change", () => {
+  if (!(state.live && API)) return;
+  API.save_settings({ device: selDev.value });
+  toast("Dispositivo salvo — vale ao reiniciar o Flow PT");
+});
+
+// "Iniciar com o sistema" (autostart): chama o backend e reverte se falhar.
+const swAuto = document.getElementById("sw-autostart");
+if (swAuto) {
+  const toggleAuto = async () => {
+    const on = swAuto.getAttribute("aria-checked") === "true";
+    const next = !on;
+    swAuto.setAttribute("aria-checked", String(next));  // otimista
+    if (state.live && API) {
+      const r = await API.set_autostart(next);
+      if (!r || !r.ok) {
+        swAuto.setAttribute("aria-checked", String(on));  // reverte
+        toast((r && r.error) || "Não foi possível alterar");
+        return;
+      }
+      swAuto.setAttribute("aria-checked", r.autostart ? "true" : "false");
+    }
+    toast(next ? "Inicia com o sistema" : "Não inicia mais com o sistema");
+  };
+  swAuto.addEventListener("click", toggleAuto);
+  swAuto.addEventListener("keydown", e => {
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleAuto(); }
+  });
+}
+
+// Captura de atalho — UMA tecla de push-to-talk, validada no backend. Um único
+// handler decide entre iniciar e cancelar (sem stopPropagation frágil); Escape
+// cancela pelo teclado (sem armadilha de foco).
+let capturando = false, captureOriginal = "", captureHandler = null;
+function stopCapture(label) {
+  capturando = false;
+  rowAtalho.classList.remove("capturing");
+  hotkeyChip.textContent = label;
+  btnAlterar.textContent = "Alterar";
+  if (captureHandler) window.removeEventListener("keydown", captureHandler, true);
+  captureHandler = null;
+}
+function startCapture() {
+  capturando = true;
+  captureOriginal = hotkeyChip.textContent;
+  rowAtalho.classList.add("capturing");
+  hotkeyChip.textContent = "Pressione uma tecla…";
+  btnAlterar.textContent = "Cancelar";
+  captureHandler = async (e) => {
+    e.preventDefault();
+    if (e.code === "Escape") { stopCapture(captureOriginal); return; }
+    const name = codeToHotkey(e);
+    if (!name) { toast("Use uma única tecla (ex.: Ctrl direito, F9)"); return; }
+    if (state.live && API) {
+      const r = await API.set_hotkey(name);
+      if (!r || !r.ok) { stopCapture(captureOriginal); toast((r && r.error) || "Atalho inválido"); return; }
+    }
+    stopCapture(friendlyHotkey(name));
+    toast("Atalho atualizado — vale ao reiniciar o Flow PT");
+  };
+  window.addEventListener("keydown", captureHandler, true);
+}
+btnAlterar.addEventListener("click", () => { capturando ? stopCapture(captureOriginal) : startCapture(); });
+
+// "Abrir" pasta de dados
+document.getElementById("btn-abrir").addEventListener("click", async () => {
+  if (state.live && API) {
+    const r = await API.open_data_dir();
+    toast(r && r.ok ? "Abrindo pasta de dados…" : "Não foi possível abrir");
+  } else {
+    toast("Abrindo pasta de dados…");
+  }
+});
+
+// "Apagar tudo" — confirmação INLINE de 2 cliques (window.confirm travaria o webview).
+const btnApagar = document.getElementById("btn-apagar-tudo");
+if (btnApagar) {
+  let armed = false, armTimer = null;
+  const disarm = () => {
+    armed = false;
+    btnApagar.classList.remove("is-armed");
+    btnApagar.textContent = "Apagar tudo";
+  };
+  btnApagar.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      btnApagar.classList.add("is-armed");
+      btnApagar.textContent = "Confirmar exclusão?";
+      clearTimeout(armTimer);
+      armTimer = setTimeout(disarm, 4000);  // desarma sozinho se não confirmar
+      return;
+    }
+    clearTimeout(armTimer);
+    disarm();
+    if (state.live && API) {
+      const r = await API.delete_all();
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao apagar"); return; }
+    }
+    transcricoes = [];
+    render();
+    await refreshDataSize();
+    toast("Todos os dados foram apagados");
+  });
+}
+
+/* =====================================================================
+   Utilidades
+   ===================================================================== */
+async function copy(text) {
+  // No app real, o copiar passa pelo Python (confiável no webview file://).
+  if (state.live && API && API.copy_text) {
+    try { const r = await API.copy_text(text); if (r && r.ok) return true; } catch (e) {}
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  }
+  return fallbackCopy(text);
+}
+function fallbackCopy(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) {}
+  document.body.removeChild(ta);
+  return ok;
+}
+
+let toastTimer;
+const toastEl = document.getElementById("toast");
+function toast(msg) {
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  // Limpa e redefine no próximo frame p/ o leitor de tela reanunciar mensagens
+  // idênticas consecutivas (ex.: "Copiado" duas vezes seguidas).
+  toastEl.textContent = "";
+  requestAnimationFrame(() => { toastEl.textContent = msg; });
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+}
+
+/* =====================================================================
+   Estado ao vivo: reflete o app de ditado (status.json via Api.get_status).
+   ===================================================================== */
+// Banner de onboarding/setup no Histórico (kind: "busy" | "warn" | null=oculto).
+function setBanner(kind, text) {
+  const el = document.getElementById("setup-banner");
+  const t = document.getElementById("setup-text");
+  if (!el || !t) return;
+  if (!kind) { el.hidden = true; return; }
+  el.classList.remove("is-busy", "is-warn");
+  el.classList.add(kind === "warn" ? "is-warn" : "is-busy");
+  t.textContent = text;
+  el.hidden = false;
+}
+
+let prevState = null;
+function applyStatus(s) {
+  const word = document.getElementById("stat-word");
+  const dot = document.querySelector(".status .dot");
+  if (!word || !dot) return;
+  const st = (s && s.state) || "offline";
+  dot.classList.remove("is-rec", "is-busy", "is-off");
+  if (st === "gravando")           { word.textContent = "gravando";      dot.classList.add("is-rec"); }
+  else if (st === "transcrevendo") { word.textContent = "transcrevendo"; dot.classList.add("is-busy"); }
+  else if (st === "carregando")    { word.textContent = "carregando";    dot.classList.add("is-busy"); }
+  else if (st === "erro")          { word.textContent = "erro";          dot.classList.add("is-rec"); }
+  else if (st === "offline")       { word.textContent = "parado";        dot.classList.add("is-off"); }  // app não está rodando
+  else                             { word.textContent = "offline"; }  // aguardando (rodando) → verde; "offline" = local/privacidade
+
+  // Banner de onboarding guiado pelo estado real do app de ditado.
+  if (st === "carregando") {
+    setBanner("busy", "Preparando o modelo… Na primeira vez, baixa ~1,5 GB e pode levar alguns minutos. O ditado começa a funcionar quando ficar pronto.");
+  } else if (st === "offline") {
+    setBanner("warn", "O app de ditado não está ativo. Se o ditado não funcionar, confira a permissão do atalho — Windows: rodar como Administrador · macOS: Acessibilidade/Monitoramento de Entrada · Linux: usar X11.");
+  } else if (st === "erro") {
+    setBanner("warn", "Algo deu errado na última transcrição" + (s && s.detail ? `: ${s.detail}` : "") + ".");
+  } else {
+    setBanner(null);
+  }
+
+  // Acabou de transcrever → recarrega o histórico p/ mostrar a nova entrada
+  // (a menos que o usuário esteja editando algo agora).
+  if (prevState === "transcrevendo" && st === "aguardando" && !state.editing && !currentPlay) loadHistory();
+  prevState = st;
+}
+
+/* =====================================================================
+   Inicialização: espera a ponte, aplica a tela inicial e carrega os dados.
+   ===================================================================== */
+async function init() {
+  state.live = await bridgeReady;
+  await loadHistory();
+  await loadSettings();
+  if (state.live && API && API.get_status) {
+    const poll = async () => {
+      try { applyStatus(await API.get_status()); } catch (e) {}
+      // Instância única: a bandeja pode pedir p/ trocar de tela (em vez de abrir 2ª janela).
+      if (API.poll_command) {
+        try { const c = await API.poll_command(); if (c && c.screen) showScreen(c.screen); } catch (e) {}
+      }
+    };
+    poll();
+    setInterval(poll, 1200);  // estado ao vivo + comandos da bandeja
+  }
+}
+init();
+</script>
+</body>
+</html>

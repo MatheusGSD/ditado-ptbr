@@ -18,7 +18,11 @@ quando frozen, então não é preciso listar seus submódulos/deps em hiddenimpo
 
 import os
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 _SRC = os.path.join(SPECPATH, "..", "src")
 
@@ -33,11 +37,15 @@ hiddenimports = [
     "_sounddevice_data",
     "pynput",
     "pynput.keyboard",
+    "pyperclip",  # importado lazy em platform/clipboard.py (cola no cursor)
+    "soundfile",  # importado lazy em ui/api.py (player "ouvir" do Histórico)
     "platformdirs",
     "tkinter",  # overlay "● ouvindo" (importado lazy em platform/indicator.py)
     "wisprflow",
     "wisprflow.app",
     "wisprflow.config",
+    "wisprflow.settings",
+    "wisprflow.autostart",  # importado lazy em ui/api.py (autostart toggle)
     "wisprflow.model",
     "wisprflow.platform",
     "wisprflow.platform.clipboard",
@@ -46,10 +54,24 @@ hiddenimports = [
     "wisprflow.platform.terminal",
     "wisprflow.platform.logfile",
     "wisprflow.training.data_collector",
+    # Janela do app (Histórico/Configurações) — núcleo de ditado, vai no build.
+    "wisprflow.ui",
+    "wisprflow.ui.window",
+    "wisprflow.ui.api",  # ponte JS↔Python, importada lazy em window.open_window
 ]
 
+# Backends de GUI do pywebview (no Windows: winforms/edgechromium via pythonnet).
+# Se faltar algum backend no build, confira se o runtime de GUI correspondente
+# (ex.: WebView2 / pythonnet) está instalado no ambiente de empacotamento.
+hiddenimports += collect_submodules("webview")
+
 datas = collect_data_files("transformers") + collect_data_files("sounddevice")
-binaries = collect_dynamic_libs("sounddevice")
+datas += collect_data_files("webview")
+# Mockup web da UI (arquivo único, offline) → extraído em wisprflow/ui/web/.
+datas += [
+    (os.path.join(_SRC, "wisprflow", "ui", "web", "index.html"), "wisprflow/ui/web"),
+]
+binaries = collect_dynamic_libs("sounddevice") + collect_dynamic_libs("soundfile")
 
 a = Analysis(
     ["run_wisprflow.py"],

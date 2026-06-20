@@ -157,6 +157,23 @@ def _remove_linux() -> None:
 # ---------------------------------------------------------------------------
 
 
+def is_installed() -> bool:
+    """Detecta se o autostart está instalado, por SO (não levanta nem sai)."""
+    try:
+        if sys.platform.startswith("win"):
+            result = subprocess.run(
+                ["schtasks", "/query", "/tn", APP_NAME],
+                capture_output=True,
+                text=True,
+            )
+            return result.returncode == 0
+        if sys.platform == "darwin":
+            return _macos_plist_path().exists()
+        return _linux_desktop_path().exists()
+    except Exception:
+        return False
+
+
 def install() -> None:
     if sys.platform.startswith("win"):
         _install_windows()
