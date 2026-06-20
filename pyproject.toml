@@ -25,6 +25,7 @@ dependencies = [
     "pyperclip",
     "platformdirs",
     "pywebview",
+    "pythonnet; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
