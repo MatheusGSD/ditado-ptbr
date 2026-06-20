@@ -20,6 +20,7 @@ pip install -e .[training,dev]   # editable install with training + dev extras
 wisprflow              # main app (tray)  — or: python -m wisprflow
 wisprflow-read-aloud   # guided reading session (collect labeled audio)
 wisprflow-generate     # generate adaptive phrases (OpenRouter)
+wisprflow-export-polish # export cru→limpo pairs from metadata.jsonl → JSONL for a polish LoRA
 wisprflow-train        # fine-tune LoRA adapter
 wisprflow-autostart    # install OS autostart (--remove to uninstall)
 wisprflow-launcher     # create clickable shortcut to open the app (--remove); Windows = elevated
@@ -35,13 +36,25 @@ Adaptive phrase generation calls OpenRouter. Copy `.env.example` to `.env` and s
 it, only `wisprflow-generate` (and the tray "Gerar Frases Adaptativas") fails — transcription
 works regardless.
 
-The optional **LLM polish** (`polish.py`) also uses OpenRouter (same `OPENROUTER_API_KEY`),
-but is **off by default** and configured in the window (Configurações → Polimento por LLM):
-`settings.polish_enabled` / `openrouter_model` (default `google/gemma-3-4b-it`) /
-`openrouter_api_key`. It calls the REST API via stdlib `urllib` (no `openai`/`requests` in
-core, so it ships in the frozen `.exe`), runs between `transcribe()` and paste, and **falls
-back to the raw text on any failure** — never blocking dictation. Keep it optional to preserve
-the 100%-offline mode.
+The optional **LLM polish** is **off by default** and configured in the window
+(Configurações → Polimento por LLM): `settings.polish_enabled` + a `polish_provider`:
+- `"embedded"` (offline, in-process) — a Hugging Face causal LM loaded **inside the app like
+  Whisper** (transformers + torch, reusing `config.get_device()`); `embedded_model` (default
+  `Qwen/Qwen2.5-1.5B-Instruct`), **no server, no key**. Implemented in `polish_local.py`.
+  Trade-off: full precision = more RAM than a GGUF server. Not blocked by Python 3.14 (uses the
+  same torch the Whisper model already runs on).
+- `"local"` (offline) — any OpenAI-compatible **server** on the machine (Ollama on `:11434`,
+  llama-server on `:8080`) via `local_endpoint` + `local_model`, **no API key**. GGUF = lighter
+  on CPU than `"embedded"`.
+- `"openrouter"` (cloud, default) — `openrouter_model` (default `google/gemini-3.1-flash-lite`,
+  chosen by `bench/`) + `openrouter_api_key` (same `OPENROUTER_API_KEY`, fallback to env/`.env`).
+
+The HTTP providers (`local`/`openrouter`) call the REST API via stdlib `urllib` from `polish.py`
+(no `openai`/`requests` in core, so it ships in the frozen `.exe`); `embedded` runs
+`model.generate()` in-process. All run between `transcribe()` and paste and **fall back to the
+raw text on any failure** — never blocking dictation. `embedded`/`local` keep the 100%-offline
+mode truly offline; keep polish optional regardless. See memory for model choices
+(Qwen2.5-1.5B / Tucano2 / Gemma).
 
 First run downloads ~1.5 GB model, cached by Hugging Face. `wisprflow.model` sets
 `HF_HUB_OFFLINE=1` before importing transformers to avoid rate-limit (429) errors, with a
@@ -56,7 +69,8 @@ src/wisprflow/
 ├─ model.py         # load_model(), transcribe(), warmup() — single shared source
 ├─ app.py           # WisprApp (tray + hotkey + transcription worker) + main()
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
-├─ polish.py        # optional LLM cleanup of the transcript (OpenRouter via stdlib urllib)
+├─ polish.py        # LLM cleanup via OpenAI-compat HTTP (OpenRouter OR local server, stdlib urllib)
+├─ polish_local.py  # "embedded" provider: HF causal LM in-process via transformers (like Whisper)
 ├─ autostart.py     # OS autostart (schtasks / launchd / XDG)
 ├─ launcher.py      # clickable shortcut to open the app per OS (Windows .lnk run-as-admin)
 ├─ platform/        # OS integration (detected via sys.platform; never imports stdlib `platform`)
@@ -70,6 +84,8 @@ src/wisprflow/
    ├─ error_analyzer.py   # analyze_errors() — per-word error rates from read_aloud entries
    ├─ adaptive_generator.py # generate_sentences() via OpenRouter; sentence queue helpers
    ├─ read_aloud.py       # guided reading session (records labeled audio, computes WER)
+   ├─ selection.py        # training_text() — pure helper: pick human-verified target text
+   ├─ polish_dataset.py   # export cru→limpo pairs (ground_truth/polished) → instruct JSONL for polish LoRA
    └─ finetune.py         # LoRA/PEFT fine-tuning → dataset/adapter/ (auto-loaded next start)
 ```
 

@@ -813,7 +813,7 @@
             <div class="row">
               <div>
                 <div class="label">Refinar texto com um LLM</div>
-                <div class="desc">Remove cacoetes e corrige pontuação após a transcrição (online, via OpenRouter). Desligado = 100% offline.</div>
+                <div class="desc">Remove cacoetes e corrige pontuação após a transcrição. Use OpenRouter (nuvem) ou um servidor local (offline). Desligado = sem LLM.</div>
               </div>
               <div class="control">
                 <!-- Estado real via Api.get_polish(); alterna por Api.set_polish(). -->
@@ -826,19 +826,39 @@
               <div class="sub-row">
                 <span class="label">Provedor</span>
                 <div class="seg" role="group" aria-label="Provedor do LLM">
-                  <button aria-pressed="false" disabled title="Em breve">Local</button>
-                  <button aria-pressed="true" disabled>OpenRouter</button>
+                  <button id="prov-embedded" aria-pressed="false">Embarcado</button>
+                  <button id="prov-local" aria-pressed="false">Servidor</button>
+                  <button id="prov-openrouter" aria-pressed="true">OpenRouter</button>
                 </div>
               </div>
-              <div class="sub-row">
+              <!-- Embarcado: modelo HF carregado no app (como o Whisper), sem chave -->
+              <div class="sub-row prov-embedded" hidden>
+                <span class="label">Modelo</span>
+                <input class="field" id="inp-embedded-model" type="text" list="embedded-models" aria-label="Modelo embarcado (Hugging Face)" placeholder="Qwen/Qwen2.5-1.5B-Instruct" />
+                <datalist id="embedded-models"></datalist>
+              </div>
+              <p class="desc prov-embedded" hidden style="margin:4px 2px 0">Roda dentro do app via Hugging Face (como o Whisper). Baixa na 1ª vez; sem servidor, 100% offline. Usa mais RAM que o servidor GGUF.</p>
+              <!-- OpenRouter (nuvem): chave + modelo -->
+              <div class="sub-row prov-or">
                 <span class="label">Chave da API</span>
                 <input class="field" id="inp-or-key" type="password" autocomplete="off" aria-label="Chave da API do OpenRouter" placeholder="sk-or-..." value="" />
               </div>
-              <div class="sub-row">
+              <div class="sub-row prov-or">
                 <span class="label">Modelo</span>
                 <input class="field" id="inp-or-model" type="text" list="or-models" aria-label="Modelo do OpenRouter" placeholder="google/gemma-3-4b-it" />
                 <datalist id="or-models"></datalist>
               </div>
+              <!-- Local (offline: Ollama/llama-server): endereço + modelo, sem chave -->
+              <div class="sub-row prov-local" hidden>
+                <span class="label">Endereço</span>
+                <input class="field" id="inp-local-endpoint" type="text" autocomplete="off" aria-label="Endereço do servidor local" placeholder="http://localhost:11434/v1/chat/completions" />
+              </div>
+              <div class="sub-row prov-local" hidden>
+                <span class="label">Modelo</span>
+                <input class="field" id="inp-local-model" type="text" list="local-models" aria-label="Modelo local" placeholder="qwen2.5:1.5b-instruct" />
+                <datalist id="local-models"></datalist>
+              </div>
+              <p class="desc prov-local" hidden style="margin:4px 2px 0">Servidor local OpenAI-compatível (ex.: <code>ollama serve</code>). Sem chave, 100% offline.</p>
             </div>
           </div>
         </div>
@@ -1326,13 +1346,15 @@ async function loadSettings() {
   await refreshDataSize();
 }
 
-// Reflete o estado do polimento por LLM na UI (toggle, sub-bloco, modelo, chave).
+// Reflete o estado do polimento por LLM na UI (toggle, sub-bloco, provedor, campos).
 function applyPolish(p) {
   if (!p) return;
   const sw = document.getElementById("sw-polish");
   if (sw) sw.setAttribute("aria-checked", p.enabled ? "true" : "false");
   const sub = document.getElementById("polish-sub");
   if (sub) sub.hidden = !p.enabled;
+  setPolishProvider(p.provider || "openrouter");
+  // OpenRouter (nuvem): modelo + chave (placeholder indica se já há chave salva).
   const model = document.getElementById("inp-or-model");
   if (model && p.model) model.value = p.model;
   const dl = document.getElementById("or-models");
@@ -1341,6 +1363,37 @@ function applyPolish(p) {
   }
   const key = document.getElementById("inp-or-key");
   if (key) { key.value = ""; key.placeholder = p.key_set ? "•••••••• configurada" : "sk-or-..."; }
+  // Servidor local (offline): endereço + modelo.
+  const lep = document.getElementById("inp-local-endpoint");
+  if (lep && p.local_endpoint) lep.value = p.local_endpoint;
+  const lm = document.getElementById("inp-local-model");
+  if (lm && p.local_model) lm.value = p.local_model;
+  const ldl = document.getElementById("local-models");
+  if (ldl && Array.isArray(p.local_models)) {
+    ldl.innerHTML = p.local_models.map(m => `<option value="${escapeHTML(m)}"></option>`).join("");
+  }
+  // Embarcado (HF in-process): modelo.
+  const em = document.getElementById("inp-embedded-model");
+  if (em && p.embedded_model) em.value = p.embedded_model;
+  const edl = document.getElementById("embedded-models");
+  if (edl && Array.isArray(p.embedded_models)) {
+    edl.innerHTML = p.embedded_models.map(m => `<option value="${escapeHTML(m)}"></option>`).join("");
+  }
+}
+
+// Mostra os campos do provedor escolhido e marca o botão correspondente.
+// (o botão do OpenRouter é #prov-openrouter, mas suas linhas usam a classe .prov-or)
+function setPolishProvider(provider) {
+  const groups = {
+    embedded: { btn: "prov-embedded", rows: "prov-embedded" },
+    local: { btn: "prov-local", rows: "prov-local" },
+    openrouter: { btn: "prov-openrouter", rows: "prov-or" },
+  };
+  for (const [name, g] of Object.entries(groups)) {
+    const btn = document.getElementById(g.btn);
+    if (btn) btn.setAttribute("aria-pressed", String(name === provider));
+    document.querySelectorAll("." + g.rows).forEach(el => { el.hidden = name !== provider; });
+  }
 }
 
 // Tamanho dos dados (seção de privacidade).
@@ -1407,7 +1460,7 @@ if (swPolish) {
         const r = await API.set_polish({ polish_enabled: next });
         if (r) {
           applyPolish(r);
-          if (next && !r.key_set) { toast("Ligado — informe a chave do OpenRouter abaixo"); return; }
+          if (next && r.provider === "openrouter" && !r.key_set) { toast("Ligado — informe a chave do OpenRouter abaixo"); return; }
         }
       } catch (e) {
         swPolish.setAttribute("aria-checked", String(on));  // reverte
@@ -1442,6 +1495,48 @@ if (inpKey) inpKey.addEventListener("change", async () => {
   }
   inpKey.value = "";  // nunca deixa a chave visível na tela
   toast("Chave salva");
+});
+
+// Provedor (Local | OpenRouter): troca os campos visíveis e persiste a escolha.
+function bindProvider(id, provider) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    setPolishProvider(provider);  // otimista
+    if (state.live && API && API.set_polish) {
+      const r = await API.set_polish({ polish_provider: provider });
+      if (r) applyPolish(r);
+    }
+    toast(provider === "local" ? "Provedor: Local (offline)" : "Provedor: OpenRouter");
+  });
+}
+bindProvider("prov-embedded", "embedded");
+bindProvider("prov-local", "local");
+bindProvider("prov-openrouter", "openrouter");
+
+// Embarcado (HF in-process): modelo (campo vazio volta ao padrão, normalizado no backend).
+const inpEmbeddedModel = document.getElementById("inp-embedded-model");
+if (inpEmbeddedModel) inpEmbeddedModel.addEventListener("change", async () => {
+  if (!(state.live && API && API.set_polish)) return;
+  const r = await API.set_polish({ embedded_model: inpEmbeddedModel.value.trim() });
+  if (r) applyPolish(r);
+  toast("Modelo embarcado salvo");
+});
+
+// Servidor local: endereço + modelo (campo vazio volta ao padrão, normalizado no backend).
+const inpLocalEndpoint = document.getElementById("inp-local-endpoint");
+if (inpLocalEndpoint) inpLocalEndpoint.addEventListener("change", async () => {
+  if (!(state.live && API && API.set_polish)) return;
+  const r = await API.set_polish({ local_endpoint: inpLocalEndpoint.value.trim() });
+  if (r) applyPolish(r);
+  toast("Endereço salvo");
+});
+const inpLocalModel = document.getElementById("inp-local-model");
+if (inpLocalModel) inpLocalModel.addEventListener("change", async () => {
+  if (!(state.live && API && API.set_polish)) return;
+  const r = await API.set_polish({ local_model: inpLocalModel.value.trim() });
+  if (r) applyPolish(r);
+  toast("Modelo local salvo");
 });
 
 // Captura de atalho — UMA tecla de push-to-talk, validada no backend. Um único

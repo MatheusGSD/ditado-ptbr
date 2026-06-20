@@ -1,0 +1,114 @@
+"""Polimento por LLM EMBARCADO: roda um modelo da Hugging Face no próprio processo
+(como o Whisper), via transformers + torch. Sem servidor, sem chave, 100% offline.
+
+Carrega o modelo sob demanda e mantém UM ativo em cache (troca de modelo substitui o
+anterior, liberando RAM). Reusa ``config.get_device()``/``get_dtype()`` (XPU → CUDA →
+MPS → CPU) e o mesmo ``SYSTEM_PROMPT`` do ``polish`` (treino casa com inferência). Como
+todo o polish, qualquer falha devolve o texto CRU — nunca trava o ditado.
+
+Roda em precisão cheia (sem GGUF): mais RAM que um servidor GGUF Q4, porém ZERO
+dependência nova (``torch``/``transformers`` já são core e já vão no ``.exe``) e nenhum
+processo externo. Imports pesados são lazy — importar este módulo segue barato.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+
+os.environ.setdefault("HF_HUB_OFFLINE", "1")  # usa o cache; evita rate-limit (429)
+
+from . import config
+from .polish import build_messages, clean_output
+
+DEFAULT_EMBEDDED_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+DEFAULT_MAX_NEW_TOKENS = 512
+
+# Modelos pequenos (instruct, bom PT-BR, licença limpa) sugeridos na UI; baixados da
+# HF como o Whisper. Ver a pesquisa de modelos locais nas notas do projeto.
+SUGGESTED_EMBEDDED_MODELS = [
+    "Qwen/Qwen2.5-1.5B-Instruct",
+    "Qwen/Qwen2.5-0.5B-Instruct",
+    "Polygl0t/Tucano2-qwen-1.5B-Instruct",
+    "google/gemma-3-1b-it",
+]
+
+_lock = threading.Lock()
+_state: dict = {}  # {"id", "tokenizer", "model", "device"} — só UM modelo ativo
+
+
+def _load(model_id: str):
+    """Carrega (e cacheia) tokenizer + modelo do HF no melhor device. Lança em falha.
+
+    Espelha ``wisprflow.model.load_model``: tenta o cache local (``HF_HUB_OFFLINE=1``)
+    e, se faltar, baixa o modelo. Trocar de ``model_id`` substitui o anterior.
+    """
+    if _state.get("id") == model_id:
+        return _state["tokenizer"], _state["model"], _state["device"]
+    with _lock:
+        if _state.get("id") == model_id:  # checa de novo dentro do lock
+            return _state["tokenizer"], _state["model"], _state["device"]
+
+        import torch  # noqa: F401  (garante torch antes do transformers)
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        device = config.get_device()
+        dtype = config.get_dtype(device)
+
+        def _from_pretrained():
+            tok = AutoTokenizer.from_pretrained(model_id)
+            mdl = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype)
+            return tok, mdl
+
+        try:
+            tokenizer, model = _from_pretrained()
+        except Exception:
+            os.environ["HF_HUB_OFFLINE"] = "0"
+            print(f"[polish-embedded] baixando modelo {model_id}...", flush=True)
+            tokenizer, model = _from_pretrained()
+
+        model.eval()
+        model = model.to(device)
+        _state.clear()  # libera o modelo anterior ao trocar
+        _state.update(id=model_id, tokenizer=tokenizer, model=model, device=device)
+        return tokenizer, model, device
+
+
+def polish(
+    text: str,
+    *,
+    model: str = DEFAULT_EMBEDDED_MODEL,
+    max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+) -> str:
+    """Devolve ``text`` limpo por um LLM embarcado da HF; em qualquer falha, o cru."""
+    text = (text or "").strip()
+    if not text:
+        return text
+    try:
+        import torch
+
+        tokenizer, mdl, device = _load(model)
+        messages = build_messages(text)  # system + few-shot + texto cru
+        # return_dict=True → BatchEncoding com input_ids + attention_mask. Robusto entre
+        # versões (transformers 5.x não devolve mais um Tensor cru de apply_chat_template).
+        # enable_thinking=False desliga o "raciocínio" de modelos Qwen3-like; ignorado pelos sem.
+        templ = {"add_generation_prompt": True, "return_tensors": "pt", "return_dict": True}
+        try:
+            inputs = tokenizer.apply_chat_template(messages, enable_thinking=False, **templ)
+        except TypeError:
+            inputs = tokenizer.apply_chat_template(messages, **templ)
+        inputs = inputs.to(device)
+        with torch.no_grad():
+            generated = mdl.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                do_sample=False,  # greedy: determinístico, menos alucinação na limpeza
+                repetition_penalty=1.1,  # freia loops/verbosidade comuns em modelos pequenos
+                pad_token_id=(tokenizer.pad_token_id or tokenizer.eos_token_id),
+            )
+        new_tokens = generated[0][inputs["input_ids"].shape[-1] :]
+        result = clean_output(tokenizer.decode(new_tokens, skip_special_tokens=True).strip())
+        return result or text
+    except Exception as exc:  # cache miss/OOM/template/qualquer coisa → degrada p/ cru
+        print(f"[polish-embedded] falhou ({exc}); usando transcrição crua", flush=True)
+        return text

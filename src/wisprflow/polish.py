@@ -14,34 +14,101 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_MODEL = "google/gemma-3-4b-it"
-DEFAULT_TIMEOUT = 4.0  # teto curto: o modelo padrão responde ~1-2s; acima disso, cola o cru
+# Provedor em nuvem (OpenRouter) — exige chave de API.
+OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+# Default escolhido pelo bench (bench/): rápido (~1.7s), barato e melhor qualidade/disciplina
+# em texto de ditado real entre os leves. Ver bench/results.
+DEFAULT_MODEL = "google/gemini-3.1-flash-lite"
+DEFAULT_TIMEOUT = 4.0  # teto curto na nuvem: o modelo padrão responde ~1-2s; acima disso, cola o cru
 
-# Modelos leves sugeridos na UI (pensando em rodar local no futuro). Confira
-# preços/IDs atuais em https://openrouter.ai/models
+# Provedor local (servidor OpenAI-compatível: Ollama em :11434, llama-server em
+# :8080). NÃO exige chave — preserva o modo 100% offline. Timeout maior porque um
+# modelo local (sobretudo em CPU) é mais lento que a nuvem e pode recarregar ao
+# ficar ocioso; mesmo assim, em falha/timeout sempre cola o texto cru.
+DEFAULT_LOCAL_ENDPOINT = "http://localhost:11434/v1/chat/completions"
+DEFAULT_LOCAL_MODEL = "qwen2.5:1.5b-instruct"
+DEFAULT_LOCAL_TIMEOUT = 30.0
+
+# Modelos leves sugeridos na UI, por provedor. Nuvem = IDs do OpenRouter
+# (https://openrouter.ai/models); local = nomes do Ollama (`ollama pull <nome>`).
 SUGGESTED_MODELS = [
+    "google/gemini-3.1-flash-lite",  # default — vencedor do bench (rápido/barato/disciplinado)
+    "google/gemini-3-flash-preview",  # preserva melhor o registro coloquial
     "google/gemma-3-4b-it",
-    "google/gemma-3-12b-it",
-    "google/gemma-4-26b-a4b-it:free",
     "qwen/qwen3-8b",
 ]
+SUGGESTED_LOCAL_MODELS = [
+    "qwen2.5:1.5b-instruct",
+    "qwen2.5:0.5b-instruct",
+    "qwen3:1.7b",
+    "gemma2:2b-instruct",
+]
 
-_SYSTEM_PROMPT = (
+SYSTEM_PROMPT = (
     "Você é um editor de texto para ditado em Português do Brasil. Recebe a "
-    "transcrição crua da fala e devolve uma versão limpa. Regras:\n"
-    "- Remova hesitações e muletas (é…, tipo, né, hum, 'então' repetido), "
+    "transcrição crua da fala e devolve APENAS a versão limpa do MESMO texto. Regras:\n"
+    "- Remova hesitações e muletas (é…, tipo, né, hum, sabe, 'então' repetido), "
     "gaguejos e repetições acidentais.\n"
     "- Corrija pontuação, acentuação, gramática e uso de maiúsculas.\n"
-    "- PRESERVE o sentido, o idioma (PT-BR) e o registro (formal/informal) do "
-    "falante. NÃO acrescente informação, NÃO responda nem comente o conteúdo, "
-    "NÃO traduza.\n"
+    "- PRESERVE o sentido e o registro (formal/informal) do falante. NÃO troque as "
+    "palavras dele por sinônimos nem reescreva além do necessário.\n"
+    "- Mantenha estrangeirismos como estão (ex.: free, open, deploy, design) — NÃO traduza.\n"
+    "- NÃO acrescente nada que o falante não disse: nada de saudações ou aberturas "
+    "('Bom dia'), fechamentos, comentários, perguntas ou respostas. Você NÃO é um "
+    "assistente de conversa — apenas edita o texto recebido.\n"
     "- Se o texto já estiver limpo, devolva-o igual.\n"
     "Responda APENAS com o texto corrigido, sem aspas, rótulos ou explicações."
 )
+
+# Exemplos few-shot (cru → limpo). Ancoram a tarefa para modelos que seguem instrução
+# pior e tendem a "responder"/reescrever o conteúdo. #2 = comando (mostra que NÃO se
+# executa, só se limpa); #3 = mantém estrangeirismos (free/open) e tira a muleta "sabe";
+# #4 = já limpo (passagem inalterada; frase com conteúdo p/ NÃO vazar como saudação genérica).
+_FEWSHOT = [
+    (
+        "ãã então tipo a gente precisa marcar a reunião né pra semana que vem",
+        "Então, a gente precisa marcar a reunião para a semana que vem.",
+    ),
+    (
+        "manda email pro joão hã sobre o sobre o relatório de vendas",
+        "Manda e-mail pro João sobre o relatório de vendas.",
+    ),
+    (
+        "o app é free e usa uns modelos open source sabe",
+        "O app é free e usa uns modelos open source.",
+    ),
+    ("A reunião foi remarcada para sexta.", "A reunião foi remarcada para sexta."),
+]
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def build_messages(text: str) -> list[dict]:
+    """Mensagens chat: system + exemplos few-shot + a transcrição crua (último turno).
+
+    Os exemplos few-shot são o maior ganho para modelos pequenos. O último turno é
+    sempre o texto real — útil também para fine-tuning futuro (o LoRA dispensa o few-shot).
+    """
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for cru, limpo in _FEWSHOT:
+        messages.append({"role": "user", "content": cru})
+        messages.append({"role": "assistant", "content": limpo})
+    messages.append({"role": "user", "content": text})
+    return messages
+
+
+def clean_output(text: str) -> str:
+    """Remove ruído comum de modelos pequenos: blocos ``<think>…</think>`` (modelos
+    "thinking") e aspas que envolvem a resposta inteira (alguns modelos citam o resultado)."""
+    text = _THINK_RE.sub("", text).strip()
+    if len(text) >= 2 and text[0] in "\"'“”«»" and text[-1] in "\"'“”«»":
+        text = text[1:-1].strip()
+    return text
 
 
 def _read_env_file_key(name: str) -> str | None:
@@ -85,16 +152,33 @@ def resolve_api_key(settings_dict: dict | None = None) -> str | None:
     return os.getenv("OPENROUTER_API_KEY") or _read_env_file_key("OPENROUTER_API_KEY")
 
 
+def _is_local_endpoint(endpoint: str) -> bool:
+    """True se ``endpoint`` aponta para a própria máquina (localhost/127.0.0.1/::1)."""
+    try:
+        host = (urllib.parse.urlsplit(endpoint).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
 def polish(
     text: str,
     *,
     model: str = DEFAULT_MODEL,
     api_key: str | None = None,
+    endpoint: str = OPENROUTER_ENDPOINT,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> str:
-    """Devolve ``text`` limpo pelo LLM; em qualquer falha, devolve ``text`` cru."""
+    """Devolve ``text`` limpo pelo LLM; em qualquer falha, devolve ``text`` cru.
+
+    ``endpoint`` aceita qualquer servidor OpenAI-compatível: a nuvem (OpenRouter,
+    exige ``api_key``) ou um servidor local (Ollama/llama-server, dispensa chave).
+    """
     text = (text or "").strip()
-    if not text or not api_key:
+    if not text:
+        return text
+    # A nuvem exige chave; o servidor local não. Sem nenhum dos dois → texto cru.
+    if not api_key and not _is_local_endpoint(endpoint):
         return text
 
     # Tudo após o guard fica dentro do try: a garantia de "nunca levanta" é
@@ -103,26 +187,18 @@ def polish(
         payload = json.dumps(
             {
                 "model": model,
-                "messages": [
-                    {"role": "system", "content": _SYSTEM_PROMPT},
-                    {"role": "user", "content": text},
-                ],
+                "messages": build_messages(text),  # system + few-shot + texto cru
                 "temperature": 0.2,
             }
         ).encode("utf-8")
-        req = urllib.request.Request(
-            _ENDPOINT,
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "X-Title": "Wisprflow",  # identifica o app no dashboard do OpenRouter
-            },
-            method="POST",
-        )
+        headers = {"Content-Type": "application/json"}
+        if api_key:  # servidor local não usa Authorization
+            headers["Authorization"] = f"Bearer {api_key}"
+            headers["X-Title"] = "Wisprflow"  # identifica o app no dashboard do OpenRouter
+        req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        polished = (data["choices"][0]["message"]["content"] or "").strip()
+        polished = clean_output((data["choices"][0]["message"]["content"] or "").strip())
         return polished or text
     except Exception as exc:  # rede/timeout/JSON/forma/serialização → degrada p/ cru
         print(f"[polish] falhou ({exc}); usando transcrição crua", flush=True)

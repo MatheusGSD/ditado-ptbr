@@ -181,23 +181,38 @@ class WisprApp:
         """Aplica o polimento por LLM se ligado nas Configurações.
 
         Retorna ``(texto_a_colar, polido_para_salvar)``. ``polido`` é ``None`` quando
-        o polimento está off, sem chave, ou não alterou o texto (não duplica dado).
-        Lê settings a cada chamada → o toggle da janela vale sem reiniciar o app.
+        o polimento está off, sem provedor utilizável, ou não alterou o texto (não
+        duplica dado). Lê settings a cada chamada → o toggle/provedor da janela vale
+        sem reiniciar o app. O provedor "local" (Ollama/llama-server) dispensa chave;
+        "openrouter" exige. Qualquer falha cai no texto cru dentro de ``polish()``.
         """
         cfg = settings.load_settings()
         if not cfg.get("polish_enabled"):
             return text, None
-        from . import polish as _polish  # lazy: core, só stdlib
+        provider = cfg.get("polish_provider") or "openrouter"
 
-        api_key = _polish.resolve_api_key(cfg)
-        if not api_key:
-            return text, None
+        if provider == "embedded":  # modelo HF in-process (como o Whisper)
+            from . import polish_local  # lazy: torch/transformers (já são core)
+
+            settings.write_status("polindo")
+            model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
+            out = polish_local.polish(text, model=model)
+            return out, (out if out != text else None)
+
+        from . import polish as _polish  # lazy: core, só stdlib
+        if provider == "local":  # servidor OpenAI-compat. na máquina (Ollama/llama-server)
+            endpoint = cfg.get("local_endpoint") or _polish.DEFAULT_LOCAL_ENDPOINT
+            model = cfg.get("local_model") or _polish.DEFAULT_LOCAL_MODEL
+            api_key, timeout = None, _polish.DEFAULT_LOCAL_TIMEOUT
+        else:  # openrouter (nuvem)
+            endpoint = _polish.OPENROUTER_ENDPOINT
+            model = cfg.get("openrouter_model") or _polish.DEFAULT_MODEL
+            api_key = _polish.resolve_api_key(cfg)
+            if not api_key:  # nuvem sem chave → não chama o LLM
+                return text, None
+            timeout = _polish.DEFAULT_TIMEOUT
         settings.write_status("polindo")
-        out = _polish.polish(
-            text,
-            model=cfg.get("openrouter_model") or _polish.DEFAULT_MODEL,
-            api_key=api_key,
-        )
+        out = _polish.polish(text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout)
         return out, (out if out != text else None)
 
     # --- Atalho global ---
