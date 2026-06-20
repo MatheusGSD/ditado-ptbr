@@ -56,9 +56,13 @@ def _build_key_map():
         "right shift": (kb.Key.shift_r,),
         "left shift": (kb.Key.shift_l,),
         "shift": (kb.Key.shift, kb.Key.shift_l, kb.Key.shift_r),
-        "right alt": (kb.Key.alt_r,),
+        # AltGr: em teclados PT-BR (ABNT2) a tecla física "Alt direito" é AltGr,
+        # e o Windows/pynput a reporta como `alt_gr` (+ um Ctrl esquerdo fantasma),
+        # NÃO como `alt_r`. Aceitar os dois faz o "right alt" funcionar em ambos os
+        # layouts (US reporta alt_r; ABNT2 reporta alt_gr para a mesma tecla).
+        "right alt": (kb.Key.alt_r, kb.Key.alt_gr),
         "left alt": (kb.Key.alt_l,),
-        "alt": (kb.Key.alt, kb.Key.alt_l, kb.Key.alt_r),
+        "alt": (kb.Key.alt, kb.Key.alt_l, kb.Key.alt_r, kb.Key.alt_gr),
         "alt gr": (kb.Key.alt_gr,),
         "caps lock": (kb.Key.caps_lock,),
         "tab": (kb.Key.tab,),
