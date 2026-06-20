@@ -4,6 +4,10 @@
 # Personal data: voice recordings, transcriptions and trained adapter
 dataset/
 
+# Bench run artifacts + personal test inputs (real dictation transcriptions)
+bench/results/
+bench/inputs/
+
 # Auto-generated launchers (machine-specific paths)
 launch_wisprflow.bat
 wisprflow_launch.bat
