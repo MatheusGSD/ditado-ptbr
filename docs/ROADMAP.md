@@ -22,11 +22,36 @@
 Gerar `packaging/icon.ico` (e `.icns` no macOS) a partir do PIL (microfone simples
 256×256, multi-resolução) e referenciar no `.spec` (`icon=...`).
 
+Hoje **não há asset de ícone**: a bandeja usa um quadrado cinza (`Image.new` em
+`app.py`) e o `.spec` não define `icon=`. O mesmo glifo de microfone deve servir para a
+bandeja, o `.ico`/`.icns` do executável e o atalho de launcher (abaixo).
+
 ### Empacotamento por SO
 
 - macOS: gerar `.app` (`BUNDLE`) com `Info.plist` declarando uso de microfone e
   acessibilidade; assinatura/notarização para distribuição.
 - Linux: AppImage ou pacote `.deb` (opcional).
+
+### Launcher (ícone para abrir o app)
+
+Falta o básico de "produto": um **ícone clicável para iniciar** o app, como a Wispr Flow.
+Hoje só abre por linha de comando (`python -m wisprflow`) — não é um app que o usuário
+"abre". Dois níveis:
+
+- **Cru (atalho do dev install):** `.lnk` na Área de Trabalho + Menu Iniciar apontando
+  para `pythonw -m wisprflow` (sem console). Rápido, mas depende do Python instalado.
+- **Produto (app empacotado):** atalho para o `.exe` do PyInstaller (ver *Ícone do
+  executável* + *Empacotamento por SO*), pinável na taskbar/Menu Iniciar.
+
+> **Restrição crítica:** o launcher precisa abrir **elevado (Administrador)** — sem isso o
+> hotkey global não captura as teclas (mesmo motivo do `CLAUDE.md`). Um atalho comum
+> reproduz o sintoma "não funciona". No Windows: flag *run as administrator* no `.lnk`, ou
+> um atalho que dispara a tarefa agendada elevada (reaproveitando o caminho do
+> `autostart.py`, que já roda elevado via `schtasks`).
+
+**Sequência combinada (jun/2026):** primeiro fazer funcionar **na forma crua** — rodar
+elevado via terminal/dev install e validar o fluxo de ponta a ponta (push-to-talk → cola).
+O app empacotado + launcher com ícone vêm **depois**, como etapa de produto — não antes.
 
 ## Comparação com a Wispr Flow (wisprflow.ai)
 
