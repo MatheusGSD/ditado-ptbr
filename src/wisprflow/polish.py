@@ -24,7 +24,9 @@ OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 # Default escolhido pelo bench (bench/): rápido (~1.7s), barato e melhor qualidade/disciplina
 # em texto de ditado real entre os leves. Ver bench/results.
 DEFAULT_MODEL = "google/gemini-3.1-flash-lite"
-DEFAULT_TIMEOUT = 4.0  # teto curto na nuvem: o modelo padrão responde ~1-2s; acima disso, cola o cru
+DEFAULT_TIMEOUT = (
+    4.0  # teto curto na nuvem: o modelo padrão responde ~1-2s; acima disso, cola o cru
+)
 
 # Provedor local (servidor OpenAI-compatível: Ollama em :11434, llama-server em
 # :8080). NÃO exige chave — preserva o modo 100% offline. Timeout maior porque um

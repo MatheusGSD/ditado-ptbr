@@ -124,7 +124,9 @@ def main(argv: list[str] | None = None) -> int:
         if e.get("source") != "read_aloud" and (e.get("ground_truth") or "").strip()
     )
     print(f"{len(records)} pares exportados para {args.output}")
-    print(f"  verificados por humano: {verified} | professor (polished) incluído: {args.include_teacher}")
+    print(
+        f"  verificados por humano: {verified} | professor (polished) incluído: {args.include_teacher}"
+    )
     if not records:
         print(
             "  Nenhum par: corrija ditados no Histórico (gera ground_truth) ou use "

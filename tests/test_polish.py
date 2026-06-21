@@ -65,7 +65,9 @@ def test_polish_excecao_devolve_cru(monkeypatch):
 
 
 def test_polish_json_invalido_devolve_cru(monkeypatch):
-    monkeypatch.setattr(polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(b"nao e json"))
+    monkeypatch.setattr(
+        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(b"nao e json")
+    )
     assert polish.polish("oi cru", api_key="KEY") == "oi cru"
 
 
@@ -77,7 +79,9 @@ def test_polish_resposta_sem_choices_devolve_cru(monkeypatch):
 
 
 def test_polish_resposta_vazia_devolve_cru(monkeypatch):
-    monkeypatch.setattr(polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(_ok("   ")))
+    monkeypatch.setattr(
+        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(_ok("   "))
+    )
     assert polish.polish("oi cru", api_key="KEY") == "oi cru"
 
 
@@ -160,7 +164,10 @@ def test_polish_local_sem_chave_funciona(monkeypatch):
 
     monkeypatch.setattr(polish.urllib.request, "urlopen", fake_urlopen)
     out = polish.polish(
-        "ãã texto", model="qwen2.5:1.5b-instruct", api_key=None, endpoint=polish.DEFAULT_LOCAL_ENDPOINT
+        "ãã texto",
+        model="qwen2.5:1.5b-instruct",
+        api_key=None,
+        endpoint=polish.DEFAULT_LOCAL_ENDPOINT,
     )
     assert out == "Limpo local."
     req = captured["req"]

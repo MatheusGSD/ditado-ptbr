@@ -90,7 +90,9 @@ def transcribe(
     # com o adapter PEFT (generate faz proxy ao modelo base). Áudio curto segue o caminho
     # rápido atual (sem timestamps) — zero regressão na maioria dos ditados.
     if len(audio) > config.SAMPLE_RATE * 30:
-        print(f"Fala longa (~{len(audio) // config.SAMPLE_RATE}s): transcrição long-form.", flush=True)
+        print(
+            f"Fala longa (~{len(audio) // config.SAMPLE_RATE}s): transcrição long-form.", flush=True
+        )
         inputs = processor(
             audio,
             sampling_rate=config.SAMPLE_RATE,

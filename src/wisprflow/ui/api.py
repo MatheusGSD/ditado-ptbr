@@ -430,7 +430,8 @@ class Api:
         cfg = settings.load_settings()
         return {
             "enabled": bool(cfg.get("polish_enabled")),
-            "provider": cfg.get("polish_provider") or "openrouter",  # "embedded" | "local" | "openrouter"
+            "provider": cfg.get("polish_provider")
+            or "openrouter",  # "embedded" | "local" | "openrouter"
             # OpenRouter (nuvem)
             "model": cfg.get("openrouter_model") or polish.DEFAULT_MODEL,
             "models": polish.SUGGESTED_MODELS,
