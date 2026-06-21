@@ -7,7 +7,9 @@ pulamos onde não há backend de teclado (CI headless). ``_maybe_polish`` não u
 
 import pytest
 
-pytest.importorskip("pynput.keyboard")
+# exc_type=ImportError: pula em Linux headless (pynput levanta ImportError "platform not
+# supported", que o importorskip do pytest ≥8.2 re-levanta sem este parâmetro). Ver test_hotkey.
+pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from wisprflow import polish, polish_local, settings  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
