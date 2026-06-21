@@ -1497,7 +1497,8 @@ if (inpKey) inpKey.addEventListener("change", async () => {
   toast("Chave salva");
 });
 
-// Provedor (Local | OpenRouter): troca os campos visíveis e persiste a escolha.
+// Provedor (Embarcado | Servidor | OpenRouter): troca os campos visíveis e persiste a escolha.
+const PROVIDER_LABELS = { embedded: "Embarcado (offline)", local: "Servidor (offline)", openrouter: "OpenRouter" };
 function bindProvider(id, provider) {
   const btn = document.getElementById(id);
   if (!btn) return;
@@ -1507,7 +1508,7 @@ function bindProvider(id, provider) {
       const r = await API.set_polish({ polish_provider: provider });
       if (r) applyPolish(r);
     }
-    toast(provider === "local" ? "Provedor: Local (offline)" : "Provedor: OpenRouter");
+    toast("Provedor: " + (PROVIDER_LABELS[provider] || provider));
   });
 }
 bindProvider("prov-embedded", "embedded");

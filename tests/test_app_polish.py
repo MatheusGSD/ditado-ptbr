@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("pynput.keyboard")
 
-from wisprflow import polish, settings  # noqa: E402
+from wisprflow import polish, polish_local, settings  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
 
 
@@ -47,3 +47,39 @@ def test_maybe_polish_inalterado_nao_captura(monkeypatch):
     monkeypatch.setattr(polish, "polish", lambda text, **k: text)  # devolve igual
     monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
     assert _app()._maybe_polish("igual") == ("igual", None)
+
+
+def test_maybe_polish_embedded_usa_polish_local(monkeypatch):
+    """provider=embedded → roteia p/ polish_local.polish com o embedded_model."""
+    monkeypatch.setattr(
+        settings,
+        "load_settings",
+        lambda: {"polish_enabled": True, "polish_provider": "embedded", "embedded_model": "MOD"},
+    )
+    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
+    cap = {}
+    monkeypatch.setattr(polish_local, "polish", lambda text, **k: cap.update(k) or "Limpo.")
+    # se o branch embedded chamasse o provider de nuvem, isto estouraria o teste:
+    monkeypatch.setattr(polish, "polish", lambda *a, **k: pytest.fail("não deveria usar polish HTTP"))
+    assert _app()._maybe_polish("cru") == ("Limpo.", "Limpo.")
+    assert cap.get("model") == "MOD"
+
+
+def test_maybe_polish_local_segue_sem_chave(monkeypatch):
+    """provider=local → endpoint/model/timeout locais, api_key=None, SEM exigir chave."""
+    monkeypatch.setattr(
+        settings, "load_settings", lambda: {"polish_enabled": True, "polish_provider": "local"}
+    )
+    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
+
+    def _no_key(cfg):  # local não deve nem consultar a chave
+        pytest.fail("provider local não deve exigir/consultar API key")
+
+    monkeypatch.setattr(polish, "resolve_api_key", _no_key)
+    cap = {}
+    monkeypatch.setattr(polish, "polish", lambda text, **k: cap.update(k) or "Limpo.")
+    assert _app()._maybe_polish("cru") == ("Limpo.", "Limpo.")
+    assert cap["api_key"] is None
+    assert cap["endpoint"] == polish.DEFAULT_LOCAL_ENDPOINT
+    assert cap["model"] == polish.DEFAULT_LOCAL_MODEL
+    assert cap["timeout"] == polish.DEFAULT_LOCAL_TIMEOUT
