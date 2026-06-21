@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")  # usa o cache; evita rate-limit (429)
 
@@ -23,6 +24,7 @@ from .polish import build_messages, clean_output
 
 DEFAULT_EMBEDDED_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 DEFAULT_MAX_NEW_TOKENS = 512
+DEFAULT_EMBEDDED_TIMEOUT_S = 30.0  # teto de parede p/ o generate() (espelha o servidor local)
 
 # Modelos pequenos (instruct, bom PT-BR, licença limpa) sugeridos na UI; baixados da
 # HF como o Whisper. Ver a pesquisa de modelos locais nas notas do projeto.
@@ -79,13 +81,21 @@ def polish(
     *,
     model: str = DEFAULT_EMBEDDED_MODEL,
     max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+    timeout_s: float = DEFAULT_EMBEDDED_TIMEOUT_S,
 ) -> str:
-    """Devolve ``text`` limpo por um LLM embarcado da HF; em qualquer falha, o cru."""
+    """Devolve ``text`` limpo por um LLM embarcado da HF; em qualquer falha, o cru.
+
+    O ``generate()`` roda na ÚNICA thread do worker; num device lento (CPU/Arc) ele
+    poderia travar o paste. Por isso é limitado em DUAS frentes: um teto de tokens ~ ao
+    tamanho do texto cru (polish não expande) e um ``timeout_s`` de parede — se estourar,
+    devolve o cru em vez de colar um polish truncado.
+    """
     text = (text or "").strip()
     if not text:
         return text
     try:
         import torch
+        from transformers import StoppingCriteria, StoppingCriteriaList
 
         tokenizer, mdl, device = _load(model)
         messages = build_messages(text)  # system + few-shot + texto cru
@@ -98,14 +108,34 @@ def polish(
         except TypeError:
             inputs = tokenizer.apply_chat_template(messages, **templ)
         inputs = inputs.to(device)
+
+        # Teto de tokens ~ tamanho do texto cru + margem: o polish não expande, então não
+        # deixa o modelo divagar 512 tokens num ditado curto (a maior economia de tempo).
+        n_text = len(tokenizer(text, add_special_tokens=False).input_ids)
+        cap = max(16, min(max_new_tokens, n_text + 64))
+
+        class _Deadline(StoppingCriteria):  # para o generate() ao estourar o tempo de parede
+            def __init__(self, seconds: float) -> None:
+                self.until = time.monotonic() + seconds
+                self.hit = False
+
+            def __call__(self, *_a, **_k) -> bool:
+                self.hit = self.hit or time.monotonic() > self.until
+                return self.hit
+
+        deadline = _Deadline(timeout_s)
         with torch.no_grad():
             generated = mdl.generate(
                 **inputs,
-                max_new_tokens=max_new_tokens,
+                max_new_tokens=cap,
                 do_sample=False,  # greedy: determinístico, menos alucinação na limpeza
                 repetition_penalty=1.1,  # freia loops/verbosidade comuns em modelos pequenos
                 pad_token_id=(tokenizer.pad_token_id or tokenizer.eos_token_id),
+                stopping_criteria=StoppingCriteriaList([deadline]),
             )
+        if deadline.hit:  # lento demais → não cola um polish truncado, usa o cru
+            print(f"[polish-embedded] passou de {timeout_s:.0f}s; usando transcrição crua", flush=True)
+            return text
         new_tokens = generated[0][inputs["input_ids"].shape[-1] :]
         result = clean_output(tokenizer.decode(new_tokens, skip_special_tokens=True).strip())
         return result or text
