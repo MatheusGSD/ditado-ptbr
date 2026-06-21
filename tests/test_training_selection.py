@@ -40,10 +40,18 @@ def test_training_text_vazio_ou_so_espacos():
 
 def test_analyze_errors_inclui_correcoes_de_ditado_livre(tmp_path):
     lines = [
-        {"id": "1", "source": "read_aloud", "ground_truth": "vamos marcar a reunião",
-         "transcription": "vamos marcar a reuniao"},
-        {"id": "2", "source": "free", "ground_truth": "cancelar a reunião hoje",
-         "transcription": "cancelar a reuniao hoje"},
+        {
+            "id": "1",
+            "source": "read_aloud",
+            "ground_truth": "vamos marcar a reunião",
+            "transcription": "vamos marcar a reuniao",
+        },
+        {
+            "id": "2",
+            "source": "free",
+            "ground_truth": "cancelar a reunião hoje",
+            "transcription": "cancelar a reuniao hoje",
+        },
         {"id": "3", "source": "free", "transcription": "sem correção aqui"},  # ignorada (sem gt)
     ]
     (tmp_path / "metadata.jsonl").write_text(

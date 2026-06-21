@@ -10,7 +10,12 @@ from wisprflow.training.polish_dataset import build_dataset, polish_pair
 
 
 def test_pair_prefere_ground_truth():
-    e = {"source": "free", "transcription": "ãã reuniao né", "ground_truth": "Reunião.", "polished": "outro"}
+    e = {
+        "source": "free",
+        "transcription": "ãã reuniao né",
+        "ground_truth": "Reunião.",
+        "polished": "outro",
+    }
     assert polish_pair(e) == ("ãã reuniao né", "Reunião.")
 
 

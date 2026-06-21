@@ -31,8 +31,10 @@ dependencies = [
 [project.optional-dependencies]
 # Pipeline de treino adaptativo (coleta → análise → geração → fine-tuning).
 training = ["datasets", "librosa", "peft", "accelerate", "jiwer", "openai", "python-dotenv"]
-# Ferramentas de desenvolvimento.
-dev = ["pytest", "ruff"]
+# Ferramentas de desenvolvimento. O ruff é FIXADO (exceção à política de não pinar):
+# o formatador muda regras entre versões, então uma versão flutuante quebra o CI
+# (`ruff format --check`) sem qualquer mudança de código. Pinar mantém local == CI.
+dev = ["pytest", "ruff==0.15.18"]
 # Empacotamento em executável.
 build = ["pyinstaller"]
 

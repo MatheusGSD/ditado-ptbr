@@ -25,9 +25,11 @@ import soundfile as sf  # noqa: E402
 from wisprflow import settings  # noqa: E402
 from wisprflow.model import load_model, transcribe  # noqa: E402
 
-wav = sys.argv[1] if len(sys.argv) > 1 else sorted(
-    glob.glob(str(ROOT / "dataset" / "audio" / "*.wav")), key=os.path.getmtime
-)[-1]
+wav = (
+    sys.argv[1]
+    if len(sys.argv) > 1
+    else sorted(glob.glob(str(ROOT / "dataset" / "audio" / "*.wav")), key=os.path.getmtime)[-1]
+)
 out = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "bench" / "inputs" / "teste2.txt"
 
 proc, model, device = load_model(device=settings.effective_device())

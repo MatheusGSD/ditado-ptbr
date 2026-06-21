@@ -7,7 +7,9 @@ pulamos onde não há backend de teclado (CI headless). ``_maybe_polish`` não u
 
 import pytest
 
-pytest.importorskip("pynput.keyboard")
+# exc_type=ImportError: pula em Linux headless (pynput levanta ImportError "platform not
+# supported", que o importorskip do pytest ≥8.2 re-levanta sem este parâmetro). Ver test_hotkey.
+pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from wisprflow import polish, polish_local, settings  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
@@ -60,7 +62,9 @@ def test_maybe_polish_embedded_usa_polish_local(monkeypatch):
     cap = {}
     monkeypatch.setattr(polish_local, "polish", lambda text, **k: cap.update(k) or "Limpo.")
     # se o branch embedded chamasse o provider de nuvem, isto estouraria o teste:
-    monkeypatch.setattr(polish, "polish", lambda *a, **k: pytest.fail("não deveria usar polish HTTP"))
+    monkeypatch.setattr(
+        polish, "polish", lambda *a, **k: pytest.fail("não deveria usar polish HTTP")
+    )
     assert _app()._maybe_polish("cru") == ("Limpo.", "Limpo.")
     assert cap.get("model") == "MOD"
 

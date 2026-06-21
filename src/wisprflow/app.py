@@ -200,6 +200,7 @@ class WisprApp:
             return out, (out if out != text else None)
 
         from . import polish as _polish  # lazy: core, só stdlib
+
         if provider == "local":  # servidor OpenAI-compat. na máquina (Ollama/llama-server)
             endpoint = cfg.get("local_endpoint") or _polish.DEFAULT_LOCAL_ENDPOINT
             model = cfg.get("local_model") or _polish.DEFAULT_LOCAL_MODEL
