@@ -50,10 +50,10 @@ import soundfile as sf  # noqa: E402
 # int8 = mais leve/rápido na CPU; chunk menor = mais "tempo real", chunk maior = mais preciso.
 REPO_FMT = "csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-{cfg}-2026-06-11"
 CONFIGS = {  # label -> sufixo do repo
-    "160ms-int8": "160ms-int8",   # baixa latência, mais "feel" de streaming
-    "560ms-int8": "560ms-int8",   # equilíbrio (default do export)
+    "160ms-int8": "160ms-int8",  # baixa latência, mais "feel" de streaming
+    "560ms-int8": "560ms-int8",  # equilíbrio (default do export)
     "1120ms-int8": "1120ms-int8",  # maior precisão, menos tempo real
-    "560ms": "560ms",             # full precision (referência de qualidade)
+    "560ms": "560ms",  # full precision (referência de qualidade)
 }
 DEFAULT_CONFIGS = ["160ms-int8", "560ms-int8", "1120ms-int8"]
 
@@ -138,8 +138,9 @@ def build_recognizer(model_dir: str, *, provider: str = "cpu", num_threads: int 
     )
 
 
-def stream_transcribe(rec, audio: np.ndarray, sr: int, *, lang: str = "pt",
-                      slice_s: float = 0.5) -> dict:
+def stream_transcribe(
+    rec, audio: np.ndarray, sr: int, *, lang: str = "pt", slice_s: float = 0.5
+) -> dict:
     """Alimenta o áudio em fatias (simula mic/streaming), decodifica incrementalmente.
 
     Métricas (separadas p/ não inflar nada):
@@ -163,7 +164,7 @@ def stream_transcribe(rec, audio: np.ndarray, sr: int, *, lang: str = "pt",
     stream_compute = 0.0
     fed = 0
     while fed < n:
-        chunk = audio[fed:fed + step]
+        chunk = audio[fed : fed + step]
         fed += len(chunk)
         t0 = time.perf_counter()
         s.accept_waveform(sr, chunk)
@@ -172,8 +173,8 @@ def stream_transcribe(rec, audio: np.ndarray, sr: int, *, lang: str = "pt",
         stream_compute += time.perf_counter() - t0
         partial = rec.get_result(s)
         if first_audio is None and partial.strip():
-            first_audio = fed / sr          # áudio consumido até surgir o 1º texto
-            first_compute = stream_compute   # compute até surgir o 1º texto
+            first_audio = fed / sr  # áudio consumido até surgir o 1º texto
+            first_compute = stream_compute  # compute até surgir o 1º texto
         # 1 snapshot por marco (25/50/75/100%) cruzado nesta fatia
         for _ in [m for m in snap_at if fed - len(chunk) < m <= fed]:
             snapshots.append((fed / sr, partial))
@@ -211,7 +212,7 @@ def whisper_transcribe(wavs: list[str]) -> dict[str, dict]:
         text = transcribe(audio, proc, model, device) or ""
         dt = time.perf_counter() - t0
         out[w] = {"text": text, "compute_s": dt, "rtf": dt / dur, "audio_s": dur, "device": device}
-        print(f"  whisper {Path(w).name} ({dur:.1f}s): {dt:.2f}s rtf={dt/dur:.2f}", flush=True)
+        print(f"  whisper {Path(w).name} ({dur:.1f}s): {dt:.2f}s rtf={dt / dur:.2f}", flush=True)
     return out
 
 
@@ -223,8 +224,9 @@ def probe_providers(model_dir: str) -> list[dict]:
 
     audio, sr = read_wav(DEFAULT_WAVS[0])
     audio = audio[: sr * 8]  # 8s bastam p/ ver fallback + paridade de tempo (probe rápido)
-    results = [{"onnxruntime_version": ort.__version__,
-                "available_eps": ort.get_available_providers()}]
+    results = [
+        {"onnxruntime_version": ort.__version__, "available_eps": ort.get_available_providers()}
+    ]
     for prov in ("cpu", "directml", "cuda"):
         row = {"provider": prov}
         try:
@@ -232,8 +234,12 @@ def probe_providers(model_dir: str) -> list[dict]:
             rec = build_recognizer(model_dir, provider=prov)
             build_s = time.perf_counter() - t0
             r = stream_transcribe(rec, audio, sr, lang="pt")
-            row.update(ok=True, build_s=round(build_s, 2), rtf=round(r["rtf"], 3),
-                       stream_compute_s=round(r["stream_compute_s"], 2))
+            row.update(
+                ok=True,
+                build_s=round(build_s, 2),
+                rtf=round(r["rtf"], 3),
+                stream_compute_s=round(r["stream_compute_s"], 2),
+            )
         except Exception as e:
             row.update(ok=False, error=f"{type(e).__name__}: {str(e)[:160]}")
         results.append(row)
@@ -251,30 +257,44 @@ def write_report(payload: dict, whisper: dict, lang: str) -> Path:
 
     L = []
     L.append(f"# POC Nemotron 3.5 ASR streaming — {ts}\n")
-    L.append("Modelo: `nvidia/nemotron-3.5-asr-streaming-0.6b` via **sherpa-onnx** (ONNX, CPU). "
-             f"Idioma por stream: `{lang}`. Comparado com `distil-whisper-large-v3-ptbr` (long-form).\n")
-    L.append("> Não há transcrição-gabarito humana. **WER(norm)** = divergência lexical vs Whisper "
-             "(minúsculas, SEM pontuação) — *mascara* a falta de vírgulas/maiúsculas do streaming. "
-             "**CER(estrito)** = divergência char a char COM pontuação e caixa — é onde o buraco do "
-             "Nemotron p/ ditado aparece. Sempre cruze com o texto lado a lado.\n")
+    L.append(
+        "Modelo: `nvidia/nemotron-3.5-asr-streaming-0.6b` via **sherpa-onnx** (ONNX, CPU). "
+        f"Idioma por stream: `{lang}`. Comparado com `distil-whisper-large-v3-ptbr` (long-form).\n"
+    )
+    L.append(
+        "> Não há transcrição-gabarito humana. **WER(norm)** = divergência lexical vs Whisper "
+        "(minúsculas, SEM pontuação) — *mascara* a falta de vírgulas/maiúsculas do streaming. "
+        "**CER(estrito)** = divergência char a char COM pontuação e caixa — é onde o buraco do "
+        "Nemotron p/ ditado aparece. Sempre cruze com o texto lado a lado.\n"
+    )
 
     for wav, runs in payload["audios"].items():
         name = Path(wav).name
         wsp = whisper.get(wav, {})
         L.append(f"\n## {name} ({runs['audio_s']:.1f}s)\n")
-        L.append("| config | RTF | stream compute | 1º texto após | finalize | WER(norm) | CER(estrito) |")
+        L.append(
+            "| config | RTF | stream compute | 1º texto após | finalize | WER(norm) | CER(estrito) |"
+        )
         L.append("|---|---|---|---|---|---|---|")
         for cfg, r in runs["nemotron"].items():
             wv = wer(wsp.get("text", ""), r["text"]) if wsp else float("nan")
             cv = cer(wsp.get("text", ""), r["text"]) if wsp else float("nan")
-            fa = f"{r['first_text_audio_s']:.1f}s áudio" if r["first_text_audio_s"] is not None else "—"
-            wer_cell = f"{wv*100:.1f}%" if wv == wv else "—"  # x==x → não-NaN
-            cer_cell = f"{cv*100:.1f}%" if cv == cv else "—"
-            L.append(f"| {cfg} | {r['rtf']:.2f} | {r['stream_compute_s']:.2f}s | {fa} | "
-                     f"{r['finalize_s']:.2f}s | {wer_cell} | {cer_cell} |")
+            fa = (
+                f"{r['first_text_audio_s']:.1f}s áudio"
+                if r["first_text_audio_s"] is not None
+                else "—"
+            )
+            wer_cell = f"{wv * 100:.1f}%" if wv == wv else "—"  # x==x → não-NaN
+            cer_cell = f"{cv * 100:.1f}%" if cv == cv else "—"
+            L.append(
+                f"| {cfg} | {r['rtf']:.2f} | {r['stream_compute_s']:.2f}s | {fa} | "
+                f"{r['finalize_s']:.2f}s | {wer_cell} | {cer_cell} |"
+            )
         if wsp:
-            L.append(f"| **whisper (ref)** | {wsp['rtf']:.2f} | {wsp['compute_s']:.2f}s | n/a "
-                     f"(não-streaming) | — | 0% | 0% |")
+            L.append(
+                f"| **whisper (ref)** | {wsp['rtf']:.2f} | {wsp['compute_s']:.2f}s | n/a "
+                f"(não-streaming) | — | 0% | 0% |"
+            )
         L.append("\n**Textos:**\n")
         if wsp:
             L.append(f"- **whisper**: {wsp['text']}")
@@ -294,8 +314,15 @@ def write_report(payload: dict, whisper: dict, lang: str) -> Path:
         L.append("```")
 
     md.write_text("\n".join(L), encoding="utf-8")
-    js.write_text(json.dumps({"nemotron": payload, "whisper": whisper, "lang": lang},
-                             ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    js.write_text(
+        json.dumps(
+            {"nemotron": payload, "whisper": whisper, "lang": lang},
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        ),
+        encoding="utf-8",
+    )
     return md
 
 
@@ -307,10 +334,14 @@ def main() -> None:
     ap.add_argument("--lang", default="pt", help="hint de idioma por stream (pt/auto/en/...)")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--no-whisper", action="store_true")
-    ap.add_argument("--probe-providers", action="store_true",
-                    help="só checa cpu/directml/cuda (Intel Arc) e sai")
-    ap.add_argument("--no-providers", action="store_true",
-                    help="pula a seção de providers no relatório")
+    ap.add_argument(
+        "--probe-providers",
+        action="store_true",
+        help="só checa cpu/directml/cuda (Intel Arc) e sai",
+    )
+    ap.add_argument(
+        "--no-providers", action="store_true", help="pula a seção de providers no relatório"
+    )
     args = ap.parse_args()
 
     if args.probe_providers:
@@ -323,15 +354,20 @@ def main() -> None:
     # recognizers residentes ao mesmo tempo (3×657MB + 12 threads ort) infla o RTF ~3× por
     # contenção de CPU/memória — e não reflete o uso real (escolhe-se UM chunk size).
     audios = {w: read_wav(w) for w in args.wavs}
-    payload = {"audios": {w: {"audio_s": len(a) / sr, "nemotron": {}}
-                          for w, (a, sr) in audios.items()}, "providers": None}
+    payload = {
+        "audios": {w: {"audio_s": len(a) / sr, "nemotron": {}} for w, (a, sr) in audios.items()},
+        "providers": None,
+    }
     for cfg in args.configs:
         rec = build_recognizer(ensure_model(cfg), provider="cpu", num_threads=args.threads)
         for wav, (audio, sr) in audios.items():
             r = stream_transcribe(rec, audio, sr, lang=args.lang)
-            print(f"  [{cfg}] {Path(wav).name} ({len(audio)/sr:.1f}s): rtf={r['rtf']:.2f} "
-                  f"stream={r['stream_compute_s']:.2f}s finalize={r['finalize_s']:.2f}s "
-                  f"1ºtexto@{r['first_text_audio_s']}s", flush=True)
+            print(
+                f"  [{cfg}] {Path(wav).name} ({len(audio) / sr:.1f}s): rtf={r['rtf']:.2f} "
+                f"stream={r['stream_compute_s']:.2f}s finalize={r['finalize_s']:.2f}s "
+                f"1ºtexto@{r['first_text_audio_s']}s",
+                flush=True,
+            )
             payload["audios"][wav]["nemotron"][cfg] = r
         del rec
         gc.collect()

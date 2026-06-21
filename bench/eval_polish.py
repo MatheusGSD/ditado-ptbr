@@ -134,7 +134,9 @@ def run_candidate(c: dict, raw: str, key: str) -> dict:
             # warmup: a 1ª geração compila kernels (XPU) — descartar p/ medir latência QUENTE
             polish_local.polish(raw, model=model, max_new_tokens=lineup.EMBEDDED_MAX_NEW_TOKENS)
             t0 = time.perf_counter()
-            out = polish_local.polish(raw, model=model, max_new_tokens=lineup.EMBEDDED_MAX_NEW_TOKENS)
+            out = polish_local.polish(
+                raw, model=model, max_new_tokens=lineup.EMBEDDED_MAX_NEW_TOKENS
+            )
             return {"output": out, "latency": time.perf_counter() - t0, "load": load_t}
         # openrouter: mediana de N chamadas
         times, out = [], raw
@@ -188,13 +190,19 @@ def metrics(cand: str, gold: str, raw: str) -> dict:
 # ------------------------------------------------------------------- relatório
 def build_markdown(raw: str, gold: str, rows: list[dict], ts: str) -> str:
     out = [f"# Bench polish — {ts}\n", "## Lineup\n"]
-    out.append(f"- **Gold:** `{lineup.GOLD}` · **Juiz:** `{lineup.JUDGE}` (x{lineup.JUDGE_REPEATS})\n")
+    out.append(
+        f"- **Gold:** `{lineup.GOLD}` · **Juiz:** `{lineup.JUDGE}` (x{lineup.JUDGE_REPEATS})\n"
+    )
     out.append("\n## Leaderboard (ordenado por overall do juiz)\n")
-    out.append("| # | Modelo | Via | Latência (s) | Carga (s) | Overall | Fid | Limp | Gram | Disc | sim_gold | Δvs_cru | len |")
+    out.append(
+        "| # | Modelo | Via | Latência (s) | Carga (s) | Overall | Fid | Limp | Gram | Disc | sim_gold | Δvs_cru | len |"
+    )
     out.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for i, r in enumerate(rows, 1):
         if r.get("error"):
-            out.append(f"| {i} | `{r['model']}` | {r['provider']} | — | — | ERRO | | | | | | | {r['error'][:60]} |")
+            out.append(
+                f"| {i} | `{r['model']}` | {r['provider']} | — | — | ERRO | | | | | | | {r['error'][:60]} |"
+            )
             continue
         j, m = r["judge"], r["metrics"]
         load = f"{r['load']:.1f}" if r.get("load") is not None else "—"
@@ -223,7 +231,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Bench do passo de polish (dev-tooling).")
     parser.add_argument("--input", type=str, default=None, help="arquivo com o transcrito cru")
     parser.add_argument("--force-cpu", action="store_true", help="WISPRFLOW_FORCE_CPU=1 nos locais")
-    parser.add_argument("--cloud-only", action="store_true", help="só candidatos OpenRouter (spot-test rápido)")
+    parser.add_argument(
+        "--cloud-only", action="store_true", help="só candidatos OpenRouter (spot-test rápido)"
+    )
     parser.add_argument("--list", action="store_true", help="só lista o lineup e sai")
     args = parser.parse_args(argv)
 
@@ -248,7 +258,9 @@ def main(argv=None) -> int:
     print(f"\n=== TEXTO CRU ({len(raw)} chars) ===\n{raw}\n")
 
     print(f"Gerando gold com {lineup.GOLD}...", flush=True)
-    gold = polish.polish(raw, model=lineup.GOLD, api_key=key, endpoint=polish.OPENROUTER_ENDPOINT, timeout=180)
+    gold = polish.polish(
+        raw, model=lineup.GOLD, api_key=key, endpoint=polish.OPENROUTER_ENDPOINT, timeout=180
+    )
     print(f"=== GOLD ===\n{gold}\n")
 
     rows = []
@@ -265,7 +277,7 @@ def main(argv=None) -> int:
         rows.append(r)
 
     # ordena: sucesso por overall desc; erros no fim
-    rows.sort(key=lambda r: (r.get("judge", {}).get("overall") or -1), reverse=True)
+    rows.sort(key=lambda r: r.get("judge", {}).get("overall") or -1, reverse=True)
 
     ts = time.strftime("%Y%m%d-%H%M%S")
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -273,7 +285,11 @@ def main(argv=None) -> int:
     json_path = RESULTS_DIR / f"run_{ts}.json"
     md_path.write_text(build_markdown(raw, gold, rows, ts), encoding="utf-8")
     json_path.write_text(
-        json.dumps({"ts": ts, "raw": raw, "gold": gold, "lineup": vars_public(), "rows": rows}, ensure_ascii=False, indent=2),
+        json.dumps(
+            {"ts": ts, "raw": raw, "gold": gold, "lineup": vars_public(), "rows": rows},
+            ensure_ascii=False,
+            indent=2,
+        ),
         encoding="utf-8",
     )
     print(f"\nRelatório: {md_path}\n        + {json_path}")

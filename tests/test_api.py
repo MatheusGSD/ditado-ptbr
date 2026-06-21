@@ -41,8 +41,20 @@ def test_list_history_mapeia_e_ordena(api, tmp_path):
     _seed(
         tmp_path,
         [
-            {"id": "100", "audio": "audio/100.wav", "transcription": "primeiro", "source": "free", "timestamp": 100.0},
-            {"id": "200", "audio": "audio/200.wav", "transcription": "segundo", "source": "free", "timestamp": 200.0},
+            {
+                "id": "100",
+                "audio": "audio/100.wav",
+                "transcription": "primeiro",
+                "source": "free",
+                "timestamp": 100.0,
+            },
+            {
+                "id": "200",
+                "audio": "audio/200.wav",
+                "transcription": "segundo",
+                "source": "free",
+                "timestamp": 200.0,
+            },
         ],
     )
     hist = api.list_history()
@@ -55,7 +67,15 @@ def test_list_history_mapeia_e_ordena(api, tmp_path):
 def test_list_history_prefere_ground_truth(api, tmp_path):
     _seed(
         tmp_path,
-        [{"id": "1", "transcription": "cru", "ground_truth": "corrigido", "source": "free", "timestamp": 1.0}],
+        [
+            {
+                "id": "1",
+                "transcription": "cru",
+                "ground_truth": "corrigido",
+                "source": "free",
+                "timestamp": 1.0,
+            }
+        ],
     )
     hist = api.list_history()
     assert hist[0]["texto"] == "corrigido"
@@ -76,8 +96,14 @@ def test_list_history_oculta_read_aloud(api, tmp_path):
         tmp_path,
         [
             {"id": "1", "transcription": "ditado livre", "source": "free", "timestamp": 1.0},
-            {"id": "2", "transcription": "saída", "ground_truth": "frase de referência",
-             "source": "read_aloud", "timestamp": 2.0, "wer": 0.1},
+            {
+                "id": "2",
+                "transcription": "saída",
+                "ground_truth": "frase de referência",
+                "source": "read_aloud",
+                "timestamp": 2.0,
+                "wer": 0.1,
+            },
         ],
     )
     hist = api.list_history()
@@ -87,8 +113,15 @@ def test_list_history_oculta_read_aloud(api, tmp_path):
 def test_update_entry_recusa_read_aloud(api, tmp_path):
     _seed(
         tmp_path,
-        [{"id": "2", "transcription": "x", "ground_truth": "referência",
-          "source": "read_aloud", "timestamp": 2.0}],
+        [
+            {
+                "id": "2",
+                "transcription": "x",
+                "ground_truth": "referência",
+                "source": "read_aloud",
+                "timestamp": 2.0,
+            }
+        ],
     )
     res = api.update_entry("2", "corrigido")
     assert res["ok"] is False
@@ -110,8 +143,20 @@ def test_delete_entry_remove_linha_e_wav(api, tmp_path):
     _seed(
         tmp_path,
         [
-            {"id": "1", "audio": "audio/1.wav", "transcription": "a", "source": "free", "timestamp": 1.0},
-            {"id": "2", "audio": "audio/2.wav", "transcription": "b", "source": "free", "timestamp": 2.0},
+            {
+                "id": "1",
+                "audio": "audio/1.wav",
+                "transcription": "a",
+                "source": "free",
+                "timestamp": 1.0,
+            },
+            {
+                "id": "2",
+                "audio": "audio/2.wav",
+                "transcription": "b",
+                "source": "free",
+                "timestamp": 2.0,
+            },
         ],
     )
     wav = tmp_path / "audio" / "1.wav"
@@ -119,12 +164,26 @@ def test_delete_entry_remove_linha_e_wav(api, tmp_path):
     res = api.delete_entry("1")
     assert res["ok"] is True
     assert not wav.exists()
-    remaining = [json.loads(line) for line in (tmp_path / "metadata.jsonl").read_text(encoding="utf-8").splitlines()]
+    remaining = [
+        json.loads(line)
+        for line in (tmp_path / "metadata.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     assert [e["id"] for e in remaining] == ["2"]
 
 
 def test_data_stats(api, tmp_path):
-    _seed(tmp_path, [{"id": "1", "audio": "audio/1.wav", "transcription": "a", "source": "free", "timestamp": 1.0}])
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "audio": "audio/1.wav",
+                "transcription": "a",
+                "source": "free",
+                "timestamp": 1.0,
+            }
+        ],
+    )
     (tmp_path / "audio" / "1.wav").write_bytes(b"x" * 2048)
     (tmp_path / "audio" / "2.wav").write_bytes(b"y" * 1024)
     st = api.data_stats()
@@ -135,7 +194,18 @@ def test_data_stats(api, tmp_path):
 
 
 def test_delete_all(api, tmp_path):
-    _seed(tmp_path, [{"id": "1", "audio": "audio/1.wav", "transcription": "a", "source": "free", "timestamp": 1.0}])
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "audio": "audio/1.wav",
+                "transcription": "a",
+                "source": "free",
+                "timestamp": 1.0,
+            }
+        ],
+    )
     (tmp_path / "audio" / "1.wav").write_bytes(b"x")
     (tmp_path / "audio" / "2.wav").write_bytes(b"y")
     res = api.delete_all()
