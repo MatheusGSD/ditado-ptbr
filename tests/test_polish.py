@@ -146,3 +146,78 @@ def test_resolve_key_dotenv_bom(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_bytes("﻿OPENROUTER_API_KEY=withbom\n".encode())
     assert polish.resolve_api_key({}) == "withbom"
+
+
+# --- modo local (servidor OpenAI-compatível): dispensa chave ---
+
+
+def test_polish_local_sem_chave_funciona(monkeypatch):
+    captured = {}
+
+    def fake_urlopen(req, timeout=None):
+        captured["req"] = req
+        return _Resp(_ok("Limpo local."))
+
+    monkeypatch.setattr(polish.urllib.request, "urlopen", fake_urlopen)
+    out = polish.polish(
+        "ãã texto", model="qwen2.5:1.5b-instruct", api_key=None, endpoint=polish.DEFAULT_LOCAL_ENDPOINT
+    )
+    assert out == "Limpo local."
+    req = captured["req"]
+    assert req.get_header("Authorization") is None  # servidor local não recebe chave
+    assert req.full_url == polish.DEFAULT_LOCAL_ENDPOINT
+
+
+def test_polish_local_falha_devolve_cru(monkeypatch):
+    def boom(req, timeout=None):
+        raise OSError("conn refused")
+
+    monkeypatch.setattr(polish.urllib.request, "urlopen", boom)
+    assert polish.polish("oi cru", endpoint=polish.DEFAULT_LOCAL_ENDPOINT) == "oi cru"
+
+
+def test_polish_nuvem_sem_chave_nao_chama(monkeypatch):
+    calls = {"n": 0}
+
+    def counting(req, timeout=None):
+        calls["n"] += 1
+        return _Resp(_ok("x"))
+
+    monkeypatch.setattr(polish.urllib.request, "urlopen", counting)
+    # endpoint remoto (padrão) + sem chave → não chama a rede
+    assert polish.polish("oi", api_key=None) == "oi"
+    assert calls["n"] == 0
+
+
+def test_is_local_endpoint():
+    assert polish._is_local_endpoint("http://localhost:11434/v1/chat/completions")
+    assert polish._is_local_endpoint("http://127.0.0.1:8080/v1/chat/completions")
+    assert not polish._is_local_endpoint(polish.OPENROUTER_ENDPOINT)
+    assert not polish._is_local_endpoint("https://example.com/v1")
+
+
+# --- prompt: few-shot + saneamento de saída ---
+
+
+def test_build_messages_few_shot_e_texto_no_fim():
+    msgs = polish.build_messages("meu texto cru")
+    assert msgs[0]["role"] == "system"
+    assert msgs[-1] == {"role": "user", "content": "meu texto cru"}  # último turno = texto real
+    assert any(m["role"] == "assistant" for m in msgs)  # tem exemplos few-shot no meio
+    assert len(msgs) >= 4
+
+
+def test_clean_output_tira_think_e_aspas():
+    assert polish.clean_output("<think>deixa eu ver</think>Texto limpo.") == "Texto limpo."
+    assert polish.clean_output('"Texto limpo."') == "Texto limpo."
+    assert polish.clean_output("“Texto limpo.”") == "Texto limpo."
+    assert polish.clean_output("Texto sem nada") == "Texto sem nada"
+
+
+def test_polish_aplica_clean_output(monkeypatch):
+    monkeypatch.setattr(
+        polish.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: _Resp(_ok("<think>hmm</think>Limpo.")),
+    )
+    assert polish.polish("cru", api_key="KEY") == "Limpo."  # think removido na saída

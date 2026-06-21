@@ -38,10 +38,20 @@ DEFAULTS: dict = {
     "microphone": None,  # None = auto-detectar; senão índice do sounddevice
     "device": "auto",  # "auto" | "cpu" | "xpu" | "cuda" | "mps"
     "autostart": None,  # None = ainda não definido pelo usuário; senão bool
-    # Polimento por LLM (OpenRouter) — opcional, default OFF (preserva 100% offline).
+    # Polimento por LLM — opcional, default OFF (preserva 100% offline).
     "polish_enabled": False,
-    "openrouter_model": "google/gemma-3-4b-it",  # ver wisprflow.polish.SUGGESTED_MODELS
+    # Provedor: "embedded" (modelo HF no app, como o Whisper) | "local" (servidor
+    # OpenAI-compat. na máquina) | "openrouter" (nuvem).
+    "polish_provider": "openrouter",
+    "openrouter_model": "google/gemini-3.1-flash-lite",  # default do bench; ver polish.SUGGESTED_MODELS
     "openrouter_api_key": "",  # definida pela UI; fallback a env/.env via polish.resolve_api_key
+    # Provedor "local": servidor OpenAI-compatível na própria máquina (Ollama/llama-server),
+    # sem chave. Defaults espelham wisprflow.polish.DEFAULT_LOCAL_ENDPOINT / _MODEL.
+    "local_endpoint": "http://localhost:11434/v1/chat/completions",
+    "local_model": "qwen2.5:1.5b-instruct",
+    # Provedor "embedded": modelo HF carregado in-process. Default espelha
+    # wisprflow.polish_local.DEFAULT_EMBEDDED_MODEL.
+    "embedded_model": "Qwen/Qwen2.5-1.5B-Instruct",
 }
 
 

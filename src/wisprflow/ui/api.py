@@ -425,32 +425,59 @@ class Api:
     # ----------------------------------------------------------- polimento (LLM)
     def get_polish(self) -> dict:
         """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``."""
-        from .. import polish
+        from .. import polish, polish_local
 
         cfg = settings.load_settings()
         return {
             "enabled": bool(cfg.get("polish_enabled")),
+            "provider": cfg.get("polish_provider") or "openrouter",  # "embedded" | "local" | "openrouter"
+            # OpenRouter (nuvem)
             "model": cfg.get("openrouter_model") or polish.DEFAULT_MODEL,
-            "provider": "openrouter",
-            "key_set": bool(polish.resolve_api_key(cfg)),  # settings → env → .env
             "models": polish.SUGGESTED_MODELS,
+            "key_set": bool(polish.resolve_api_key(cfg)),  # settings → env → .env
+            # Servidor local (offline: Ollama/llama-server)
+            "local_endpoint": cfg.get("local_endpoint") or polish.DEFAULT_LOCAL_ENDPOINT,
+            "local_model": cfg.get("local_model") or polish.DEFAULT_LOCAL_MODEL,
+            "local_models": polish.SUGGESTED_LOCAL_MODELS,
+            # Embarcado (modelo HF in-process, como o Whisper)
+            "embedded_model": cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL,
+            "embedded_models": polish_local.SUGGESTED_EMBEDDED_MODELS,
         }
 
     def set_polish(self, partial: dict) -> dict:
         """Persiste config do polimento e devolve ``get_polish()``.
 
-        Aceita as chaves de settings ``polish_enabled`` / ``openrouter_model`` /
-        ``openrouter_api_key`` (campos ausentes não mudam). Recebe um dict porque é
-        assim que o pywebview repassa os argumentos do JS (como ``save_settings``).
+        Aceita ``polish_enabled`` / ``polish_provider`` / ``openrouter_model`` /
+        ``openrouter_api_key`` / ``local_endpoint`` / ``local_model`` (campos ausentes
+        não mudam). Recebe um dict porque é assim que o pywebview repassa os argumentos
+        do JS (como ``save_settings``).
         """
+        from .. import polish, polish_local
+
         partial = partial or {}
         allowed: dict = {}
         if "polish_enabled" in partial:
             allowed["polish_enabled"] = bool(partial["polish_enabled"])
+        if "polish_provider" in partial:
+            prov = str(partial["polish_provider"] or "").strip().lower()
+            if prov in ("embedded", "local", "openrouter"):
+                allowed["polish_provider"] = prov
         if "openrouter_model" in partial:
             allowed["openrouter_model"] = str(partial["openrouter_model"] or "").strip()
         if "openrouter_api_key" in partial:
             allowed["openrouter_api_key"] = str(partial["openrouter_api_key"] or "").strip()
+        if "local_endpoint" in partial:
+            allowed["local_endpoint"] = (
+                str(partial["local_endpoint"] or "").strip() or polish.DEFAULT_LOCAL_ENDPOINT
+            )
+        if "local_model" in partial:
+            allowed["local_model"] = (
+                str(partial["local_model"] or "").strip() or polish.DEFAULT_LOCAL_MODEL
+            )
+        if "embedded_model" in partial:
+            allowed["embedded_model"] = (
+                str(partial["embedded_model"] or "").strip() or polish_local.DEFAULT_EMBEDDED_MODEL
+            )
         if allowed:
             settings.save_settings(allowed)
         return self.get_polish()

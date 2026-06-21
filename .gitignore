@@ -4,6 +4,12 @@
 # Personal data: voice recordings, transcriptions and trained adapter
 dataset/
 
+# Bench run artifacts + personal test inputs (real dictation transcriptions)
+bench/results/
+bench/inputs/
+# Bench-local ONNX model downloads (Nemotron POC, ~2GB) — baixados sob demanda
+bench/.models/
+
 # Auto-generated launchers (machine-specific paths)
 launch_wisprflow.bat
 wisprflow_launch.bat

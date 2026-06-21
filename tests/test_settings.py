@@ -26,7 +26,7 @@ def test_polish_defaults_e_round_trip(tmp_path, monkeypatch):
     _redirect(tmp_path, monkeypatch)
     cfg = settings.load_settings()
     assert cfg["polish_enabled"] is False  # offline por padrão
-    assert cfg["openrouter_model"] == "google/gemma-3-4b-it"
+    assert cfg["openrouter_model"] == "google/gemini-3.1-flash-lite"  # default do bench
     assert cfg["openrouter_api_key"] == ""
     settings.save_settings({"polish_enabled": True, "openrouter_api_key": "k"})
     cfg2 = settings.load_settings()
