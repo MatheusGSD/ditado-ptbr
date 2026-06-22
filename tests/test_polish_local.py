@@ -33,3 +33,21 @@ def test_embedded_defaults_expostos():
     # A UI e o app dependem destes símbolos públicos.
     assert polish_local.DEFAULT_EMBEDDED_MODEL
     assert polish_local.DEFAULT_EMBEDDED_MODEL in polish_local.SUGGESTED_EMBEDDED_MODELS
+
+
+def test_embedded_compartilha_build_messages():
+    # A injeção do vocabulário do dicionário acontece num único ponto (polish.build_messages),
+    # reusado pelo embarcado — então testá-la em test_polish cobre os dois provedores.
+    from wisprflow import polish
+
+    assert polish_local.build_messages is polish.build_messages
+
+
+def test_embedded_aceita_terms_sem_quebrar(monkeypatch):
+    # terms é repassado a build_messages; aqui garantimos que a assinatura aceita e que o
+    # caminho de erro segue degradando ao cru (a injeção em si é coberta em test_polish).
+    def boom(model):
+        raise RuntimeError("modelo ausente")
+
+    monkeypatch.setattr(polish_local, "_load", boom)
+    assert polish_local.polish("oi cru", terms=["Git"]) == "oi cru"

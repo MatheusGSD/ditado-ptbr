@@ -228,3 +228,33 @@ def test_polish_aplica_clean_output(monkeypatch):
         lambda req, timeout=None: _Resp(_ok("<think>hmm</think>Limpo.")),
     )
     assert polish.polish("cru", api_key="KEY") == "Limpo."  # think removido na saída
+
+
+# --- vocabulário do dicionário injetado no prompt ---
+
+
+def test_build_messages_injeta_vocabulario():
+    msgs = polish.build_messages("texto", terms=["git rebase", "Helena Prado"])
+    system = msgs[0]["content"]
+    assert "git rebase" in system and "Helena Prado" in system
+    assert msgs[0]["role"] == "system"
+    assert msgs[-1] == {"role": "user", "content": "texto"}  # texto segue sendo o último turno
+
+
+def test_build_messages_sem_terms_inalterado():
+    # sem termos (None / lista vazia / só espaços) o system fica idêntico ao prompt base
+    assert polish.build_messages("t")[0]["content"] == polish.SYSTEM_PROMPT
+    assert polish.build_messages("t", terms=[])[0]["content"] == polish.SYSTEM_PROMPT
+    assert polish.build_messages("t", terms=["  ", ""])[0]["content"] == polish.SYSTEM_PROMPT
+
+
+def test_polish_envia_vocabulario_no_payload(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        polish.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: captured.update(req=req) or _Resp(_ok("ok")),
+    )
+    polish.polish("cru", api_key="KEY", terms=["GitHub"])
+    body = json.loads(captured["req"].data)
+    assert "GitHub" in body["messages"][0]["content"]  # termo entra no system prompt

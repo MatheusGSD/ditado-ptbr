@@ -29,7 +29,7 @@ import numpy as np
 import pystray
 import sounddevice as sd
 
-from . import __version__, config, settings
+from . import __version__, config, dictionary, settings
 from .icon import TILE_IDLE, TILE_RECORDING, mic_image
 from .model import load_model, transcribe, warmup
 from .platform import (
@@ -39,6 +39,7 @@ from .platform import (
     paste_text,
     setup_logging,
 )
+from .platform.hotkey import is_valid_hotkey
 from .training.data_collector import DataCollector
 from .ui import launch_window
 
@@ -128,6 +129,7 @@ class WisprApp:
             self._load_model()
             self._start_worker()
             self._register_hotkey()
+            self._start_settings_watch()
             self._indicator.start()
             self._set_title("aguardando")
             self._notify(f"Pronto. Segure [{self._hotkey_name}] para falar.")
@@ -188,24 +190,7 @@ class WisprApp:
             # durante backlog) → a sidebar reflete o item em processamento.
             settings.write_status("transcrevendo")
             try:
-                text = transcribe(
-                    audio,
-                    self._processor,
-                    self._model,
-                    self._device,
-                    min_duration_s=config.MIN_DURATION_S,
-                    silence_rms=config.SILENCE_RMS,
-                )
-                if text:
-                    print(f"Transcrito: {text}", flush=True)
-                    final, polished = self._maybe_polish(text)
-                    paste_text(final)
-                    self._set_title(f"ok: {final[:50]}")
-                    # transcription = saída crua do Whisper; polished = texto do LLM
-                    # (só quando mudou) — par para o flywheel de destilação.
-                    self._collector.save(audio, text, source="free", polished=polished)
-                else:
-                    self._set_title("(vazio ou silêncio)")
+                self._process_audio(audio)
             except Exception as exc:
                 self._set_title(f"erro: {exc}")
                 settings.write_status("erro", str(exc))
@@ -218,13 +203,47 @@ class WisprApp:
                     settings.write_status("aguardando")
             self._work_queue.task_done()
 
-    def _maybe_polish(self, text: str) -> tuple[str, str | None]:
+    def _process_audio(self, audio) -> None:
+        """Transcreve um item, aplica polish + dicionário e cola (levanta em falha real).
+
+        Pipeline final do ditado: ``transcribe`` → polish opcional (recebe o vocabulário
+        do dicionário) → **substituição determinística do dicionário (último passo, sempre
+        ligada, 100% offline)** → cola. O dicionário é lido FRESCO a cada item, então
+        editá-lo na janela vale ao vivo, sem reiniciar o app.
+        """
+        text = transcribe(
+            audio,
+            self._processor,
+            self._model,
+            self._device,
+            min_duration_s=config.MIN_DURATION_S,
+            silence_rms=config.SILENCE_RMS,
+        )
+        if not text:
+            self._set_title("(vazio ou silêncio)")
+            return
+        print(f"Transcrito: {text}", flush=True)
+        entries = dictionary.load()  # fresco: edição do dicionário na janela vale ao vivo
+        final, polished = self._maybe_polish(text, terms=dictionary.vocabulary_terms(entries))
+        try:
+            final = dictionary.apply_replacements(final, entries)  # autoridade final, offline
+        except Exception as exc:  # como o polish: o dicionário nunca pode travar o ditado
+            print(f"[dicionario] substituição falhou ({exc}); colando sem aplicar", flush=True)
+        paste_text(final)
+        self._set_title(f"ok: {final[:50]}")
+        # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
+        # — par para o flywheel de destilação. O replace do dicionário é determinístico e
+        # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
+        self._collector.save(audio, text, source="free", polished=polished)
+
+    def _maybe_polish(self, text: str, terms: list[str] | None = None) -> tuple[str, str | None]:
         """Aplica o polimento por LLM se ligado nas Configurações.
 
         Retorna ``(texto_a_colar, polido_para_salvar)``. ``polido`` é ``None`` quando
         o polimento está off, sem provedor utilizável, ou não alterou o texto (não
         duplica dado). Lê settings a cada chamada → o toggle/provedor da janela vale
-        sem reiniciar o app. O provedor "local" (Ollama/llama-server) dispensa chave;
+        sem reiniciar o app. ``terms`` é o vocabulário do dicionário (nomes/jargão),
+        repassado ao provedor. O provedor "local" (Ollama/llama-server) dispensa chave;
         "openrouter" exige. Qualquer falha cai no texto cru dentro de ``polish()``.
         """
         cfg = settings.load_settings()
@@ -237,7 +256,7 @@ class WisprApp:
 
             settings.write_status("polindo")
             model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
-            out = polish_local.polish(text, model=model)
+            out = polish_local.polish(text, model=model, terms=terms)
             return out, (out if out != text else None)
 
         from . import polish as _polish  # lazy: core, só stdlib
@@ -254,7 +273,9 @@ class WisprApp:
                 return text, None
             timeout = _polish.DEFAULT_TIMEOUT
         settings.write_status("polindo")
-        out = _polish.polish(text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout)
+        out = _polish.polish(
+            text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
+        )
         return out, (out if out != text else None)
 
     # --- Atalho global ---
@@ -273,6 +294,64 @@ class WisprApp:
                 flush=True,
             )
             raise SystemExit(1) from exc
+
+    def _start_settings_watch(self) -> None:
+        t = threading.Thread(target=self._settings_watch_loop, daemon=True, name="SettingsWatch")
+        t.start()
+
+    def _settings_watch_loop(self) -> None:
+        """Observa o settings.json e aplica troca de atalho/microfone A QUENTE.
+
+        A janela de Configurações (processo separado) grava o novo atalho no
+        settings.json; sem isto a troca só valeria reiniciando a bandeja. Faz polling
+        leve por mtime (~1 s) e re-registra o listener quando o atalho muda — exceto
+        durante uma gravação (trocar o listener no meio deixaria o ``on_release``
+        órfão e a gravação travada). O microfone novo passa a valer na próxima captura.
+        """
+        try:
+            last = settings.SETTINGS_FILE.stat().st_mtime_ns
+        except OSError:
+            last = None
+        while True:
+            time.sleep(1.0)
+            try:
+                mtime = settings.SETTINGS_FILE.stat().st_mtime_ns
+            except OSError:
+                continue
+            if mtime == last:
+                continue
+            cfg = settings.load_settings()
+            self._mic = cfg.get("microphone")  # vale na próxima gravação
+            hk = cfg.get("hotkey") or config.HOTKEY
+            if hk != self._hotkey_name and is_valid_hotkey(hk):
+                if self._recording:
+                    continue  # tenta de novo no próximo tick (não consome o mtime)
+                self._apply_hotkey(hk)
+            last = mtime
+
+    def _apply_hotkey(self, hk: str) -> None:
+        """Re-registra o listener com o novo atalho (chamado pelo watcher, a quente).
+
+        Se o registro falhar (ex.: permissão), volta ao atalho anterior para não
+        deixar o ditado mudo.
+        """
+        old = self._hotkey_name
+        try:
+            if self._hotkey:
+                self._hotkey.stop()
+            self._hotkey_name = hk
+            self._register_hotkey()
+        except (Exception, SystemExit) as exc:
+            print(f"Falha ao aplicar atalho {hk!r}: {exc}", flush=True)
+            self._hotkey_name = old
+            try:
+                self._hotkey = HotkeyListener(old, self._start_recording, self._stop_recording)
+                self._hotkey.start()
+            except Exception:
+                pass
+            return
+        self._notify(f"Atalho atualizado: segure [{hk}] para falar.")
+        print(f"Atalho atualizado para [{hk}].", flush=True)
 
     def _start_recording(self) -> None:
         if self._recording:

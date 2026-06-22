@@ -541,6 +541,40 @@
   }
 
   /* ===================================================================
+     Dicionário (lista editável: "de" → "para")
+     =================================================================== */
+  .dict-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .dict-row:last-child { border-bottom: 0; }
+  .dict-field {
+    flex: 1 1 0; min-width: 0;
+    font-family: inherit; font-size: 13.5px; color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 8px 11px;
+  }
+  .dict-field::placeholder { color: var(--faint); }
+  .dict-field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .dict-arrow { flex: 0 0 auto; color: var(--faint-text); }
+
+  /* sugestões a partir das correções do Histórico (fase 2) */
+  .sugg-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sugg-row:last-child { border-bottom: 0; }
+  .sugg-text { font-size: 13.5px; color: var(--ink); min-width: 0; word-wrap: break-word; }
+  .sugg-from { color: var(--muted); }
+  .sugg-count { color: var(--faint-text); font-size: 12px; margin-left: 8px; }
+  .sugg-actions { flex: 0 0 auto; display: flex; gap: 8px; }
+  .sugg-actions .btn { padding: 6px 12px; }
+
+  /* ===================================================================
      Captura de atalho (estado inline ao clicar "Alterar")
      =================================================================== */
   .capturing kbd { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -625,17 +659,17 @@
         <span class="grow">Polimento</span>
       </button>
 
-      <!-- Navegação FUTURA (desabilitada) -->
-      <div class="nav-caption">Em breve</div>
-
-      <button class="nav-item" disabled aria-disabled="true">
+      <!-- Dicionário pessoal: substituição determinística + vocabulário do polish -->
+      <button class="nav-item" data-screen="dicionario">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
         </svg>
         <span class="grow">Dicionário</span>
-        <span class="badge-soon">em breve</span>
       </button>
+
+      <!-- Navegação FUTURA (desabilitada) -->
+      <div class="nav-caption">Em breve</div>
 
       <button class="nav-item" disabled aria-disabled="true">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -924,6 +958,35 @@
         </div>
       </section>
 
+      <!-- ---------- TELA 3: DICIONÁRIO ---------- -->
+      <section id="screen-dicionario" class="screen" aria-labelledby="dic-title">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" id="dic-title">Dicionário</h1>
+            <p class="page-sub">Ensine o Flow PT a escrever nomes e termos do seu jeito.</p>
+          </div>
+          <button class="btn btn-primary" id="dict-add">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Adicionar
+          </button>
+        </div>
+
+        <div class="banner" role="note">
+          <span class="b-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="8.01"></line></svg>
+          </span>
+          <span>Cada termo é <strong>substituído no texto, sempre</strong> (100% offline). Deixe o “quando eu disser” vazio para um termo que entra só como <strong>vocabulário do Polimento por LLM</strong> (quando ligado).</span>
+        </div>
+
+        <!-- Sugestões do histórico (Api.get_dictionary_suggestions) — só quando houver. -->
+        <div id="dict-suggestions"></div>
+
+        <!-- Lista renderizada via JS (Api.get_dictionary / save_dictionary). -->
+        <div class="card">
+          <div id="dict-list"></div>
+        </div>
+      </section>
+
     </div>
   </main>
 </div>
@@ -1012,23 +1075,36 @@ const HOTKEY_LABELS = {
 };
 function friendlyHotkey(name) {
   if (!name) return "—";
-  return HOTKEY_LABELS[name] || (name.length === 1 ? name.toUpperCase() : name);
+  const label = p => HOTKEY_LABELS[p]
+    || (/^f([1-9]|1[0-2])$/.test(p) ? p.toUpperCase() : (p.length === 1 ? p.toUpperCase() : p));
+  return name.split("+").map(s => s.trim()).filter(Boolean).map(label).join(" + ");
 }
-// Tecla física (e.code) → nome canônico aceito pelo backend (platform/hotkey.py).
-// Retorna null se não for uma tecla ÚNICA válida de push-to-talk (sem acordes).
-function codeToHotkey(e) {
-  const c = e.code || "";
-  const map = {
-    ControlRight: "right ctrl", ControlLeft: "left ctrl",
-    ShiftRight: "right shift", ShiftLeft: "left shift",
-    AltRight: "right alt", AltLeft: "left alt",
-    CapsLock: "caps lock", Tab: "tab", Space: "space",
-  };
-  if (map[c]) return map[c];
-  if (/^F([1-9]|1[0-2])$/.test(c)) return c.toLowerCase();   // F1..F12 → f1..f12
-  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase(); // KeyA → a
-  if (/^Digit[0-9]$/.test(c)) return c.slice(5);             // Digit1 → 1
+// Tecla física (e.code) → nome de MODIFICADOR canônico (aceito pelo backend). Só
+// modificadores entram em combinação — eles não inserem texto enquanto segurados e
+// casam por identidade no pynput (robusto inclusive no ABNT2).
+const MOD_CODES = {
+  ControlLeft: "left ctrl", ControlRight: "right ctrl",
+  ShiftLeft: "left shift", ShiftRight: "right shift",
+  AltLeft: "left alt", AltRight: "right alt",
+};
+// Teclas "seguras" que valem SOZINHAS (não inserem texto), mas não combinam.
+function safeSingleCode(c) {
+  if (/^F([1-9]|1[0-2])$/.test(c)) return c.toLowerCase();  // F1..F12 → f1..f12
+  if (c === "CapsLock") return "caps lock";
+  if (c === "Tab") return "tab";
+  if (c === "Space") return "space";
   return null;
+}
+// Ordem canônica para exibir/gravar combinações de forma estável (Ctrl+Shift e
+// Shift+Ctrl viram a MESMA string), espelhando a família de modificadores.
+const HOTKEY_ORDER = [
+  "left ctrl", "right ctrl", "ctrl",
+  "left alt", "right alt", "alt", "alt gr",
+  "left shift", "right shift", "shift",
+];
+function sortHotkeyParts(parts) {
+  const idx = p => { const i = HOTKEY_ORDER.indexOf(p); return i < 0 ? 99 : i; };
+  return [...parts].sort((a, b) => idx(a) - idx(b));
 }
 
 /* ---------- Ícones SVG inline (sem libs) ---------- */
@@ -1064,6 +1140,7 @@ function showScreen(target) {
   // && faz curto-circuito e não avalia currentPlay, que ainda está na TDZ (só é
   // declarado mais abaixo). Sem isso, o ReferenceError abortava todo o <script>.
   if (state.booted && target === "historico" && !state.editing && !currentPlay) loadHistory();
+  if (state.booted && target === "dicionario") loadDictionary();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
@@ -1588,37 +1665,61 @@ if (inpLocalModel) inpLocalModel.addEventListener("change", async () => {
   toast("Modelo local salvo");
 });
 
-// Captura de atalho — UMA tecla de push-to-talk, validada no backend. Um único
-// handler decide entre iniciar e cancelar (sem stopPropagation frágil); Escape
-// cancela pelo teclado (sem armadilha de foco).
-let capturando = false, captureOriginal = "", captureHandler = null;
+// Captura de atalho — uma tecla única OU uma combinação de modificadores (ex.:
+// Ctrl+Shift), validada no backend. keydown acumula os modificadores segurados;
+// soltar a primeira tecla confirma a combinação no auge. Uma tecla "segura"
+// (F1–F12, Caps/Tab/Espaço) sozinha confirma na hora. Escape cancela.
+let capturando = false, captureOriginal = "", capDown = null, capUp = null;
 function stopCapture(label) {
   capturando = false;
   rowAtalho.classList.remove("capturing");
   hotkeyChip.textContent = label;
   btnAlterar.textContent = "Alterar";
-  if (captureHandler) window.removeEventListener("keydown", captureHandler, true);
-  captureHandler = null;
+  if (capDown) window.removeEventListener("keydown", capDown, true);
+  if (capUp) window.removeEventListener("keyup", capUp, true);
+  capDown = capUp = null;
 }
 function startCapture() {
   capturando = true;
   captureOriginal = hotkeyChip.textContent;
   rowAtalho.classList.add("capturing");
-  hotkeyChip.textContent = "Pressione uma tecla…";
+  hotkeyChip.textContent = "Pressione…";
   btnAlterar.textContent = "Cancelar";
-  captureHandler = async (e) => {
-    e.preventDefault();
-    if (e.code === "Escape") { stopCapture(captureOriginal); return; }
-    const name = codeToHotkey(e);
-    if (!name) { toast("Use uma única tecla (ex.: Ctrl direito, F9)"); return; }
+  const held = new Set();   // nomes canônicos dos modificadores segurados
+  let committed = false;    // evita confirmar duas vezes durante o await
+  const commit = async (name) => {
+    if (committed) return;
+    committed = true;
     if (state.live && API) {
       const r = await API.set_hotkey(name);
       if (!r || !r.ok) { stopCapture(captureOriginal); toast((r && r.error) || "Atalho inválido"); return; }
     }
     stopCapture(friendlyHotkey(name));
-    toast("Atalho atualizado — vale ao reiniciar o Flow PT");
+    toast("Atalho atualizado");
   };
-  window.addEventListener("keydown", captureHandler, true);
+  capDown = (e) => {
+    e.preventDefault();
+    if (e.code === "Escape") { stopCapture(captureOriginal); return; }
+    const mod = MOD_CODES[e.code];
+    if (mod) {
+      held.add(mod);
+      hotkeyChip.textContent = friendlyHotkey(sortHotkeyParts([...held]).join(" + ")) + " …";
+      return;
+    }
+    // Tecla não-modificadora: só vale sozinha (nenhum modificador segurado) e se for "segura".
+    if (held.size === 0) {
+      const single = safeSingleCode(e.code);
+      if (single) { commit(single); return; }
+    }
+    toast("Use Ctrl/Shift/Alt (pode combinar) ou F1–F12");
+  };
+  capUp = (e) => {
+    e.preventDefault();
+    // Primeira tecla solta encerra: confirma a combinação que estava no auge.
+    if (held.size > 0) commit(sortHotkeyParts([...held]).join(" + "));
+  };
+  window.addEventListener("keydown", capDown, true);
+  window.addEventListener("keyup", capUp, true);
 }
 btnAlterar.addEventListener("click", () => { capturando ? stopCapture(captureOriginal) : startCapture(); });
 
@@ -1660,6 +1761,172 @@ if (btnApagar) {
     render();
     await refreshDataSize();
     toast("Todos os dados foram apagados");
+  });
+}
+
+/* =====================================================================
+   Dicionário pessoal — lista editável ("de" → "para")
+   ===================================================================== */
+const dictListEl = document.getElementById("dict-list");
+const dictAddBtn = document.getElementById("dict-add");
+const dictSuggEl = document.getElementById("dict-suggestions");
+
+// Exemplos só no modo mock (fora do pywebview) — maquete navegável.
+function mockDict() {
+  return [
+    { from: "git rab", to: "git rebase" },
+    { from: "carrefor", to: "Carrefour" },
+    { from: "", to: "Helena Prado" },
+  ];
+}
+function mockSuggestions() {
+  return [
+    { from: "rab", to: "rebase", count: 3 },
+    { from: "matheus", to: "Matheus", count: 2 },
+  ];
+}
+
+function dictRowHTML(e) {
+  return `
+        <div class="dict-row">
+          <input class="dict-field" data-role="from" type="text" value="${escapeHTML(e.from || "")}"
+                 placeholder="quando eu disser… (opcional)" aria-label="Quando eu disser (vazio = só vocabulário)" autocomplete="off" />
+          <span class="dict-arrow" aria-hidden="true">→</span>
+          <input class="dict-field" data-role="to" type="text" value="${escapeHTML(e.to || "")}"
+                 placeholder="escrever assim" aria-label="Escrever assim" autocomplete="off" />
+          <button class="icon-btn danger" data-act="dict-del" title="Remover" aria-label="Remover termo">${ICON.excluir}</button>
+        </div>`;
+}
+
+function dictEmptyHTML() {
+  return `
+      <div class="empty" style="padding:48px 20px">
+        <div class="ring">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+        </div>
+        <h3>Nenhum termo ainda.</h3>
+        <p>Adicione nomes próprios, marcas ou correções — ex.: “git rab” → “git rebase”.</p>
+      </div>`;
+}
+
+function renderDict(entries) {
+  const list = entries || [];
+  dictListEl.innerHTML = list.length ? list.map(dictRowHTML).join("") : dictEmptyHTML();
+}
+
+// Coleta as linhas do DOM como {from, to} (sem sanear — isso é server-side).
+function collectDict() {
+  return Array.from(dictListEl.querySelectorAll(".dict-row")).map(row => ({
+    from: row.querySelector('[data-role="from"]').value,
+    to: row.querySelector('[data-role="to"]').value,
+  }));
+}
+
+// Auto-save da lista inteira (blur/remoção). NÃO re-renderiza para não roubar o
+// foco; o saneamento (trim/dedupe/descarte) aparece ao reabrir a tela.
+async function saveDict() {
+  const entries = collectDict();
+  if (state.live && API && API.save_dictionary) {
+    try {
+      const r = await API.save_dictionary(entries);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao salvar"); return; }
+    } catch (e) { toast("Falha ao salvar"); return; }
+  }
+  toast("Dicionário salvo");
+}
+
+async function loadDictionaryEntries() {
+  let entries = [];
+  if (state.live && API && API.get_dictionary) {
+    try { entries = await API.get_dictionary(); } catch (e) { entries = []; }
+  } else {
+    entries = mockDict();
+  }
+  renderDict(entries);
+}
+
+async function loadDictionary() {
+  await loadDictionaryEntries();
+  await loadSuggestions();
+}
+
+/* ---------- Sugestões a partir das correções do Histórico ---------- */
+function suggRowHTML(s) {
+  return `
+        <div class="sugg-row" data-from="${escapeHTML(s.from || "")}" data-to="${escapeHTML(s.to || "")}">
+          <div class="sugg-text"><span class="sugg-from">${escapeHTML(s.from || "(vocabulário)")}</span> → <strong>${escapeHTML(s.to || "")}</strong><span class="sugg-count">corrigido ${Number(s.count) || 0}×</span></div>
+          <div class="sugg-actions">
+            <button class="btn btn-primary" data-act="sugg-add">Adicionar</button>
+            <button class="btn" data-act="sugg-dismiss">Dispensar</button>
+          </div>
+        </div>`;
+}
+
+function renderSuggestions(suggestions) {
+  const list = suggestions || [];
+  dictSuggEl.innerHTML = list.length
+    ? `<div class="settings-section">
+        <p class="section-cap">Sugestões do seu histórico</p>
+        <div class="card">${list.map(suggRowHTML).join("")}</div>
+      </div>`
+    : "";
+}
+
+async function loadSuggestions() {
+  let suggestions = [];
+  if (state.live && API && API.get_dictionary_suggestions) {
+    try { suggestions = await API.get_dictionary_suggestions(); } catch (e) { suggestions = []; }
+  } else {
+    suggestions = mockSuggestions();
+  }
+  renderSuggestions(suggestions);
+}
+
+if (dictSuggEl) dictSuggEl.addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const row = btn.closest(".sugg-row");
+  const frm = row.dataset.from, to = row.dataset.to;
+  if (btn.dataset.act === "sugg-add") {
+    if (state.live && API && API.accept_suggestion) {
+      const r = await API.accept_suggestion(frm, to);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao adicionar"); return; }
+    }
+    row.remove();
+    if (!dictSuggEl.querySelector(".sugg-row")) dictSuggEl.innerHTML = "";
+    await loadDictionaryEntries();  // a entrada nova aparece na lista de termos
+    toast("Adicionado ao dicionário");
+  } else if (btn.dataset.act === "sugg-dismiss") {
+    if (state.live && API && API.dismiss_suggestion) {
+      try { await API.dismiss_suggestion(frm, to); } catch (e) {}
+    }
+    row.remove();
+    if (!dictSuggEl.querySelector(".sugg-row")) dictSuggEl.innerHTML = "";
+    toast("Sugestão dispensada");
+  }
+});
+
+// Adiciona uma linha vazia e foca o 1º campo (só persiste quando tiver "escrever").
+function addDictRow() {
+  if (!dictListEl.querySelector(".dict-row")) dictListEl.innerHTML = "";  // sai do estado vazio
+  dictListEl.insertAdjacentHTML("beforeend", dictRowHTML({ from: "", to: "" }));
+  const rows = dictListEl.querySelectorAll(".dict-row");
+  rows[rows.length - 1].querySelector('[data-role="from"]').focus();
+}
+
+if (dictAddBtn) dictAddBtn.addEventListener("click", addDictRow);
+if (dictListEl) {
+  // blur num campo (change) → salva a lista inteira
+  dictListEl.addEventListener("change", e => {
+    if (e.target.classList.contains("dict-field")) saveDict();
+  });
+  // remover linha → salva; se esvaziou, mostra o estado vazio
+  dictListEl.addEventListener("click", e => {
+    const del = e.target.closest('[data-act="dict-del"]');
+    if (!del) return;
+    del.closest(".dict-row").remove();
+    saveDict();
+    if (!dictListEl.querySelector(".dict-row")) renderDict([]);
   });
 }
 

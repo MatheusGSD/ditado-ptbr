@@ -23,7 +23,7 @@ import os
 import sys
 from pathlib import Path
 
-from .. import config, settings
+from .. import config, dictionary, settings
 
 try:
     from .. import __version__ as VERSION
@@ -416,14 +416,22 @@ class Api:
 
     # ------------------------------------------------------------------- atalho
     def set_hotkey(self, name: str) -> dict:
-        """Valida (contra hotkey.is_valid_hotkey) e persiste o atalho de push-to-talk."""
+        """Valida (contra hotkey.is_valid_hotkey) e persiste o atalho de push-to-talk.
+
+        Aceita uma tecla única (ex.: "right ctrl", "f9") ou uma combinação de
+        modificadores (ex.: "ctrl + shift"). O app de ditado observa o settings.json
+        e re-registra o listener sozinho (~1 s), então a troca vale sem reiniciar.
+        """
         from ..platform.hotkey import is_valid_hotkey
 
         name = (name or "").strip().lower()
         if not is_valid_hotkey(name):
-            return {"ok": False, "error": "Use uma única tecla (ex.: Ctrl direito, F9)."}
+            return {
+                "ok": False,
+                "error": "Use Ctrl/Shift/Alt (pode combinar), F1–F12 ou uma única tecla.",
+            }
         settings.save_settings({"hotkey": name})
-        return {"ok": True, "hotkey": name, "aplicar": "Vale ao reiniciar o Flow PT."}
+        return {"ok": True, "hotkey": name, "aplicar": "Vale na hora (sem reiniciar)."}
 
     # ---------------------------------------------------------------- autostart
     def get_autostart(self) -> bool:
@@ -448,6 +456,67 @@ class Api:
         installed = autostart.is_installed()
         settings.save_settings({"autostart": installed})
         return {"ok": True, "autostart": installed}
+
+    # ------------------------------------------------------------- dicionário
+    def get_dictionary(self) -> list[dict]:
+        """Entradas do dicionário pessoal, já saneadas (lista; [] se vazio)."""
+        return dictionary.load()
+
+    def save_dictionary(self, entries) -> dict:
+        """Sanea (server-side) e persiste o dicionário; devolve ``{ok, entries}``.
+
+        ``entries`` é a lista vinda do JS ({"from", "to"}); ``dictionary.save`` faz
+        trim/dedupe/descarta ``to`` vazio/tetos e devolve o resultado salvo, que o
+        front reexibe. Em falha de escrita, devolve o que está no disco.
+        """
+        try:
+            saved = dictionary.save(entries or [])
+        except OSError as exc:
+            logger.exception("Falha ao gravar dicionário")
+            return {"ok": False, "error": str(exc), "entries": dictionary.load()}
+        return {"ok": True, "entries": saved}
+
+    def get_dictionary_suggestions(self) -> list[dict]:
+        """Sugestões de mapeamento a partir das correções do Histórico (fase 2).
+
+        Monta pares (``transcription`` cru → ``ground_truth`` corrigido) do
+        ``metadata.jsonl`` e delega a ``dictionary.suggest_from_corrections``, excluindo
+        o que já é mapeamento no dicionário ou foi dispensado.
+        """
+        pairs = []
+        for e in _read_metadata():
+            cru = (e.get("transcription") or "").strip()
+            corr = (e.get("ground_truth") or "").strip()
+            if cru and corr and cru != corr:
+                pairs.append((cru, corr))
+        dismissed = [(d["from"], d["to"]) for d in dictionary.load_dismissed()]
+        return dictionary.suggest_from_corrections(
+            pairs, existing=dictionary.load(), dismissed=dismissed
+        )
+
+    def accept_suggestion(self, frm: str, to: str) -> dict:
+        """Aceita uma sugestão: adiciona ``{from, to}`` ao dicionário. Devolve ``{ok, entries}``."""
+        frm = str(frm or "").strip()
+        to = str(to or "").strip()
+        if not to:
+            return {"ok": False, "error": "Sugestão inválida."}
+        entries = dictionary.load()
+        entries.append({"from": frm, "to": to})
+        try:
+            saved = dictionary.save(entries)
+        except OSError as exc:
+            logger.exception("Falha ao aceitar sugestão")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "entries": saved}
+
+    def dismiss_suggestion(self, frm: str, to: str) -> dict:
+        """Dispensa uma sugestão: registra ``(from, to)`` p/ não voltar a sugerir."""
+        try:
+            dictionary.add_dismissed(frm, to)
+        except OSError as exc:
+            logger.exception("Falha ao dispensar sugestão")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
 
     # ----------------------------------------------------------- polimento (LLM)
     def get_polish(self) -> dict:

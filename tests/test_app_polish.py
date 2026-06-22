@@ -5,6 +5,8 @@ pulamos onde não há backend de teclado (CI headless). ``_maybe_polish`` não u
 ``self``, então testamos numa instância crua (``object.__new__``) sem áudio/modelo.
 """
 
+import types
+
 import pytest
 
 # exc_type=ImportError: pula em Linux headless (pynput levanta ImportError "platform not
@@ -87,3 +89,74 @@ def test_maybe_polish_local_segue_sem_chave(monkeypatch):
     assert cap["endpoint"] == polish.DEFAULT_LOCAL_ENDPOINT
     assert cap["model"] == polish.DEFAULT_LOCAL_MODEL
     assert cap["timeout"] == polish.DEFAULT_LOCAL_TIMEOUT
+
+
+# --- dicionário: vocabulário ao polish + replace como último passo no worker ---
+
+
+def test_maybe_polish_passa_terms_ao_provedor_nuvem(monkeypatch):
+    monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": True})
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
+    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
+    cap = {}
+    monkeypatch.setattr(polish, "polish", lambda text, **k: cap.update(k) or "P")
+    _app()._maybe_polish("cru", terms=["Git", "Matheus"])
+    assert cap["terms"] == ["Git", "Matheus"]
+
+
+def test_maybe_polish_passa_terms_ao_embedded(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "load_settings",
+        lambda: {"polish_enabled": True, "polish_provider": "embedded"},
+    )
+    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
+    cap = {}
+    monkeypatch.setattr(polish_local, "polish", lambda text, **k: cap.update(k) or "P")
+    _app()._maybe_polish("cru", terms=["Git"])
+    assert cap["terms"] == ["Git"]
+
+
+def test_process_audio_replace_ultimo_passo_e_vocabulario(monkeypatch):
+    """Pipeline do worker: polish (recebe o vocabulário) → replace determinístico → cola."""
+    from wisprflow import app as appmod
+
+    monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: "fiz git rab hoje")
+    entries = [{"from": "git rab", "to": "git rebase"}, {"from": "", "to": "Matheus"}]
+    monkeypatch.setattr(appmod.dictionary, "load", lambda: entries)
+    cap = {}
+    monkeypatch.setattr(
+        WisprApp,
+        "_maybe_polish",
+        lambda self, text, terms=None: (cap.update(terms=terms), (text, None))[1],
+    )
+    pasted = {}
+    monkeypatch.setattr(appmod, "paste_text", lambda t: pasted.update(t=t))
+    monkeypatch.setattr(WisprApp, "_set_title", lambda self, m: None)
+    saved = {}
+    app = _app()
+    app._processor = app._model = app._device = None
+    app._collector = types.SimpleNamespace(
+        save=lambda audio, text, source=None, polished=None: saved.update(
+            text=text, polished=polished
+        )
+    )
+    app._process_audio(object())  # áudio dummy (transcribe está mockado)
+
+    assert pasted["t"] == "fiz git rebase hoje"  # replace aplicado como último passo
+    assert cap["terms"] == ["git rebase", "Matheus"]  # vocabulário (ambos os tipos) ao polish
+    assert saved["text"] == "fiz git rab hoje"  # collector salva o CRU do Whisper
+    assert saved["polished"] is None  # replace determinístico NÃO vira "polished"
+
+
+def test_process_audio_texto_vazio_nao_cola(monkeypatch):
+    from wisprflow import app as appmod
+
+    monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: "")
+    chamado = {"paste": 0}
+    monkeypatch.setattr(appmod, "paste_text", lambda t: chamado.__setitem__("paste", 1))
+    monkeypatch.setattr(WisprApp, "_set_title", lambda self, m: None)
+    app = _app()
+    app._processor = app._model = app._device = None
+    app._process_audio(object())
+    assert chamado["paste"] == 0  # vazio/silêncio → não cola nada

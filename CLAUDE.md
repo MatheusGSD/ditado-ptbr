@@ -71,6 +71,7 @@ src/wisprflow/
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
 ├─ polish.py        # LLM cleanup via OpenAI-compat HTTP (OpenRouter OR local server, stdlib urllib)
 ├─ polish_local.py  # "embedded" provider: HF causal LM in-process via transformers (like Whisper)
+├─ dictionary.py    # personal dictionary: pure apply_replacements()/vocabulary_terms() + load/save (dictionary.json)
 ├─ autostart.py     # OS autostart (schtasks / launchd / XDG)
 ├─ launcher.py      # clickable shortcut to open the app per OS (Windows .lnk run-as-admin)
 ├─ platform/        # OS integration (detected via sys.platform; never imports stdlib `platform`)
@@ -103,6 +104,24 @@ Detailed docs: `docs/ARCHITECTURE.md`, `docs/PLATFORMS.md`, `docs/CONTRIBUTING.m
 `model.generate(language="portuguese", task="transcribe")`. Generates text with punctuation
 and normal casing.
 
+### Personal dictionary
+
+`wisprflow.dictionary` (PT-BR feature, "jeito Wispr") stores user terms in `dictionary.json`
+(DATA_DIR) as a list of two entry types: `{"from":"git rab","to":"git rebase"}` (mapping) and
+`{"from":"","to":"Helena Prado"}` (vocab-only). Two effects, wired in `app._process_audio`,
+which reads the dict **fresh per transcription** (window edits apply live): (1) `vocabulary_terms()`
+→ injected into the polish prompt via `polish.build_messages(text, terms)` (shared by HTTP and
+embedded providers), only when polish is on; (2) `apply_replacements()` (pure, single regex,
+whole-word, case-insensitive, longest-first, `to` verbatim) runs as the **last step before paste**,
+always-on and 100% offline. The deterministic replace is reapplied each run, so it is NOT saved as
+`polished` (keeps the distillation signal clean). UI tab + bridge: `ui/api.py`
+get/save_dictionary (sanitizes server-side) ↔ the Dicionário screen in `ui/web/index.html`.
+**Phase 2 (auto-suggest):** `suggest_from_corrections()` (pure — difflib over
+`transcription`→`ground_truth` history pairs) surfaces recurring corrections as one-click
+dictionary entries; bridge `get_dictionary_suggestions`/`accept_suggestion`/`dismiss_suggestion`
+(dismissed pairs tracked in `dictionary_dismissed.json`), shown as a "Sugestões" section on the
+Dicionário screen.
+
 ### Threads (app)
 
 | Thread | Role |
@@ -123,7 +142,7 @@ menu launches training modules in a new terminal via `platform.terminal.open_ter
 by `pyproject.toml` at the root) → `./dataset` in cwd (frozen build or explicit per-run choice)
 → OS user-data dir (`platformdirs`). The repo-source step comes before `./dataset` so the tray
 and window (separate processes, launched from the elevated shortcut/autostart with cwd=System32)
-agree on one directory. Audio + metadata + LoRA adapter + sentence queue all live under it. If
+agree on one directory. Audio + metadata + LoRA adapter + sentence queue + personal dictionary (`dictionary.json`) all live under it. If
 `dataset/adapter/adapter_config.json` exists at startup, a PEFT adapter is loaded on top of the
 base model.
 

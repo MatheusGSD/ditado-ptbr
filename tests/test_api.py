@@ -299,3 +299,97 @@ def test_get_polish_sem_chave(tmp_path, monkeypatch):
     assert p["provider"] == "openrouter"
     assert p["model"]  # default não-vazio
     assert isinstance(p["models"], list) and p["models"]
+
+
+# ---------------------------------------------------------------- dicionário
+
+
+def test_get_save_dictionary_round_trip(api, tmp_path, monkeypatch):
+    from wisprflow import dictionary
+
+    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
+    assert api.get_dictionary() == []
+    res = api.save_dictionary(
+        [
+            {"from": "  git rab ", "to": "git rebase"},  # trim server-side
+            {"from": "", "to": "Matheus"},  # vocabulário puro
+            {"from": "x", "to": ""},  # to vazio → descartado server-side
+        ]
+    )
+    assert res["ok"] is True
+    assert res["entries"] == [
+        {"from": "git rab", "to": "git rebase"},
+        {"from": "", "to": "Matheus"},
+    ]
+    assert api.get_dictionary() == res["entries"]  # persistiu e relê saneado
+
+
+def test_save_dictionary_tolera_entrada_invalida(api, tmp_path, monkeypatch):
+    from wisprflow import dictionary
+
+    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
+    assert api.save_dictionary(None)["entries"] == []  # None → lista vazia, sem quebrar
+
+
+def _redirect_dict(tmp_path, monkeypatch):
+    from wisprflow import dictionary
+
+    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
+    monkeypatch.setattr(dictionary, "DISMISSED_FILE", tmp_path / "dictionary_dismissed.json")
+
+
+def test_dictionary_suggestions_e_accept(api, tmp_path, monkeypatch):
+    _redirect_dict(tmp_path, monkeypatch)
+    # mesma correção (cru → corrigido) em 2 transcrições do Histórico
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "transcription": "fiz git rab",
+                "ground_truth": "fiz git rebase",
+                "source": "free",
+                "timestamp": 1.0,
+            },
+            {
+                "id": "2",
+                "transcription": "git rab agora",
+                "ground_truth": "git rebase agora",
+                "source": "free",
+                "timestamp": 2.0,
+            },
+        ],
+    )
+    assert api.get_dictionary_suggestions() == [{"from": "rab", "to": "rebase", "count": 2}]
+    # aceitar adiciona ao dicionário…
+    res = api.accept_suggestion("rab", "rebase")
+    assert res["ok"] is True
+    assert {"from": "rab", "to": "rebase"} in res["entries"]
+    # …e a sugestão some (já é mapeamento)
+    assert api.get_dictionary_suggestions() == []
+
+
+def test_dictionary_suggestion_dismiss(api, tmp_path, monkeypatch):
+    _redirect_dict(tmp_path, monkeypatch)
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "transcription": "oi matheus",
+                "ground_truth": "oi Matheus",
+                "source": "free",
+                "timestamp": 1.0,
+            },
+            {
+                "id": "2",
+                "transcription": "vi matheus",
+                "ground_truth": "vi Matheus",
+                "source": "free",
+                "timestamp": 2.0,
+            },
+        ],
+    )
+    assert api.get_dictionary_suggestions() == [{"from": "matheus", "to": "Matheus", "count": 2}]
+    assert api.dismiss_suggestion("matheus", "Matheus")["ok"] is True
+    assert api.get_dictionary_suggestions() == []  # dispensada não volta

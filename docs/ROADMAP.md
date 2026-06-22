@@ -65,20 +65,54 @@
 - **POC Nemotron ASR streaming (medição)** — `bench/nemotron_poc.py` avaliou o STT streaming da
   NVIDIA (0.6B) via sherpa-onnx: **viável** em CPU/Py3.14 (~4× tempo real, int8), mas o Whisper
   vence em qualidade + pontuação. Ganho seria só latência de streaming → **decisão: não trocar**.
+- **Enxugamento do bundle empacotado (`excludes`)** — o `.exe` era buildado no ambiente de dev com
+  os extras `training`/bench instalados, e o PyInstaller arrastava ~240 MB de dependências que o
+  executável (só-ditado) nunca importa. Adicionados ao `.spec` os `excludes`: `librosa`, `numba`,
+  `llvmlite`, `datasets`, `pyarrow`, `pandas`, `sklearn`, `onnxruntime`, `jiwer`, `openai`. Rebuild
+  fresco: **2.726 → 2.439 MB** (−287 MB), exe 90→73 MB, **`+xpu` mantido**, `peft` intacto (vai pro
+  PYZ — 217 refs no TOC; o adapter LoRA segue carregável). O peso restante é **torch + triton
+  (~1,5 GB)** = decisão de backend, não mais faxina.
+- **Dicionário pessoal (fase 4) — v1** — termos do usuário em `dictionary.json` (DATA_DIR), com dois
+  tipos de entrada: mapeamento `de → para` e termo puro (só vocabulário), como o print da Wispr.
+  Dois efeitos: (1) **substituição determinística** (`dictionary.apply_replacements` — regex única,
+  whole-word `\b`, case-insensitive, longest-first, `to` verbatim) como **último passo antes de
+  colar, sempre-ligada e 100% offline**; (2) **injeção dos termos no prompt do polish**
+  (`vocabulary_terms` → `polish.build_messages(text, terms)`, ponto único compartilhado por
+  HTTP+embarcado) quando o polish está ligado ("spells the way you do"). O `app._process_audio` lê o
+  dicionário **fresco a cada transcrição** (edição na janela vale ao vivo) e o replace determinístico
+  **não** entra como `polished` (mantém limpo o sinal de destilação). Ponte `ui/api.py`
+  get/save_dictionary (valida server-side) + tela **Dicionário** na janela (`ui/web/index.html`,
+  nav ligado, lista editável). A rota de **viés na ASR** (`prompt_ids`) seguiu **rejeitada**. Testes:
+  `tests/test_dictionary.py` (lógica pura) + cobertura em `test_polish*`/`test_app_polish`/`test_api`.
+- **Dicionário pessoal — auto-sugestão (fase 2)** — fecha o ciclo do flywheel: o que o usuário
+  corrige no Histórico vira sugestão de dicionário. `dictionary.suggest_from_corrections` (puro)
+  alinha os pares `transcription` (cru) → `ground_truth` (corrigido) com `difflib` e extrai os
+  trechos substituídos recorrentes (`count >= min_count`, de 1 a `MAX_SUGGESTION_WORDS` palavras —
+  termo, não reescrita; preserva caixa p/ nomes próprios), excluindo o que já é mapeamento ou foi
+  dispensado. Ponte `ui/api.py` get_dictionary_suggestions/accept_suggestion/dismiss_suggestion
+  (dispensados em `dictionary_dismissed.json`) + seção **"Sugestões do seu histórico"** na tela do
+  Dicionário (aceitar com 1 clique / dispensar). Testes em `test_dictionary.py` + `test_api.py`.
 
 ## Próximos passos
 
-> **→ PRÓXIMO PASSO: app empacotado (`.exe`) + atalho de produto.** O nível **cru** do launcher,
-> o ícone e o **polimento por LLM (fase 1)** já estão **feitos** (ver *Feito*). O próximo trabalho
-> é o **app empacotado** (PyInstaller já cabeado com `icon=`): gerar o `dist/WisprflowLocal/` e um
-> atalho pinável na taskbar/Menu Iniciar apontando para o `.exe`, eliminando a dependência do
-> Python instalado. Em paralelo, avaliar o **atalho elevado sem UAC a cada abertura** via tarefa
-> agendada *same-user* (reaproveitando `autostart.py`/`schtasks /rl highest`) — também resolve o
-> caso de conta de usuário padrão (em que o UAC eleva sob outra conta e não enxerga um install
-> `--user`). Na trilha de LLM, a **fase 1 já cobre os 3 provedores** (nuvem + 2 offline) e a
-> **fase 2 (latência local)** está **iniciada** — falta só o veredito formal local-vs-nuvem,
-> melhor reavaliado com GGUF no servidor `local`. As fases de produto seguintes (comandos de voz,
-> snippets, dicionário) ficam **depois** do app empacotado — não as inicie antes.
+> **→ Dicionário pessoal (fase 4): v1 + auto-sugestão (fase 2) ENTREGUES** (ver *Feito*). A próxima
+> alavanca de **produto** está em aberto entre: **snippets/comandos de voz** ("novo parágrafo",
+> "apaga isso") e o **veredito formal de latência local** (fase 2 da trilha de LLM, já **iniciada**
+> — melhor reavaliado com GGUF no servidor `local`). O **empacotamento `.exe` segue reprioritizado para o
+> FIM** (ver *Empacotamento parkeado* logo abaixo): para a audiência atual (1 pessoa) com o `.lnk`
+> "cru" já abrindo o app, o `.exe` não entrega valor novo — só volta com um conjunto de features
+> estável + um usuário externo real.
+
+### Empacotamento parkeado (reprioritizado para o fim)
+
+O `.exe` **funciona** e foi **enxugado** (ver *Feito* → *Enxugamento do bundle*), mas foi movido para
+o fim da fila por decisão de produto: para uma audiência de uma pessoa com o `.lnk` elevado já
+funcionando, o `.exe` não entrega valor novo e **envelhece a cada commit** (o `dist/` ainda mora
+dentro do OneDrive, re-sincronizando ~2,4 GB a cada build). O peso restante (torch + triton ~1,5 GB)
+**não é faxina de dependências** — é a decisão separada de **backend do torch** (CPU universal vs
+XPU). Retomar quando: (a) houver feature-set estável para distribuir **e** (b) um usuário externo
+para receber. O pipeline já está desriscado (build roda no Py3.14/XPU). Voltam junto: o atalho de
+**produto** apontando para o `.exe` + a tarefa agendada elevada sem UAC (ver *Launcher*).
 
 ### Ícone do executável (feito; pendência: `.icns` real no macOS)
 
@@ -99,8 +133,9 @@ Dois níveis:
 - **Cru (atalho do dev install) — FEITO.** `wisprflow-launcher` cria o `.lnk` na Área de
   Trabalho + Menu Iniciar apontando para `pythonw -m wisprflow` (sem console), elevado. Rápido,
   mas depende do Python instalado.
-- **Produto (app empacotado) — próximo.** Atalho para o `.exe` do PyInstaller (ver *Ícone do
-  executável* + *Empacotamento por SO*), pinável na taskbar/Menu Iniciar.
+- **Produto (app empacotado) — parkeado (volta com o empacotamento, ver *Empacotamento parkeado*).**
+  Atalho para o `.exe` do PyInstaller (ver *Ícone do executável* + *Empacotamento por SO*), pinável
+  na taskbar/Menu Iniciar.
 
 > **Restrição crítica:** o launcher precisa abrir **elevado (Administrador)** — sem isso o
 > hotkey global não captura as teclas (mesmo motivo do `CLAUDE.md`). Um atalho comum
@@ -133,7 +168,7 @@ Referência de mercado. A comparação abaixo orienta o que priorizar.
 | **AI auto-edits** (limpar hesitações, reescrever fala em texto polido) | ✅ diferencial central | ❌ transcrição literal | **Alta** |
 | **Comandos de voz** ("novo parágrafo", "apaga isso", "deixa formal") | ✅ | ❌ | Média |
 | **Snippets / atalhos de voz** (frases-modelo por palavra-chave) | ✅ | ❌ | Média |
-| **Dicionário pessoal automático** (nomes próprios, jargão) | ✅ aprende sozinho | ⚠️ só via fine-tuning manual | Média |
+| **Dicionário pessoal** (nomes próprios, jargão) | ✅ aprende sozinho | ✅ manual + auto-sugestão do histórico (replace + vocabulário no polish) | Média |
 | **Adaptação de tom** (formal/casual conforme contexto) | ✅ | ❌ | Baixa |
 | **Consciência de contexto** (sabe se é Slack, e-mail, código) | ✅ | ❌ | Baixa |
 | **100+ idiomas com troca automática** | ✅ | ❌ só PT-BR | Baixa (fora do escopo) |
@@ -221,8 +256,13 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
    (`openrouter`) é o default e o offline é opt-in. Reavaliar com GGUF no servidor `local`.
 3. **Captura do par (áudio, texto polido)** — ⚙️ **iniciado**: `data_collector.save()` já grava o
    campo `polished` (par áudio→polido). Falta consumir esses pares no treino (decisão de fase 5).
-4. **Features de produtividade** — comandos de voz ("novo parágrafo", "apaga isso"), snippets,
-   dicionário pessoal automático.
+4. **Features de produtividade** — ✅ **Dicionário pessoal v1 FEITO** (ver *Feito*): replace
+   determinístico (sempre, offline) + injeção dos termos no prompt do polish (quando ligado),
+   espelhando a Wispr Flow; `prompt_ids` na ASR rejeitado. Modelo de dado com dois tipos de entrada
+   (termo puro p/ vocabulário + mapeamento `de → para` p/ substituição), como o print deles.
+   **Auto-sugestão a partir das correções do Histórico (`ground_truth`) = fase 2 FEITA** (fecha o
+   flywheel: correção → sugestão de dicionário). Próximo no tema: snippets e comandos de voz
+   ("novo parágrafo", "apaga isso").
 5. **LoRA automática + avaliação** — retreino por usuário com avaliação automática para evitar
    regressão. Operacionalmente pesado; só depois que a fase 3 provar valor.
 
