@@ -29,7 +29,7 @@ import numpy as np
 import pystray
 import sounddevice as sd
 
-from . import __version__, config, settings
+from . import __version__, config, dictionary, settings
 from .icon import TILE_IDLE, TILE_RECORDING, mic_image
 from .model import load_model, transcribe, warmup
 from .platform import (
@@ -190,24 +190,7 @@ class WisprApp:
             # durante backlog) → a sidebar reflete o item em processamento.
             settings.write_status("transcrevendo")
             try:
-                text = transcribe(
-                    audio,
-                    self._processor,
-                    self._model,
-                    self._device,
-                    min_duration_s=config.MIN_DURATION_S,
-                    silence_rms=config.SILENCE_RMS,
-                )
-                if text:
-                    print(f"Transcrito: {text}", flush=True)
-                    final, polished = self._maybe_polish(text)
-                    paste_text(final)
-                    self._set_title(f"ok: {final[:50]}")
-                    # transcription = saída crua do Whisper; polished = texto do LLM
-                    # (só quando mudou) — par para o flywheel de destilação.
-                    self._collector.save(audio, text, source="free", polished=polished)
-                else:
-                    self._set_title("(vazio ou silêncio)")
+                self._process_audio(audio)
             except Exception as exc:
                 self._set_title(f"erro: {exc}")
                 settings.write_status("erro", str(exc))
@@ -220,13 +203,44 @@ class WisprApp:
                     settings.write_status("aguardando")
             self._work_queue.task_done()
 
-    def _maybe_polish(self, text: str) -> tuple[str, str | None]:
+    def _process_audio(self, audio) -> None:
+        """Transcreve um item, aplica polish + dicionário e cola (levanta em falha real).
+
+        Pipeline final do ditado: ``transcribe`` → polish opcional (recebe o vocabulário
+        do dicionário) → **substituição determinística do dicionário (último passo, sempre
+        ligada, 100% offline)** → cola. O dicionário é lido FRESCO a cada item, então
+        editá-lo na janela vale ao vivo, sem reiniciar o app.
+        """
+        text = transcribe(
+            audio,
+            self._processor,
+            self._model,
+            self._device,
+            min_duration_s=config.MIN_DURATION_S,
+            silence_rms=config.SILENCE_RMS,
+        )
+        if not text:
+            self._set_title("(vazio ou silêncio)")
+            return
+        print(f"Transcrito: {text}", flush=True)
+        entries = dictionary.load()  # fresco: edição do dicionário na janela vale ao vivo
+        final, polished = self._maybe_polish(text, terms=dictionary.vocabulary_terms(entries))
+        final = dictionary.apply_replacements(final, entries)  # autoridade final, offline
+        paste_text(final)
+        self._set_title(f"ok: {final[:50]}")
+        # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
+        # — par para o flywheel de destilação. O replace do dicionário é determinístico e
+        # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
+        self._collector.save(audio, text, source="free", polished=polished)
+
+    def _maybe_polish(self, text: str, terms: list[str] | None = None) -> tuple[str, str | None]:
         """Aplica o polimento por LLM se ligado nas Configurações.
 
         Retorna ``(texto_a_colar, polido_para_salvar)``. ``polido`` é ``None`` quando
         o polimento está off, sem provedor utilizável, ou não alterou o texto (não
         duplica dado). Lê settings a cada chamada → o toggle/provedor da janela vale
-        sem reiniciar o app. O provedor "local" (Ollama/llama-server) dispensa chave;
+        sem reiniciar o app. ``terms`` é o vocabulário do dicionário (nomes/jargão),
+        repassado ao provedor. O provedor "local" (Ollama/llama-server) dispensa chave;
         "openrouter" exige. Qualquer falha cai no texto cru dentro de ``polish()``.
         """
         cfg = settings.load_settings()
@@ -239,7 +253,7 @@ class WisprApp:
 
             settings.write_status("polindo")
             model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
-            out = polish_local.polish(text, model=model)
+            out = polish_local.polish(text, model=model, terms=terms)
             return out, (out if out != text else None)
 
         from . import polish as _polish  # lazy: core, só stdlib
@@ -256,7 +270,9 @@ class WisprApp:
                 return text, None
             timeout = _polish.DEFAULT_TIMEOUT
         settings.write_status("polindo")
-        out = _polish.polish(text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout)
+        out = _polish.polish(
+            text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
+        )
         return out, (out if out != text else None)
 
     # --- Atalho global ---

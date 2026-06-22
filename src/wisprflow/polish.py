@@ -90,13 +90,34 @@ _FEWSHOT = [
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
-def build_messages(text: str) -> list[dict]:
+def _vocabulary_note(terms: list[str]) -> str:
+    """Linha de vocabulário (dicionário do usuário) anexada ao system prompt.
+
+    Dá ao polish a grafia preferida de nomes próprios, marcas e jargão ("spells the
+    way you do"): quando um desses termos aparecer na fala, o modelo deve grafá-lo
+    exatamente assim. Os termos vêm de ``wisprflow.dictionary.vocabulary_terms``.
+    """
+    return (
+        "\n- VOCABULÁRIO DO USUÁRIO: quando estes termos aparecerem na fala (nomes "
+        "próprios, marcas, jargão técnico), grafe-os EXATAMENTE assim — "
+        f"{', '.join(terms)}."
+    )
+
+
+def build_messages(text: str, terms: list[str] | None = None) -> list[dict]:
     """Mensagens chat: system + exemplos few-shot + a transcrição crua (último turno).
 
     Os exemplos few-shot são o maior ganho para modelos pequenos. O último turno é
     sempre o texto real — útil também para fine-tuning futuro (o LoRA dispensa o few-shot).
+    ``terms`` (dicionário do usuário) é anexado ao system prompt como vocabulário; vazio
+    ou ausente, o prompt fica idêntico ao de antes. Compartilhado com o polish embarcado
+    (``polish_local``), então a injeção do dicionário acontece num único ponto.
     """
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system = SYSTEM_PROMPT
+    clean_terms = [t.strip() for t in (terms or []) if isinstance(t, str) and t.strip()]
+    if clean_terms:
+        system += _vocabulary_note(clean_terms)
+    messages = [{"role": "system", "content": system}]
     for cru, limpo in _FEWSHOT:
         messages.append({"role": "user", "content": cru})
         messages.append({"role": "assistant", "content": limpo})
@@ -170,11 +191,13 @@ def polish(
     api_key: str | None = None,
     endpoint: str = OPENROUTER_ENDPOINT,
     timeout: float = DEFAULT_TIMEOUT,
+    terms: list[str] | None = None,
 ) -> str:
     """Devolve ``text`` limpo pelo LLM; em qualquer falha, devolve ``text`` cru.
 
     ``endpoint`` aceita qualquer servidor OpenAI-compatível: a nuvem (OpenRouter,
     exige ``api_key``) ou um servidor local (Ollama/llama-server, dispensa chave).
+    ``terms`` é o vocabulário do dicionário do usuário, injetado no system prompt.
     """
     text = (text or "").strip()
     if not text:
@@ -189,7 +212,7 @@ def polish(
         payload = json.dumps(
             {
                 "model": model,
-                "messages": build_messages(text),  # system + few-shot + texto cru
+                "messages": build_messages(text, terms),  # system (+vocabulário) + few-shot + cru
                 "temperature": 0.2,
             }
         ).encode("utf-8")

@@ -82,6 +82,7 @@ def polish(
     model: str = DEFAULT_EMBEDDED_MODEL,
     max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
     timeout_s: float = DEFAULT_EMBEDDED_TIMEOUT_S,
+    terms: list[str] | None = None,
 ) -> str:
     """Devolve ``text`` limpo por um LLM embarcado da HF; em qualquer falha, o cru.
 
@@ -98,7 +99,7 @@ def polish(
         from transformers import StoppingCriteria, StoppingCriteriaList
 
         tokenizer, mdl, device = _load(model)
-        messages = build_messages(text)  # system + few-shot + texto cru
+        messages = build_messages(text, terms)  # system (+vocabulário) + few-shot + texto cru
         # return_dict=True → BatchEncoding com input_ids + attention_mask. Robusto entre
         # versões (transformers 5.x não devolve mais um Tensor cru de apply_chat_template).
         # enable_thinking=False desliga o "raciocínio" de modelos Qwen3-like; ignorado pelos sem.

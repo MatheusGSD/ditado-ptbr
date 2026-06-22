@@ -541,6 +541,40 @@
   }
 
   /* ===================================================================
+     Dicionário (lista editável: "de" → "para")
+     =================================================================== */
+  .dict-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .dict-row:last-child { border-bottom: 0; }
+  .dict-field {
+    flex: 1 1 0; min-width: 0;
+    font-family: inherit; font-size: 13.5px; color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 8px 11px;
+  }
+  .dict-field::placeholder { color: var(--faint); }
+  .dict-field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .dict-arrow { flex: 0 0 auto; color: var(--faint-text); }
+
+  /* sugestões a partir das correções do Histórico (fase 2) */
+  .sugg-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sugg-row:last-child { border-bottom: 0; }
+  .sugg-text { font-size: 13.5px; color: var(--ink); min-width: 0; word-wrap: break-word; }
+  .sugg-from { color: var(--muted); }
+  .sugg-count { color: var(--faint-text); font-size: 12px; margin-left: 8px; }
+  .sugg-actions { flex: 0 0 auto; display: flex; gap: 8px; }
+  .sugg-actions .btn { padding: 6px 12px; }
+
+  /* ===================================================================
      Captura de atalho (estado inline ao clicar "Alterar")
      =================================================================== */
   .capturing kbd { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -625,17 +659,17 @@
         <span class="grow">Polimento</span>
       </button>
 
-      <!-- Navegação FUTURA (desabilitada) -->
-      <div class="nav-caption">Em breve</div>
-
-      <button class="nav-item" disabled aria-disabled="true">
+      <!-- Dicionário pessoal: substituição determinística + vocabulário do polish -->
+      <button class="nav-item" data-screen="dicionario">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
         </svg>
         <span class="grow">Dicionário</span>
-        <span class="badge-soon">em breve</span>
       </button>
+
+      <!-- Navegação FUTURA (desabilitada) -->
+      <div class="nav-caption">Em breve</div>
 
       <button class="nav-item" disabled aria-disabled="true">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -924,6 +958,35 @@
         </div>
       </section>
 
+      <!-- ---------- TELA 3: DICIONÁRIO ---------- -->
+      <section id="screen-dicionario" class="screen" aria-labelledby="dic-title">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" id="dic-title">Dicionário</h1>
+            <p class="page-sub">Ensine o Flow PT a escrever nomes e termos do seu jeito.</p>
+          </div>
+          <button class="btn btn-primary" id="dict-add">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Adicionar
+          </button>
+        </div>
+
+        <div class="banner" role="note">
+          <span class="b-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="8.01"></line></svg>
+          </span>
+          <span>Cada termo é <strong>substituído no texto, sempre</strong> (100% offline). Deixe o “quando eu disser” vazio para um termo que entra só como <strong>vocabulário do Polimento por LLM</strong> (quando ligado).</span>
+        </div>
+
+        <!-- Sugestões do histórico (Api.get_dictionary_suggestions) — só quando houver. -->
+        <div id="dict-suggestions"></div>
+
+        <!-- Lista renderizada via JS (Api.get_dictionary / save_dictionary). -->
+        <div class="card">
+          <div id="dict-list"></div>
+        </div>
+      </section>
+
     </div>
   </main>
 </div>
@@ -1077,6 +1140,7 @@ function showScreen(target) {
   // && faz curto-circuito e não avalia currentPlay, que ainda está na TDZ (só é
   // declarado mais abaixo). Sem isso, o ReferenceError abortava todo o <script>.
   if (state.booted && target === "historico" && !state.editing && !currentPlay) loadHistory();
+  if (state.booted && target === "dicionario") loadDictionary();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
@@ -1697,6 +1761,172 @@ if (btnApagar) {
     render();
     await refreshDataSize();
     toast("Todos os dados foram apagados");
+  });
+}
+
+/* =====================================================================
+   Dicionário pessoal — lista editável ("de" → "para")
+   ===================================================================== */
+const dictListEl = document.getElementById("dict-list");
+const dictAddBtn = document.getElementById("dict-add");
+const dictSuggEl = document.getElementById("dict-suggestions");
+
+// Exemplos só no modo mock (fora do pywebview) — maquete navegável.
+function mockDict() {
+  return [
+    { from: "git rab", to: "git rebase" },
+    { from: "carrefor", to: "Carrefour" },
+    { from: "", to: "Helena Prado" },
+  ];
+}
+function mockSuggestions() {
+  return [
+    { from: "rab", to: "rebase", count: 3 },
+    { from: "matheus", to: "Matheus", count: 2 },
+  ];
+}
+
+function dictRowHTML(e) {
+  return `
+        <div class="dict-row">
+          <input class="dict-field" data-role="from" type="text" value="${escapeHTML(e.from || "")}"
+                 placeholder="quando eu disser… (opcional)" aria-label="Quando eu disser (vazio = só vocabulário)" autocomplete="off" />
+          <span class="dict-arrow" aria-hidden="true">→</span>
+          <input class="dict-field" data-role="to" type="text" value="${escapeHTML(e.to || "")}"
+                 placeholder="escrever assim" aria-label="Escrever assim" autocomplete="off" />
+          <button class="icon-btn danger" data-act="dict-del" title="Remover" aria-label="Remover termo">${ICON.excluir}</button>
+        </div>`;
+}
+
+function dictEmptyHTML() {
+  return `
+      <div class="empty" style="padding:48px 20px">
+        <div class="ring">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+        </div>
+        <h3>Nenhum termo ainda.</h3>
+        <p>Adicione nomes próprios, marcas ou correções — ex.: “git rab” → “git rebase”.</p>
+      </div>`;
+}
+
+function renderDict(entries) {
+  const list = entries || [];
+  dictListEl.innerHTML = list.length ? list.map(dictRowHTML).join("") : dictEmptyHTML();
+}
+
+// Coleta as linhas do DOM como {from, to} (sem sanear — isso é server-side).
+function collectDict() {
+  return Array.from(dictListEl.querySelectorAll(".dict-row")).map(row => ({
+    from: row.querySelector('[data-role="from"]').value,
+    to: row.querySelector('[data-role="to"]').value,
+  }));
+}
+
+// Auto-save da lista inteira (blur/remoção). NÃO re-renderiza para não roubar o
+// foco; o saneamento (trim/dedupe/descarte) aparece ao reabrir a tela.
+async function saveDict() {
+  const entries = collectDict();
+  if (state.live && API && API.save_dictionary) {
+    try {
+      const r = await API.save_dictionary(entries);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao salvar"); return; }
+    } catch (e) { toast("Falha ao salvar"); return; }
+  }
+  toast("Dicionário salvo");
+}
+
+async function loadDictionaryEntries() {
+  let entries = [];
+  if (state.live && API && API.get_dictionary) {
+    try { entries = await API.get_dictionary(); } catch (e) { entries = []; }
+  } else {
+    entries = mockDict();
+  }
+  renderDict(entries);
+}
+
+async function loadDictionary() {
+  await loadDictionaryEntries();
+  await loadSuggestions();
+}
+
+/* ---------- Sugestões a partir das correções do Histórico ---------- */
+function suggRowHTML(s) {
+  return `
+        <div class="sugg-row" data-from="${escapeHTML(s.from || "")}" data-to="${escapeHTML(s.to || "")}">
+          <div class="sugg-text"><span class="sugg-from">${escapeHTML(s.from || "(vocabulário)")}</span> → <strong>${escapeHTML(s.to || "")}</strong><span class="sugg-count">corrigido ${Number(s.count) || 0}×</span></div>
+          <div class="sugg-actions">
+            <button class="btn btn-primary" data-act="sugg-add">Adicionar</button>
+            <button class="btn" data-act="sugg-dismiss">Dispensar</button>
+          </div>
+        </div>`;
+}
+
+function renderSuggestions(suggestions) {
+  const list = suggestions || [];
+  dictSuggEl.innerHTML = list.length
+    ? `<div class="settings-section">
+        <p class="section-cap">Sugestões do seu histórico</p>
+        <div class="card">${list.map(suggRowHTML).join("")}</div>
+      </div>`
+    : "";
+}
+
+async function loadSuggestions() {
+  let suggestions = [];
+  if (state.live && API && API.get_dictionary_suggestions) {
+    try { suggestions = await API.get_dictionary_suggestions(); } catch (e) { suggestions = []; }
+  } else {
+    suggestions = mockSuggestions();
+  }
+  renderSuggestions(suggestions);
+}
+
+if (dictSuggEl) dictSuggEl.addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const row = btn.closest(".sugg-row");
+  const frm = row.dataset.from, to = row.dataset.to;
+  if (btn.dataset.act === "sugg-add") {
+    if (state.live && API && API.accept_suggestion) {
+      const r = await API.accept_suggestion(frm, to);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao adicionar"); return; }
+    }
+    row.remove();
+    if (!dictSuggEl.querySelector(".sugg-row")) dictSuggEl.innerHTML = "";
+    await loadDictionaryEntries();  // a entrada nova aparece na lista de termos
+    toast("Adicionado ao dicionário");
+  } else if (btn.dataset.act === "sugg-dismiss") {
+    if (state.live && API && API.dismiss_suggestion) {
+      try { await API.dismiss_suggestion(frm, to); } catch (e) {}
+    }
+    row.remove();
+    if (!dictSuggEl.querySelector(".sugg-row")) dictSuggEl.innerHTML = "";
+    toast("Sugestão dispensada");
+  }
+});
+
+// Adiciona uma linha vazia e foca o 1º campo (só persiste quando tiver "escrever").
+function addDictRow() {
+  if (!dictListEl.querySelector(".dict-row")) dictListEl.innerHTML = "";  // sai do estado vazio
+  dictListEl.insertAdjacentHTML("beforeend", dictRowHTML({ from: "", to: "" }));
+  const rows = dictListEl.querySelectorAll(".dict-row");
+  rows[rows.length - 1].querySelector('[data-role="from"]').focus();
+}
+
+if (dictAddBtn) dictAddBtn.addEventListener("click", addDictRow);
+if (dictListEl) {
+  // blur num campo (change) → salva a lista inteira
+  dictListEl.addEventListener("change", e => {
+    if (e.target.classList.contains("dict-field")) saveDict();
+  });
+  // remover linha → salva; se esvaziou, mostra o estado vazio
+  dictListEl.addEventListener("click", e => {
+    const del = e.target.closest('[data-act="dict-del"]');
+    if (!del) return;
+    del.closest(".dict-row").remove();
+    saveDict();
+    if (!dictListEl.querySelector(".dict-row")) renderDict([]);
   });
 }
 
