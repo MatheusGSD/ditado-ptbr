@@ -51,10 +51,21 @@ def launch_window(screen: str | None = None) -> None:
         # Dev (instalação via pip): roda o módulo da janela com o mesmo Python.
         cmd = [sys.executable, "-m", "wisprflow.ui", *extra]
 
+    # DATA_DIR é resolvido por processo a partir do cwd (config._resolve_data_dir):
+    # ./dataset se existir, senão a pasta do usuário no SO. A bandeja e a janela são
+    # processos distintos e podem ter cwds diferentes — lançada pelo atalho elevado
+    # ou pelo autostart, a bandeja roda fora do repo (cwd = System32), então herdar
+    # o cwd não basta. Fixamos o DATA_DIR JÁ RESOLVIDO da bandeja no ambiente do
+    # filho para que a janela leia exatamente o mesmo histórico que a bandeja grava.
+    from .. import config
+
+    child_env = {**os.environ, "WISPRFLOW_DATA_DIR": str(config.DATA_DIR)}
+
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
+        "env": child_env,
     }
     if os.name == "nt":
         kwargs["creationflags"] = _CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW
