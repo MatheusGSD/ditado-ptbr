@@ -109,11 +109,39 @@ class WisprApp:
         self._mic = self._settings.get("microphone")  # índice do sounddevice ou None (auto)
 
     def run(self) -> None:
-        self._load_model()
-        self._start_worker()
-        self._register_hotkey()
-        self._indicator.start()
-        self._run_tray()  # bloqueia a thread principal
+        # O ícone da bandeja sobe ANTES do carregamento do modelo (que leva
+        # dezenas de segundos). Sem isso, lançado via atalho/pythonw — sem
+        # console — o usuário não tem nenhum sinal de que o app subiu e acha que
+        # "nada aconteceu". A inicialização pesada roda no callback `setup` do
+        # pystray, que executa numa thread própria depois que o ícone já está
+        # visível. Ver _on_ready.
+        self._build_icon()
+        self._icon.run(setup=self._on_ready)  # bloqueia a thread principal
+
+    def _on_ready(self, icon) -> None:
+        """Inicialização pesada, já com o ícone da bandeja visível."""
+        icon.visible = True
+        self._set_title("carregando modelo...")
+        self._notify("Carregando modelo... (pode levar alguns segundos)")
+        try:
+            self._load_model()
+            self._start_worker()
+            self._register_hotkey()
+            self._indicator.start()
+            self._set_title("aguardando")
+            self._notify(f"Pronto. Segure [{self._hotkey_name}] para falar.")
+        except Exception as exc:  # feedback visível em vez de morrer em silêncio
+            self._set_title("erro ao iniciar")
+            self._notify(f"Erro ao iniciar: {exc}")
+            print(f"Erro ao iniciar: {exc}", flush=True)
+
+    def _notify(self, msg: str) -> None:
+        """Balão da bandeja (best-effort; nem todo backend/SO suporta)."""
+        try:
+            if self._icon:
+                self._icon.notify(msg, "Wisprflow")
+        except Exception:
+            pass
 
     # --- Carregamento do modelo ---
 
@@ -262,7 +290,7 @@ class WisprApp:
 
     # --- Bandeja do sistema ---
 
-    def _run_tray(self) -> None:
+    def _build_icon(self) -> None:
         # Janela do app (Histórico/Configurações). Faz parte do núcleo de ditado,
         # então fica disponível também no executável empacotado. "default=True"
         # faz o clique no ícone da bandeja abrir o Histórico.
@@ -286,10 +314,9 @@ class WisprApp:
         self._icon = pystray.Icon(
             name="WisprLocal",
             icon=ICON_IDLE,
-            title="Wisprflow Local — aguardando",
+            title="Wisprflow Local — iniciando...",
             menu=menu,
         )
-        self._icon.run()
 
     def _quit(self, icon, item) -> None:
         if self._hotkey:
