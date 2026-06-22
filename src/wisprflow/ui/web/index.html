@@ -1036,6 +1036,9 @@ function showScreen(target) {
   document.querySelectorAll(".screen").forEach(s => s.classList.remove("is-active"));
   sec.classList.add("is-active");
   document.querySelector(".content").scrollTop = 0;
+  // Entrar no Histórico recarrega os dados — garante a lista fresca mesmo que um
+  // poll de status tenha sido perdido (janela minimizada/timer estrangulado).
+  if (target === "historico" && !state.editing && !currentPlay) loadHistory();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
@@ -1702,9 +1705,13 @@ function applyStatus(s) {
     setBanner(null);
   }
 
-  // Acabou de transcrever → recarrega o histórico p/ mostrar a nova entrada
-  // (a menos que o usuário esteja editando algo agora).
-  if (prevState === "transcrevendo" && st === "aguardando" && !state.editing && !currentPlay) loadHistory();
+  // Voltou ao repouso vindo de um estado de trabalho → recarrega o histórico p/
+  // mostrar a nova entrada. Cobre qualquer pipeline ativo (transcrevendo →
+  // [polindo] → aguardando): a condição antiga só pegava "transcrevendo" e, com
+  // o polimento por LLM ligado, prevState era "polindo" ao chegar em aguardando,
+  // então o histórico nunca atualizava. (Não recarrega enquanto edita/reproduz.)
+  const veioDeTrabalho = prevState && prevState !== "aguardando" && prevState !== "offline";
+  if (veioDeTrabalho && st === "aguardando" && !state.editing && !currentPlay) loadHistory();
   prevState = st;
 }
 
