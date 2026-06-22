@@ -323,6 +323,7 @@ class WisprApp:
             self._hotkey.stop()
         self._indicator.stop()
         settings.clear_status()  # janela passa a mostrar "offline"
+        settings.clear_app_lock()  # libera a instância única
         icon.stop()
 
     def _set_title(self, msg: str) -> None:
@@ -392,6 +393,14 @@ def main() -> None:
                 tela = sys.argv[idx + 1]
         open_window(tela)
         return
+
+    # Instância única: reclicar o atalho (sem feedback imediato no Windows) não
+    # deve subir um 2º app carregando outro modelo de 1,5 GB. Se já há uma
+    # instância viva, sai cedo — a que está rodando já tem ícone na bandeja.
+    if settings.app_is_running():
+        print("Wisprflow já está em execução. Use o ícone na bandeja.", flush=True)
+        return
+    settings.write_app_lock()
 
     WisprApp().run()
 
