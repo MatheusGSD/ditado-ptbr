@@ -193,33 +193,57 @@ def pid_alive(pid) -> bool:
 # lê por polling e usa para trazer-se à frente e trocar de tela.
 
 
+# Os locks de instância única (janela e app) compartilham a mesma mecânica de
+# PID: grava o PID num arquivo, lê de volta e checa se o processo segue vivo. Os
+# helpers abaixo concentram essa lógica (sensível a TOCTOU) num lugar só, para os
+# dois locks não divergirem ao serem mantidos.
+
+
+def _write_lock(path: Path, pid: int | None = None) -> None:
+    """Grava ``pid`` (padrão: o processo atual) em ``path``. Best-effort."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(pid if pid is not None else os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _clear_lock(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _lock_alive(path: Path) -> bool:
+    """True se ``path`` existe e contém o PID de um processo vivo.
+
+    Um lock órfão (processo encerrado sem limpar, ex.: crash) tem PID morto →
+    ``pid_alive`` devolve False e uma nova instância pode subir normalmente.
+    """
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return pid_alive(pid)
+
+
 def write_window_lock(pid: int | None = None) -> None:
     """Grava o lock da janela com ``pid`` (padrão: o processo atual).
 
     A bandeja grava com o PID do filho logo após o Popen (fecha a janela do
     TOCTOU); a própria janela regrava com o seu PID em ``open_window`` (mesmo valor).
     """
-    try:
-        WINDOW_LOCK.parent.mkdir(parents=True, exist_ok=True)
-        WINDOW_LOCK.write_text(str(pid if pid is not None else os.getpid()), encoding="utf-8")
-    except OSError:
-        pass
+    _write_lock(WINDOW_LOCK, pid)
 
 
 def clear_window_lock() -> None:
-    try:
-        WINDOW_LOCK.unlink(missing_ok=True)
-    except OSError:
-        pass
+    _clear_lock(WINDOW_LOCK)
 
 
 def window_is_open() -> bool:
     """True se há um processo de janela vivo (lock presente e PID ativo)."""
-    try:
-        pid = int(WINDOW_LOCK.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return False
-    return pid_alive(pid)
+    return _lock_alive(WINDOW_LOCK)
 
 
 # ---------------------------------------------------------------------------
@@ -233,18 +257,11 @@ def window_is_open() -> bool:
 
 def write_app_lock(pid: int | None = None) -> None:
     """Grava o lock do app com ``pid`` (padrão: o processo atual). Best-effort."""
-    try:
-        APP_LOCK.parent.mkdir(parents=True, exist_ok=True)
-        APP_LOCK.write_text(str(pid if pid is not None else os.getpid()), encoding="utf-8")
-    except OSError:
-        pass
+    _write_lock(APP_LOCK, pid)
 
 
 def clear_app_lock() -> None:
-    try:
-        APP_LOCK.unlink(missing_ok=True)
-    except OSError:
-        pass
+    _clear_lock(APP_LOCK)
 
 
 def app_is_running() -> bool:
@@ -253,11 +270,7 @@ def app_is_running() -> bool:
     Um lock órfão (app encerrado sem limpar, ex.: crash) tem PID morto →
     ``pid_alive`` devolve False e a nova instância pode subir normalmente.
     """
-    try:
-        pid = int(APP_LOCK.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return False
-    return pid_alive(pid)
+    return _lock_alive(APP_LOCK)
 
 
 def write_window_command(screen: str | None) -> None:
