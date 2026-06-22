@@ -7,6 +7,7 @@ importar este módulo continue barato em testes/CI que não precisam de GPU.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -32,7 +33,11 @@ SILENCE_RMS = 0.005  # ignora áudio sem som detectável
 # Resolução não-destrutiva (preserva um dataset/ pessoal já existente):
 #   1. $WISPRFLOW_DATA_DIR, se definido
 #   2. ./dataset, se existir no diretório atual (uso a partir do repositório)
-#   3. diretório de dados do usuário do SO (instalação via pip)
+#   3. <raiz-do-repo>/dataset, derivado da localização do pacote (instalação a
+#      partir do código-fonte) — INDEPENDENTE do cwd, pois a bandeja e a janela
+#      são processos distintos e, lançadas pelo atalho elevado/autostart, rodam
+#      fora do repo (cwd = System32). Sem isto a janela lia um dataset vazio.
+#   4. diretório de dados do usuário do SO (instalação via pip / build congelado)
 
 
 def _resolve_data_dir() -> Path:
@@ -42,6 +47,14 @@ def _resolve_data_dir() -> Path:
     local = Path.cwd() / "dataset"
     if local.exists():
         return local
+    # Instalação a partir do código-fonte (editable/repo): config.py vive em
+    # <repo>/src/wisprflow/config.py, então parents[2] é a raiz do repo. Estável
+    # independente do cwd. Não vale para o build congelado (o pacote fica dentro
+    # do bundle do PyInstaller, não no repo) — aí cai no diretório do usuário.
+    if not getattr(sys, "frozen", False):
+        repo_dataset = Path(__file__).resolve().parents[2] / "dataset"
+        if repo_dataset.exists():
+            return repo_dataset
     from platformdirs import user_data_dir
 
     return Path(user_data_dir("wisprflow", "wisprflow"))

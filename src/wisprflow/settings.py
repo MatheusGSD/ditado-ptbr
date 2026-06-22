@@ -30,6 +30,7 @@ RUNTIME_FILE: Path = config.DATA_DIR / "runtime.json"
 STATUS_FILE: Path = config.DATA_DIR / "status.json"
 WINDOW_LOCK: Path = config.DATA_DIR / "window.lock"
 WINDOW_CMD: Path = config.DATA_DIR / "window_cmd.json"
+APP_LOCK: Path = config.DATA_DIR / "app.lock"
 
 # Chaves reconhecidas + seus padrões. Só estas são lidas/gravadas (entradas
 # desconhecidas no arquivo são ignoradas, evitando lixo de versões futuras).
@@ -216,6 +217,44 @@ def window_is_open() -> bool:
     """True se há um processo de janela vivo (lock presente e PID ativo)."""
     try:
         pid = int(WINDOW_LOCK.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return pid_alive(pid)
+
+
+# ---------------------------------------------------------------------------
+# Instância única do app de ditado (processo da bandeja)
+# ---------------------------------------------------------------------------
+#
+# O app grava seu PID num lock ao subir e o remove ao sair. Lançado de novo (ex.:
+# o usuário reclica o atalho — que no Windows não dá feedback imediato), a 2ª
+# instância detecta a 1ª viva e sai, em vez de carregar um 2º modelo de 1,5 GB.
+
+
+def write_app_lock(pid: int | None = None) -> None:
+    """Grava o lock do app com ``pid`` (padrão: o processo atual). Best-effort."""
+    try:
+        APP_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        APP_LOCK.write_text(str(pid if pid is not None else os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_app_lock() -> None:
+    try:
+        APP_LOCK.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def app_is_running() -> bool:
+    """True se já há um processo do app vivo (lock presente e PID ativo).
+
+    Um lock órfão (app encerrado sem limpar, ex.: crash) tem PID morto →
+    ``pid_alive`` devolve False e a nova instância pode subir normalmente.
+    """
+    try:
+        pid = int(APP_LOCK.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return False
     return pid_alive(pid)

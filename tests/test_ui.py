@@ -63,7 +63,9 @@ def test_launch_window_dedup_quando_ja_aberta(monkeypatch):
     cmd = {}
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: chamou.__setitem__("popen", True))
     monkeypatch.setattr("wisprflow.settings.window_is_open", lambda: True)
-    monkeypatch.setattr("wisprflow.settings.write_window_command", lambda s: cmd.__setitem__("screen", s))
+    monkeypatch.setattr(
+        "wisprflow.settings.write_window_command", lambda s: cmd.__setitem__("screen", s)
+    )
 
     ui.launch_window("config")
 

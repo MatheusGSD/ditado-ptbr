@@ -9,10 +9,10 @@
   Arquivo único, 100% offline: nenhum CDN, fonte externa ou dependência.
   Dentro do pywebview, o JS conversa com o backend pela ponte
   window.pywebview.api (ver wisprflow/ui/api.py): histórico real, settings,
-  áudio, atalho, autostart, etc. Aberto num navegador comum (sem ponte), cai
-  em MODO MOCK e segue navegável como maquete. Os "TODO" restantes marcam só o
-  Polimento por LLM (fase pós-v1). A janela é nativa (pywebview): NÃO há barra
-  de título nem botões min/max/close no HTML.
+  áudio, atalho, autostart e Polimento por LLM (3 provedores: embarcado/servidor/
+  OpenRouter). Aberto num navegador comum (sem ponte), cai em MODO MOCK e segue
+  navegável como maquete. A janela é nativa (pywebview): NÃO há barra de título
+  nem botões min/max/close no HTML.
 -->
 <style>
   /* ===================================================================
@@ -512,13 +512,20 @@
     border-radius: 9px;
   }
   .seg button {
-    border: 0; background: transparent; cursor: not-allowed;
+    border: 0; background: transparent; cursor: pointer;
     padding: 5px 13px; border-radius: 7px;
-    font-size: 12.5px; font-weight: 550; color: var(--faint);
+    font-size: 12.5px; font-weight: 550; color: var(--muted);
+    transition: background .1s ease, color .1s ease;
   }
-  .seg button[aria-pressed="true"] { background: #fff; color: var(--muted); box-shadow: var(--shadow); }
+  .seg button:hover:not([aria-pressed="true"]) { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: #fff; color: var(--accent); box-shadow: var(--shadow); }
   .sub-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .sub-row .label { font-size: 13px; font-weight: 550; color: var(--faint); }
+  /* O atributo hidden (do JS setPolishProvider) precisa vencer o display:flex acima:
+     a regra de UA [hidden]{display:none} é de origem user-agent e perde para esta
+     classe de autor. Sem isto, os campos dos provedores não-selecionados aparecem
+     todos juntos (Embarcado + Servidor + OpenRouter). */
+  .sub-row[hidden] { display: none; }
+  .sub-row .label { font-size: 13px; font-weight: 550; color: var(--ink); }
 
   .pill-soon {
     font-size: 10px; font-weight: 600; letter-spacing: .02em;
@@ -608,17 +615,18 @@
         <span class="grow">Configurações</span>
       </button>
 
-      <!-- Navegação FUTURA (desabilitada) -->
-      <div class="nav-caption">Em breve</div>
-
-      <button class="nav-item" disabled aria-disabled="true">
+      <!-- Polimento: atalho que abre Configurações já rolado até a seção
+           (o recurso vive lá; não é uma tela própria). -->
+      <button class="nav-item" data-jump="config" data-anchor="sec-polish">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15l-1.9-4.1L5.5 9l4.6-1.4L12 3z"></path>
           <path d="M19 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"></path>
         </svg>
         <span class="grow">Polimento</span>
-        <span class="badge-soon">em breve</span>
       </button>
+
+      <!-- Navegação FUTURA (desabilitada) -->
+      <div class="nav-caption">Em breve</div>
 
       <button class="nav-item" disabled aria-disabled="true">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -806,8 +814,8 @@
           </div>
         </div>
 
-        <!-- 5. Polimento por LLM (OpenRouter) -->
-        <div class="settings-section">
+        <!-- 5. Polimento por LLM (provedor: embarcado | servidor local | OpenRouter) -->
+        <div class="settings-section" id="sec-polish">
           <p class="section-cap">Polimento por LLM</p>
           <div class="card">
             <div class="row">
@@ -845,7 +853,7 @@
               </div>
               <div class="sub-row prov-or">
                 <span class="label">Modelo</span>
-                <input class="field" id="inp-or-model" type="text" list="or-models" aria-label="Modelo do OpenRouter" placeholder="google/gemma-3-4b-it" />
+                <input class="field" id="inp-or-model" type="text" list="or-models" aria-label="Modelo do OpenRouter" placeholder="google/gemini-3.1-flash-lite" />
                 <datalist id="or-models"></datalist>
               </div>
               <!-- Local (offline: Ollama/llama-server): endereço + modelo, sem chave -->
@@ -931,17 +939,34 @@
    fora do pywebview (navegador comum), caímos em MODO MOCK para o arquivo
    seguir sendo uma maquete navegável.
    ===================================================================== */
-const state = { live: false, editing: false };
+// booted: o init() já cabeou tudo. Enquanto false, o applyHash() de parse só
+// troca a tela visível (sem disparar loadHistory, que toca estado declarado mais
+// abaixo — ver showScreen). O init() faz a primeira carga de forma autoritativa.
+const state = { live: false, editing: false, booted: false };
 let API = null;
 
 const bridgeReady = new Promise(resolve => {
-  if (window.pywebview && window.pywebview.api) { API = window.pywebview.api; return resolve(true); }
-  window.addEventListener("pywebviewready", () => {
-    API = (window.pywebview && window.pywebview.api) || null;
-    resolve(!!API);
-  }, { once: true });
-  // Sem pywebview (navegador puro): libera em modo mock após um instante.
-  setTimeout(() => { if (!API) resolve(false); }, 400);
+  let settled = false;
+  const done = v => { if (!settled) { settled = true; resolve(v); } };
+  const grab = () => {
+    if (window.pywebview && window.pywebview.api) { API = window.pywebview.api; done(true); return true; }
+    return false;
+  };
+  if (grab()) return;
+  // Sinal definitivo numa janela pywebview — dispara quando a ponte é injetada.
+  window.addEventListener("pywebviewready", grab, { once: true });
+  // Rede de segurança: faz polling (o evento pode ser perdido) e só cai em MODO
+  // MOCK quando NÃO há objeto pywebview (navegador puro). A injeção da ponte no
+  // pywebview 6.x / Python 3.14 pode levar bem mais que algumas centenas de ms,
+  // então não desistimos cedo se window.pywebview existir (senão a janela real
+  // ficaria em mock: histórico vazio e configurações que não persistem).
+  let ticks = 0;
+  const timer = setInterval(() => {
+    if (settled || grab()) { clearInterval(timer); return; }
+    ticks++;
+    if (ticks >= 3 && !window.pywebview) { clearInterval(timer); done(false); }  // ~600ms: navegador puro → mock
+    else if (ticks >= 40) { clearInterval(timer); done(false); }                 // ~8s: trava de segurança
+  }, 200);
 });
 
 /* ---------- Dados de exemplo (só no modo mock) ---------- */
@@ -1033,13 +1058,28 @@ function showScreen(target) {
   document.querySelectorAll(".screen").forEach(s => s.classList.remove("is-active"));
   sec.classList.add("is-active");
   document.querySelector(".content").scrollTop = 0;
+  // Entrar no Histórico recarrega os dados — garante a lista fresca mesmo que um
+  // poll de status tenha sido perdido (janela minimizada/timer estrangulado).
+  // state.booted vem PRIMEIRO: durante o applyHash() de parse (antes do init), o
+  // && faz curto-circuito e não avalia currentPlay, que ainda está na TDZ (só é
+  // declarado mais abaixo). Sem isso, o ReferenceError abortava todo o <script>.
+  if (state.booted && target === "historico" && !state.editing && !currentPlay) loadHistory();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
 }
 
 navItems.forEach(btn => btn.addEventListener("click", () => showScreen(btn.dataset.screen)));
-// Itens "em breve" já estão com `disabled` no HTML — não navegam.
+// Itens "em breve" (Dicionário/Snippets/Treino) seguem com `disabled` no HTML — não navegam.
+// Itens "atalho" (data-jump): abrem outra tela e rolam até uma seção-âncora. O Polimento
+// usa isso — o recurso vive em Configurações, então o item é um atalho, não uma tela própria
+// (por isso NÃO entra em navItems nem rouba o destaque "ativo" de Configurações).
+document.querySelectorAll(".nav-item[data-jump]").forEach(btn => btn.addEventListener("click", () => {
+  showScreen(btn.dataset.jump);  // troca de tela síncrona (a seção-alvo já fica display:block)
+  const anchor = btn.dataset.anchor && document.getElementById(btn.dataset.anchor);
+  // Scroll instantâneo (como o scrollTop=0 do showScreen): confiável e sem animação a roubar foco.
+  if (anchor) anchor.scrollIntoView({ block: "start" });
+}));
 
 // Tela inicial via fragmento da URL (#config / #historico). A janela nativa
 // (wisprflow.ui.window) usa isso para abrir direto numa tela específica.
@@ -1665,7 +1705,7 @@ function setBanner(kind, text) {
   el.hidden = false;
 }
 
-let prevState = null;
+let lastHistToken = null;  // carimbo do metadata.jsonl visto no último poll
 function applyStatus(s) {
   const word = document.getElementById("stat-word");
   const dot = document.querySelector(".status .dot");
@@ -1690,16 +1730,28 @@ function applyStatus(s) {
     setBanner(null);
   }
 
-  // Acabou de transcrever → recarrega o histórico p/ mostrar a nova entrada
-  // (a menos que o usuário esteja editando algo agora).
-  if (prevState === "transcrevendo" && st === "aguardando" && !state.editing && !currentPlay) loadHistory();
-  prevState = st;
+  // Atualização ao vivo robusta: recarrega quando o metadata.jsonl muda no disco
+  // (hist_token = mtime+tamanho vindo de get_status). Não depende de flagrar a
+  // transição de estado entre dois polls — o gatilho antigo (transcrevendo/polindo
+  // → aguardando) perdia ditados cujo ciclo inteiro cabia entre polls, então só a
+  // 1ª transcrição aparecia ao vivo. Mantém token defasado enquanto edita/reproduz,
+  // para recarregar assim que liberar (não perde a entrada nova).
+  const token = (s && s.hist_token != null) ? s.hist_token : null;
+  if (token !== null) {
+    if (lastHistToken === null) {
+      lastHistToken = token;  // baseline: o init() já fez a 1ª carga
+    } else if (token !== lastHistToken && !state.editing && !currentPlay) {
+      lastHistToken = token;
+      loadHistory();
+    }
+  }
 }
 
 /* =====================================================================
    Inicialização: espera a ponte, aplica a tela inicial e carrega os dados.
    ===================================================================== */
 async function init() {
+  state.booted = true;  // a partir daqui, navegar p/ o Histórico pode recarregar
   state.live = await bridgeReady;
   await loadHistory();
   await loadSettings();

@@ -134,7 +134,9 @@ def polish(
                 stopping_criteria=StoppingCriteriaList([deadline]),
             )
         if deadline.hit:  # lento demais → não cola um polish truncado, usa o cru
-            print(f"[polish-embedded] passou de {timeout_s:.0f}s; usando transcrição crua", flush=True)
+            print(
+                f"[polish-embedded] passou de {timeout_s:.0f}s; usando transcrição crua", flush=True
+            )
             return text
         new_tokens = generated[0][inputs["input_ids"].shape[-1] :]
         result = clean_output(tokenizer.decode(new_tokens, skip_special_tokens=True).strip())

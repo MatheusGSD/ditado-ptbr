@@ -19,6 +19,7 @@ Modelo de threads:
 
 from __future__ import annotations
 
+import atexit
 import queue
 import sys
 import threading
@@ -109,11 +110,51 @@ class WisprApp:
         self._mic = self._settings.get("microphone")  # índice do sounddevice ou None (auto)
 
     def run(self) -> None:
-        self._load_model()
-        self._start_worker()
-        self._register_hotkey()
-        self._indicator.start()
-        self._run_tray()  # bloqueia a thread principal
+        # O ícone da bandeja sobe ANTES do carregamento do modelo (que leva
+        # dezenas de segundos). Sem isso, lançado via atalho/pythonw — sem
+        # console — o usuário não tem nenhum sinal de que o app subiu e acha que
+        # "nada aconteceu". A inicialização pesada roda no callback `setup` do
+        # pystray, que executa numa thread própria depois que o ícone já está
+        # visível. Ver _on_ready.
+        self._build_icon()
+        self._icon.run(setup=self._on_ready)  # bloqueia a thread principal
+
+    def _on_ready(self, icon) -> None:
+        """Inicialização pesada, já com o ícone da bandeja visível."""
+        icon.visible = True
+        self._set_title("carregando modelo...")
+        self._notify("Carregando modelo... (pode levar alguns segundos)")
+        try:
+            self._load_model()
+            self._start_worker()
+            self._register_hotkey()
+            self._indicator.start()
+            self._set_title("aguardando")
+            self._notify(f"Pronto. Segure [{self._hotkey_name}] para falar.")
+        except (Exception, SystemExit) as exc:  # feedback visível em vez de morrer em silêncio
+            # _register_hotkey levanta SystemExit quando o hook do teclado falha
+            # (falta de permissão). Como _on_ready roda na thread de setup do
+            # pystray, um SystemExit não encerraria o processo — só mataria essa
+            # thread em silêncio, deixando a bandeja "pronta" e o atalho morto.
+            # Tratamos como erro de inicialização (aviso + status p/ a janela).
+            detail = (
+                "Falha ao registrar o atalho — confira a permissão (Windows: rodar "
+                "como Administrador)."
+                if isinstance(exc, SystemExit)
+                else str(exc)
+            )
+            self._set_title("erro ao iniciar")
+            self._notify(f"Erro ao iniciar: {detail}")
+            settings.write_status("erro", detail)  # senão a janela fica no banner "carregando…"
+            print(f"Erro ao iniciar: {exc}", flush=True)
+
+    def _notify(self, msg: str) -> None:
+        """Balão da bandeja (best-effort; nem todo backend/SO suporta)."""
+        try:
+            if self._icon:
+                self._icon.notify(msg, "Wisprflow")
+        except Exception:
+            pass
 
     # --- Carregamento do modelo ---
 
@@ -200,6 +241,7 @@ class WisprApp:
             return out, (out if out != text else None)
 
         from . import polish as _polish  # lazy: core, só stdlib
+
         if provider == "local":  # servidor OpenAI-compat. na máquina (Ollama/llama-server)
             endpoint = cfg.get("local_endpoint") or _polish.DEFAULT_LOCAL_ENDPOINT
             model = cfg.get("local_model") or _polish.DEFAULT_LOCAL_MODEL
@@ -261,7 +303,7 @@ class WisprApp:
 
     # --- Bandeja do sistema ---
 
-    def _run_tray(self) -> None:
+    def _build_icon(self) -> None:
         # Janela do app (Histórico/Configurações). Faz parte do núcleo de ditado,
         # então fica disponível também no executável empacotado. "default=True"
         # faz o clique no ícone da bandeja abrir o Histórico.
@@ -285,16 +327,16 @@ class WisprApp:
         self._icon = pystray.Icon(
             name="WisprLocal",
             icon=ICON_IDLE,
-            title="Wisprflow Local — aguardando",
+            title="Wisprflow Local — iniciando...",
             menu=menu,
         )
-        self._icon.run()
 
     def _quit(self, icon, item) -> None:
         if self._hotkey:
             self._hotkey.stop()
         self._indicator.stop()
         settings.clear_status()  # janela passa a mostrar "offline"
+        settings.clear_app_lock()  # libera a instância única
         icon.stop()
 
     def _set_title(self, msg: str) -> None:
@@ -364,6 +406,20 @@ def main() -> None:
                 tela = sys.argv[idx + 1]
         open_window(tela)
         return
+
+    # Instância única: reclicar o atalho (sem feedback imediato no Windows) não
+    # deve subir um 2º app carregando outro modelo de 1,5 GB. Se já há uma
+    # instância viva, sai cedo — a que está rodando já tem ícone na bandeja.
+    if settings.app_is_running():
+        print("Wisprflow já está em execução. Use o ícone na bandeja.", flush=True)
+        return
+    settings.write_app_lock()
+    # Libera o lock em qualquer saída do interpretador, não só pelo "Sair" da
+    # bandeja (espelha o atexit do lock da janela em ui/window.py). Sem isto, uma
+    # saída fora do menu deixa o lock com PID morto e, se o SO reusar esse PID,
+    # bloquearia o próximo start. (Kill abrupto não dispara atexit; aí o
+    # pid_alive em app_is_running cuida do lock órfão.)
+    atexit.register(settings.clear_app_lock)
 
     WisprApp().run()
 

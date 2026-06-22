@@ -9,7 +9,10 @@ ambientes sem ele — p.ex. CI headless no Linux sem X. Na máquina do usuário
 import pytest
 
 # Importar o backend de teclado seleciona a plataforma; pula onde não há display.
-pytest.importorskip("pynput.keyboard")
+# exc_type=ImportError: desde o pytest 8.2 o importorskip só pula ModuleNotFoundError
+# do módulo pedido — sem isso, o "this platform is not supported" do pynput em Linux
+# headless (sem X) seria RE-LEVANTADO como erro de coleta em vez de virar skip.
+pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from pynput import keyboard as kb  # noqa: E402
 

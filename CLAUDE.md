@@ -129,7 +129,7 @@ a PEFT adapter is loaded on top of the base model.
 PyInstaller (`pip install -e .[build]; python scripts/build.py`). onedir; model NOT bundled
 (downloaded on first use). `console=False` → logs go to a file via `platform.logfile`.
 
-The packaged app is **dictation-only**: `app._run_tray` gates the training menu items behind
+The packaged app is **dictation-only**: `app._build_icon` gates the training menu items behind
 `not getattr(sys, "frozen", False)`, and the spec does not bundle the training submodules/deps.
 The training pipeline runs only from a pip install via the `wisprflow-*` console scripts.
 

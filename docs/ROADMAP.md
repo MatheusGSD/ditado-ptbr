@@ -39,15 +39,32 @@
   e o ícone por-usuário. macOS (`.command`) e Linux (`.desktop`, via `XDG_DESKTOP_DIR`) são
   *best-effort*. Validado de ponta a ponta no Windows (COM `WScript.Shell` + patch + releitura);
   testes em `tests/test_icon.py` + `tests/test_launcher.py`.
-- **Polimento por LLM (fase 1 / v1.1)** — `src/wisprflow/polish.py` (cliente OpenRouter via
-  `urllib` da stdlib, **sem** SDK) limpa a transcrição entre `transcribe()` e a colagem:
-  `app._maybe_polish` lê settings fresca, e se ligado + com chave publica status `polindo` e
-  chama o LLM; **default OFF** (preserva o modo offline) e **fallback ao texto cru** em qualquer
-  falha (sem chave/timeout/HTTP/JSON). Config na janela (Configurações → *Polimento por LLM*):
-  `polish_enabled`/`openrouter_model` (padrão `google/gemma-3-4b-it`)/`openrouter_api_key`, com a
-  chave **mascarada** na ponte (`ui/api.py` get/set_polish). O par é capturado em
-  `metadata.jsonl` (campo `polished`, **não** vira `ground_truth`) p/ a destilação. Spike real
-  validou PT-BR + latência (`gemma-3-4b` ~1,2 s). Testes em `tests/test_polish.py`.
+- **Polimento por LLM (fase 1 / v1.1) — 3 provedores** — limpa a transcrição entre
+  `transcribe()` e a colagem; **default OFF** (preserva o modo offline) e **fallback ao texto
+  cru** em qualquer falha (sem chave/timeout/HTTP/JSON/OOM). Três provedores, escolhidos na janela
+  (Configurações → *Polimento por LLM*):
+  - **`openrouter`** (nuvem, default) — `polish.py`, cliente HTTP via `urllib` da stdlib (**sem**
+    SDK). Modelo padrão **`google/gemini-3.1-flash-lite`** (escolhido pelo `bench/`: rápido ~1,7 s,
+    barato, disciplinado). Chave **mascarada** na ponte (settings → env → `.env`).
+  - **`local`** (offline) — qualquer servidor OpenAI-compatível na máquina (Ollama `:11434`,
+    llama-server `:8080`) via `local_endpoint`/`local_model`, **sem chave**; mesmo cliente `urllib`.
+  - **`embedded`** (offline, in-process) — `polish_local.py`: modelo HF causal carregado **dentro
+    do app** (transformers + torch, reusando `config.get_device()`), **sem servidor, sem chave**.
+    `generate()` limitado por teto de tokens + deadline de parede (não cola polish truncado).
+  Prompt com **few-shot** (cru→limpo) ancorando modelos pequenos. O par é capturado em
+  `metadata.jsonl` (campo `polished`, **não** vira `ground_truth`) p/ a destilação. UI inteira
+  ligada à ponte (`ui/api.py` get/set_polish, com seletor de provedor + campos por provedor).
+  Testes em `tests/test_polish.py` (dispatch embedded/local/openrouter, few-shot, fallback).
+- **Bench de polimento (dev-tooling, fora do produto)** — `bench/` mede qualidade + latência de
+  candidatos com método *gold-corrector* (Gemini 3.1 Pro como referência) sobre transcrições
+  reais. Round 1: validou `gemini-3.1-flash-lite` como default da nuvem e mostrou o embarcado
+  lento no Arc. Separado do pacote — não vai no `.exe`.
+- **Conserto de long-form (Whisper >30s)** — `transcribe()` truncava silenciosamente fala acima de
+  ~30 s. Agora ramifica por duração (decodificação sequencial para >30 s; o distil-v3 suporta),
+  preservando o ditado longo inteiro. Ver `cb0fda5`.
+- **POC Nemotron ASR streaming (medição)** — `bench/nemotron_poc.py` avaliou o STT streaming da
+  NVIDIA (0.6B) via sherpa-onnx: **viável** em CPU/Py3.14 (~4× tempo real, int8), mas o Whisper
+  vence em qualidade + pontuação. Ganho seria só latência de streaming → **decisão: não trocar**.
 
 ## Próximos passos
 
@@ -58,9 +75,10 @@
 > Python instalado. Em paralelo, avaliar o **atalho elevado sem UAC a cada abertura** via tarefa
 > agendada *same-user* (reaproveitando `autostart.py`/`schtasks /rl highest`) — também resolve o
 > caso de conta de usuário padrão (em que o UAC eleva sob outra conta e não enxerga um install
-> `--user`). Na trilha de LLM, o seguinte é a **fase 2 (spike de latência local)** no XPU.
-> As fases de produto (**Polimento por LLM = v1.1** e seguintes, em *Visão de produto*) ficam
-> **depois** deste passo — não as inicie antes.
+> `--user`). Na trilha de LLM, a **fase 1 já cobre os 3 provedores** (nuvem + 2 offline) e a
+> **fase 2 (latência local)** está **iniciada** — falta só o veredito formal local-vs-nuvem,
+> melhor reavaliado com GGUF no servidor `local`. As fases de produto seguintes (comandos de voz,
+> snippets, dicionário) ficam **depois** do app empacotado — não as inicie antes.
 
 ### Ícone do executável (feito; pendência: `.icns` real no macOS)
 
@@ -147,9 +165,10 @@ como corretor/polidor e, depois, treinar um LoRA pequeno com pares reais do app
 - **Tucano 2 Instruct (0.5B–3.7B)** — candidato mais alinhado a português; vale benchmarkar
   contra Qwen/Gemma porque é uma suíte aberta focada em português, com Base/Instruct/Think.
   Fonte: [Tucano 2 Cool](https://arxiv.org/abs/2603.03543).
-- **Gemma 3 4B/12B IT** — bom baseline para seguir instruções e já usado como ponte via
-  OpenRouter (`google/gemma-3-4b-it`). É open-weight/open model, mas não "open source" estrito
-  como Apache 2.0 nas versões antigas. Fonte: [Gemma 3 Technical Report](https://arxiv.org/abs/2503.19786).
+- **Gemma 3 4B/12B IT** — bom baseline para seguir instruções; foi o primeiro default da ponte
+  OpenRouter (`google/gemma-3-4b-it`), hoje na lista de sugestões mas **substituído** por
+  `gemini-3.1-flash-lite` como default após o bench. É open-weight/open model, mas não "open
+  source" estrito como Apache 2.0 nas versões antigas. Fonte: [Gemma 3 Technical Report](https://arxiv.org/abs/2503.19786).
 - **Bode 7B/13B** — fine-tune em português baseado em LLaMA 2; relevante, mas mais antigo e
   pesado para o objetivo de baixa latência. Fonte: [Introducing Bode](https://arxiv.org/abs/2401.02909).
 - **TeenyTinyLlama** — PT-BR e Apache 2.0, útil como referência leve/experimental, mas
@@ -159,7 +178,10 @@ como corretor/polidor e, depois, treinar um LoRA pequeno com pares reais do app
   corrigido pelo usuário e do campo `polished`. Fonte: [ASR Error Correction and Domain Adaptation Using Machine Translation](https://arxiv.org/abs/2003.07692).
 
 Decisão prática: criar um benchmark local fixo com transcrições reais do histórico, medir
-qualidade + latência de Qwen3, Tucano 2 e Gemma 3, e só então treinar LoRA no melhor candidato.
+qualidade + latência dos candidatos e só então treinar LoRA no melhor. ✅ **Bench construído**
+(`bench/`, método gold-corrector); round 1 elegeu `google/gemini-3.1-flash-lite` como default da
+nuvem e mostrou o embarcado lento no Arc. O LoRA fica para depois que a captura do par
+(áudio→polido) acumular dados.
 
 ## Visão de produto / estratégia
 
@@ -193,8 +215,10 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
 1. **Spike de polimento** — ✅ **FEITO** (ver *Feito*). Etapa de limpeza via OpenRouter entre
    `transcribe()` e `paste_text()`, com toggle on/off; spike validou qualidade PT-BR. Default
    `google/gemma-3-4b-it` (leve, pesos abertos → caminho p/ local). (Maior impacto, menor esforço.)
-2. **Spike de latência** — modelo pequeno local (Gemma/Qwen) no XPU. Decide se "local" é
-   padrão ou opcional. (Próximo na trilha de LLM.)
+2. **Spike de latência local** — ⚙️ **iniciado**: os provedores `embedded` (HF in-process) e
+   `local` (servidor) já existem (ver *Feito*), e o `bench/` round 1 mediu o embarcado **lento no
+   Arc/XPU**. Falta o veredito formal "local vira padrão ou segue opcional" — por ora a nuvem
+   (`openrouter`) é o default e o offline é opt-in. Reavaliar com GGUF no servidor `local`.
 3. **Captura do par (áudio, texto polido)** — ⚙️ **iniciado**: `data_collector.save()` já grava o
    campo `polished` (par áudio→polido). Falta consumir esses pares no treino (decisão de fase 5).
 4. **Features de produtividade** — comandos de voz ("novo parágrafo", "apaga isso"), snippets,

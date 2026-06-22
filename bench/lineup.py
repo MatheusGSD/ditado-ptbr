@@ -10,9 +10,9 @@ GOLD = "google/gemini-3.1-pro-preview"  # reservas: anthropic/claude-opus-4.7 ; 
 
 # Comparador: avalia "quão perto do gold" cada candidato chegou. Pode ser o mesmo do GOLD.
 JUDGE = "google/gemini-3.1-pro-preview"
-JUDGE_REPEATS = 1          # >1 = média de várias avaliações (reduz variância, gasta mais)
+JUDGE_REPEATS = 1  # >1 = média de várias avaliações (reduz variância, gasta mais)
 
-LATENCY_RUNS = 3           # nuvem: mediana de N chamadas; embedded mede 1 chamada quente
+LATENCY_RUNS = 3  # nuvem: mediana de N chamadas; embedded mede 1 chamada quente
 EMBEDDED_MAX_NEW_TOKENS = 1024  # teto p/ texto médio (evita truncar a limpeza)
 
 CANDIDATES = [

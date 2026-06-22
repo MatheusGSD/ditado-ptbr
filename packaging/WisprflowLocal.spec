@@ -12,7 +12,7 @@ Hugging Face. Mantém-se o modo onedir (COLLECT): startup mais rápido que onefi
 e evita re-extrair o torch a cada execução.
 
 Escopo: o executável é SOMENTE DITADO. O pipeline de treino (read_aloud/finetune/
-adaptive_generator) não é empacotado — `app._run_tray` esconde esses itens da bandeja
+adaptive_generator) não é empacotado — `app._build_icon` esconde esses itens da bandeja
 quando frozen, então não é preciso listar seus submódulos/deps em hiddenimports.
 """
 
