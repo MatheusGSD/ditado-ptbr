@@ -100,7 +100,27 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["matplotlib", "pytest", "tensorflow", "IPython"],
+    excludes=[
+        # Dev/plotting/tensorflow — não usados pelo ditado.
+        "matplotlib",
+        "pytest",
+        "tensorflow",
+        "IPython",
+        # Vazamentos dos extras `training`/bench presentes no ambiente de build: o
+        # executável é SÓ DITADO, então nada disto é importado em runtime. Cortados
+        # para enxugar o bundle SEM trocar o backend do torch (+xpu é mantido; o
+        # triton, que vem do stack +xpu, fica para a decisão separada de torch/triton).
+        "librosa",  # áudio do dataset (treino) — o app usa sounddevice/soundfile
+        "numba",  # só via librosa
+        "llvmlite",  # só via numba (~102 MB)
+        "datasets",  # pipeline de treino
+        "pyarrow",  # só via datasets (~79 MB)
+        "pandas",  # só via datasets/treino
+        "sklearn",  # métrica/transitiva de treino (~12 MB)
+        "onnxruntime",  # POC Nemotron (bench) — fora do produto (~31 MB)
+        "jiwer",  # WER (treino/bench)
+        "openai",  # adaptive_generator (treino); o polish usa urllib, não o SDK
+    ],
     noarchive=False,
     optimize=0,
 )
