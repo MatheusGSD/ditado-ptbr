@@ -41,7 +41,7 @@ def test_right_ctrl_inalterado():
 
 
 def test_combo_modificadores_vira_uma_componente_por_tecla():
-    """"left ctrl + left shift" → duas componentes, todas exigidas juntas."""
+    """ "left ctrl + left shift" → duas componentes, todas exigidas juntas."""
     assert _resolve("left ctrl + left shift") == [(kb.Key.ctrl_l,), (kb.Key.shift_l,)]
 
 
