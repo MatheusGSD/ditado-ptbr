@@ -57,6 +57,18 @@ def test_replace_to_verbatim_sem_backref():
     assert dictionary.apply_replacements("o x final", entries) == r"o a\1b final"
 
 
+def test_replace_borda_de_pontuacao():
+    # termos com borda nao-word (jargao tecnico) casam — \b nao funcionaria aqui
+    entries = [
+        {"from": "c#", "to": "C#"},
+        {"from": ".net", "to": ".NET"},
+        {"from": "c++", "to": "C++"},
+    ]
+    assert dictionary.apply_replacements("uso c# no .net e c++", entries) == "uso C# no .NET e C++"
+    # mas segue whole-word: nao casa no meio de outra palavra
+    assert dictionary.apply_replacements("abcde", [{"from": "abc", "to": "X"}]) == "abcde"
+
+
 # --- vocabulary_terms -------------------------------------------------------
 
 

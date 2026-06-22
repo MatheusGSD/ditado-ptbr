@@ -128,22 +128,12 @@ def save(entries) -> list[dict]:
 
 
 def load_dismissed() -> list[dict]:
-    """Sugestões dispensadas pelo usuário ([{from, to}]); não voltam a ser sugeridas."""
-    out: list[dict] = []
-    seen: set[tuple[str, str]] = set()
-    for raw in _read_list(DISMISSED_FILE):
-        if not isinstance(raw, dict):
-            continue
-        frm = str(raw.get("from") or "").strip()
-        to = str(raw.get("to") or "").strip()
-        if not to:
-            continue
-        key = (frm.casefold(), to)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append({"from": frm, "to": to})
-    return out
+    """Sugestões dispensadas pelo usuário ([{from, to}]); não voltam a ser sugeridas.
+
+    Reusa ``normalize_entries`` (mesmo trim/dedupe/descarte de ``to`` vazio + tetos) — a
+    lista de dispensados quer exatamente a mesma forma, e os tetos a protegem de inflar.
+    """
+    return normalize_entries(_read_list(DISMISSED_FILE))
 
 
 def add_dismissed(frm, to) -> list[dict]:
@@ -165,9 +155,11 @@ def add_dismissed(frm, to) -> list[dict]:
 def apply_replacements(text: str, entries) -> str:
     r"""Aplica os mapeamentos ``from → to`` em ``text`` (puro, 100% offline).
 
-    Uma única regex com alternância dos ``from`` escapados, ``\b`` (whole-word) e
-    ``re.IGNORECASE``. Ordena por comprimento decrescente (longest-match-first), para
-    "git rebase" vencer "git" na mesma posição. O ``to`` é colado **verbatim**
+    Uma única regex com alternância dos ``from`` escapados, fronteiras ``(?<!\w)``/
+    ``(?!\w)`` (whole-word) e ``re.IGNORECASE``. Usa lookarounds em vez de ``\b`` para
+    também casar termos cuja borda é pontuação (jargão como ``c#``/``.net``/``c++``, em
+    que ``\b`` nunca dispararia). Ordena por comprimento decrescente (longest-match-first),
+    para "git rebase" vencer "git" na mesma posição. O ``to`` é colado **verbatim**
     (substituição por função, sem interpretar ``\1``/``\g<>``). Entradas sem ``from``
     (vocabulário puro) são ignoradas aqui.
     """
@@ -186,7 +178,10 @@ def apply_replacements(text: str, entries) -> str:
     if not froms:
         return text
     froms.sort(key=len, reverse=True)  # longest-match-first na alternância
-    pattern = re.compile(r"\b(?:" + "|".join(re.escape(f) for f in froms) + r")\b", re.IGNORECASE)
+    # (?<!\w)/(?!\w) = whole-word como \b, mas sem exigir que a borda do termo seja \w —
+    # assim "c#"/".net"/"c++" tambem casam (com \b a fronteira ao lado da pontuacao some).
+    alt = "|".join(re.escape(f) for f in froms)
+    pattern = re.compile(r"(?<!\w)(?:" + alt + r")(?!\w)", re.IGNORECASE)
     # Substituição por FUNÇÃO (não string) → o `to` é colado verbatim, sem interpretar
     # \1/\g<>. O .get com fallback evita KeyError em divergências raras de case-folding
     # entre re.IGNORECASE e str.casefold (nunca derruba a colagem do ditado).

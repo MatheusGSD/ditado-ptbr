@@ -225,7 +225,10 @@ class WisprApp:
         print(f"Transcrito: {text}", flush=True)
         entries = dictionary.load()  # fresco: edição do dicionário na janela vale ao vivo
         final, polished = self._maybe_polish(text, terms=dictionary.vocabulary_terms(entries))
-        final = dictionary.apply_replacements(final, entries)  # autoridade final, offline
+        try:
+            final = dictionary.apply_replacements(final, entries)  # autoridade final, offline
+        except Exception as exc:  # como o polish: o dicionário nunca pode travar o ditado
+            print(f"[dicionario] substituição falhou ({exc}); colando sem aplicar", flush=True)
         paste_text(final)
         self._set_title(f"ok: {final[:50]}")
         # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
