@@ -16,7 +16,7 @@ pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from pynput import keyboard as kb  # noqa: E402
 
-from wisprflow.platform.hotkey import _resolve  # noqa: E402
+from wisprflow.platform.hotkey import _resolve, is_valid_hotkey  # noqa: E402
 
 
 def test_right_alt_aceita_altgr():
@@ -25,15 +25,29 @@ def test_right_alt_aceita_altgr():
     Se "right alt" só casasse com `alt_r`, segurar a tecla não dispararia a
     gravação em teclados brasileiros. Tem que aceitar os dois.
     """
-    alvos = _resolve("right alt")
-    assert kb.Key.alt_r in alvos
-    assert kb.Key.alt_gr in alvos
+    (comp,) = _resolve("right alt")  # uma única componente
+    assert kb.Key.alt_r in comp
+    assert kb.Key.alt_gr in comp
 
 
 def test_alt_generico_inclui_altgr():
-    alvos = _resolve("alt")
-    assert kb.Key.alt_gr in alvos
+    (comp,) = _resolve("alt")
+    assert kb.Key.alt_gr in comp
 
 
 def test_right_ctrl_inalterado():
-    assert _resolve("right ctrl") == (kb.Key.ctrl_r,)
+    # _resolve agora devolve a LISTA de componentes (uma por tecla do acorde).
+    assert _resolve("right ctrl") == [(kb.Key.ctrl_r,)]
+
+
+def test_combo_modificadores_vira_uma_componente_por_tecla():
+    """"left ctrl + left shift" → duas componentes, todas exigidas juntas."""
+    assert _resolve("left ctrl + left shift") == [(kb.Key.ctrl_l,), (kb.Key.shift_l,)]
+
+
+def test_is_valid_hotkey_aceita_combo_de_modificadores():
+    assert is_valid_hotkey("ctrl + shift")
+    assert is_valid_hotkey("left shift + left alt")
+    # Combinação SÓ vale com modificadores: nada que insira texto/ação entra no acorde.
+    assert not is_valid_hotkey("ctrl + a")  # 'a' não é modificador
+    assert not is_valid_hotkey("f1 + f2")  # F-keys valem sozinhas, não combinam

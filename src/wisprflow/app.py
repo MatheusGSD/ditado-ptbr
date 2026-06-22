@@ -39,6 +39,7 @@ from .platform import (
     paste_text,
     setup_logging,
 )
+from .platform.hotkey import is_valid_hotkey
 from .training.data_collector import DataCollector
 from .ui import launch_window
 
@@ -128,6 +129,7 @@ class WisprApp:
             self._load_model()
             self._start_worker()
             self._register_hotkey()
+            self._start_settings_watch()
             self._indicator.start()
             self._set_title("aguardando")
             self._notify(f"Pronto. Segure [{self._hotkey_name}] para falar.")
@@ -273,6 +275,64 @@ class WisprApp:
                 flush=True,
             )
             raise SystemExit(1) from exc
+
+    def _start_settings_watch(self) -> None:
+        t = threading.Thread(target=self._settings_watch_loop, daemon=True, name="SettingsWatch")
+        t.start()
+
+    def _settings_watch_loop(self) -> None:
+        """Observa o settings.json e aplica troca de atalho/microfone A QUENTE.
+
+        A janela de Configurações (processo separado) grava o novo atalho no
+        settings.json; sem isto a troca só valeria reiniciando a bandeja. Faz polling
+        leve por mtime (~1 s) e re-registra o listener quando o atalho muda — exceto
+        durante uma gravação (trocar o listener no meio deixaria o ``on_release``
+        órfão e a gravação travada). O microfone novo passa a valer na próxima captura.
+        """
+        try:
+            last = settings.SETTINGS_FILE.stat().st_mtime_ns
+        except OSError:
+            last = None
+        while True:
+            time.sleep(1.0)
+            try:
+                mtime = settings.SETTINGS_FILE.stat().st_mtime_ns
+            except OSError:
+                continue
+            if mtime == last:
+                continue
+            cfg = settings.load_settings()
+            self._mic = cfg.get("microphone")  # vale na próxima gravação
+            hk = cfg.get("hotkey") or config.HOTKEY
+            if hk != self._hotkey_name and is_valid_hotkey(hk):
+                if self._recording:
+                    continue  # tenta de novo no próximo tick (não consome o mtime)
+                self._apply_hotkey(hk)
+            last = mtime
+
+    def _apply_hotkey(self, hk: str) -> None:
+        """Re-registra o listener com o novo atalho (chamado pelo watcher, a quente).
+
+        Se o registro falhar (ex.: permissão), volta ao atalho anterior para não
+        deixar o ditado mudo.
+        """
+        old = self._hotkey_name
+        try:
+            if self._hotkey:
+                self._hotkey.stop()
+            self._hotkey_name = hk
+            self._register_hotkey()
+        except (Exception, SystemExit) as exc:
+            print(f"Falha ao aplicar atalho {hk!r}: {exc}", flush=True)
+            self._hotkey_name = old
+            try:
+                self._hotkey = HotkeyListener(old, self._start_recording, self._stop_recording)
+                self._hotkey.start()
+            except Exception:
+                pass
+            return
+        self._notify(f"Atalho atualizado: segure [{hk}] para falar.")
+        print(f"Atalho atualizado para [{hk}].", flush=True)
 
     def _start_recording(self) -> None:
         if self._recording:

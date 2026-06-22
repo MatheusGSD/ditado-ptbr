@@ -1012,23 +1012,36 @@ const HOTKEY_LABELS = {
 };
 function friendlyHotkey(name) {
   if (!name) return "—";
-  return HOTKEY_LABELS[name] || (name.length === 1 ? name.toUpperCase() : name);
+  const label = p => HOTKEY_LABELS[p]
+    || (/^f([1-9]|1[0-2])$/.test(p) ? p.toUpperCase() : (p.length === 1 ? p.toUpperCase() : p));
+  return name.split("+").map(s => s.trim()).filter(Boolean).map(label).join(" + ");
 }
-// Tecla física (e.code) → nome canônico aceito pelo backend (platform/hotkey.py).
-// Retorna null se não for uma tecla ÚNICA válida de push-to-talk (sem acordes).
-function codeToHotkey(e) {
-  const c = e.code || "";
-  const map = {
-    ControlRight: "right ctrl", ControlLeft: "left ctrl",
-    ShiftRight: "right shift", ShiftLeft: "left shift",
-    AltRight: "right alt", AltLeft: "left alt",
-    CapsLock: "caps lock", Tab: "tab", Space: "space",
-  };
-  if (map[c]) return map[c];
-  if (/^F([1-9]|1[0-2])$/.test(c)) return c.toLowerCase();   // F1..F12 → f1..f12
-  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase(); // KeyA → a
-  if (/^Digit[0-9]$/.test(c)) return c.slice(5);             // Digit1 → 1
+// Tecla física (e.code) → nome de MODIFICADOR canônico (aceito pelo backend). Só
+// modificadores entram em combinação — eles não inserem texto enquanto segurados e
+// casam por identidade no pynput (robusto inclusive no ABNT2).
+const MOD_CODES = {
+  ControlLeft: "left ctrl", ControlRight: "right ctrl",
+  ShiftLeft: "left shift", ShiftRight: "right shift",
+  AltLeft: "left alt", AltRight: "right alt",
+};
+// Teclas "seguras" que valem SOZINHAS (não inserem texto), mas não combinam.
+function safeSingleCode(c) {
+  if (/^F([1-9]|1[0-2])$/.test(c)) return c.toLowerCase();  // F1..F12 → f1..f12
+  if (c === "CapsLock") return "caps lock";
+  if (c === "Tab") return "tab";
+  if (c === "Space") return "space";
   return null;
+}
+// Ordem canônica para exibir/gravar combinações de forma estável (Ctrl+Shift e
+// Shift+Ctrl viram a MESMA string), espelhando a família de modificadores.
+const HOTKEY_ORDER = [
+  "left ctrl", "right ctrl", "ctrl",
+  "left alt", "right alt", "alt", "alt gr",
+  "left shift", "right shift", "shift",
+];
+function sortHotkeyParts(parts) {
+  const idx = p => { const i = HOTKEY_ORDER.indexOf(p); return i < 0 ? 99 : i; };
+  return [...parts].sort((a, b) => idx(a) - idx(b));
 }
 
 /* ---------- Ícones SVG inline (sem libs) ---------- */
@@ -1588,37 +1601,61 @@ if (inpLocalModel) inpLocalModel.addEventListener("change", async () => {
   toast("Modelo local salvo");
 });
 
-// Captura de atalho — UMA tecla de push-to-talk, validada no backend. Um único
-// handler decide entre iniciar e cancelar (sem stopPropagation frágil); Escape
-// cancela pelo teclado (sem armadilha de foco).
-let capturando = false, captureOriginal = "", captureHandler = null;
+// Captura de atalho — uma tecla única OU uma combinação de modificadores (ex.:
+// Ctrl+Shift), validada no backend. keydown acumula os modificadores segurados;
+// soltar a primeira tecla confirma a combinação no auge. Uma tecla "segura"
+// (F1–F12, Caps/Tab/Espaço) sozinha confirma na hora. Escape cancela.
+let capturando = false, captureOriginal = "", capDown = null, capUp = null;
 function stopCapture(label) {
   capturando = false;
   rowAtalho.classList.remove("capturing");
   hotkeyChip.textContent = label;
   btnAlterar.textContent = "Alterar";
-  if (captureHandler) window.removeEventListener("keydown", captureHandler, true);
-  captureHandler = null;
+  if (capDown) window.removeEventListener("keydown", capDown, true);
+  if (capUp) window.removeEventListener("keyup", capUp, true);
+  capDown = capUp = null;
 }
 function startCapture() {
   capturando = true;
   captureOriginal = hotkeyChip.textContent;
   rowAtalho.classList.add("capturing");
-  hotkeyChip.textContent = "Pressione uma tecla…";
+  hotkeyChip.textContent = "Pressione…";
   btnAlterar.textContent = "Cancelar";
-  captureHandler = async (e) => {
-    e.preventDefault();
-    if (e.code === "Escape") { stopCapture(captureOriginal); return; }
-    const name = codeToHotkey(e);
-    if (!name) { toast("Use uma única tecla (ex.: Ctrl direito, F9)"); return; }
+  const held = new Set();   // nomes canônicos dos modificadores segurados
+  let committed = false;    // evita confirmar duas vezes durante o await
+  const commit = async (name) => {
+    if (committed) return;
+    committed = true;
     if (state.live && API) {
       const r = await API.set_hotkey(name);
       if (!r || !r.ok) { stopCapture(captureOriginal); toast((r && r.error) || "Atalho inválido"); return; }
     }
     stopCapture(friendlyHotkey(name));
-    toast("Atalho atualizado — vale ao reiniciar o Flow PT");
+    toast("Atalho atualizado");
   };
-  window.addEventListener("keydown", captureHandler, true);
+  capDown = (e) => {
+    e.preventDefault();
+    if (e.code === "Escape") { stopCapture(captureOriginal); return; }
+    const mod = MOD_CODES[e.code];
+    if (mod) {
+      held.add(mod);
+      hotkeyChip.textContent = friendlyHotkey(sortHotkeyParts([...held]).join(" + ")) + " …";
+      return;
+    }
+    // Tecla não-modificadora: só vale sozinha (nenhum modificador segurado) e se for "segura".
+    if (held.size === 0) {
+      const single = safeSingleCode(e.code);
+      if (single) { commit(single); return; }
+    }
+    toast("Use Ctrl/Shift/Alt (pode combinar) ou F1–F12");
+  };
+  capUp = (e) => {
+    e.preventDefault();
+    // Primeira tecla solta encerra: confirma a combinação que estava no auge.
+    if (held.size > 0) commit(sortHotkeyParts([...held]).join(" + "));
+  };
+  window.addEventListener("keydown", capDown, true);
+  window.addEventListener("keyup", capUp, true);
 }
 btnAlterar.addEventListener("click", () => { capturando ? stopCapture(captureOriginal) : startCapture(); });
 

@@ -416,14 +416,22 @@ class Api:
 
     # ------------------------------------------------------------------- atalho
     def set_hotkey(self, name: str) -> dict:
-        """Valida (contra hotkey.is_valid_hotkey) e persiste o atalho de push-to-talk."""
+        """Valida (contra hotkey.is_valid_hotkey) e persiste o atalho de push-to-talk.
+
+        Aceita uma tecla única (ex.: "right ctrl", "f9") ou uma combinação de
+        modificadores (ex.: "ctrl + shift"). O app de ditado observa o settings.json
+        e re-registra o listener sozinho (~1 s), então a troca vale sem reiniciar.
+        """
         from ..platform.hotkey import is_valid_hotkey
 
         name = (name or "").strip().lower()
         if not is_valid_hotkey(name):
-            return {"ok": False, "error": "Use uma única tecla (ex.: Ctrl direito, F9)."}
+            return {
+                "ok": False,
+                "error": "Use Ctrl/Shift/Alt (pode combinar), F1–F12 ou uma única tecla.",
+            }
         settings.save_settings({"hotkey": name})
-        return {"ok": True, "hotkey": name, "aplicar": "Vale ao reiniciar o Flow PT."}
+        return {"ok": True, "hotkey": name, "aplicar": "Vale na hora (sem reiniciar)."}
 
     # ---------------------------------------------------------------- autostart
     def get_autostart(self) -> bool:

@@ -117,6 +117,7 @@ def test_is_valid_hotkey():
     assert hotkey.is_valid_hotkey("RIGHT CTRL")  # normaliza caixa/espaços
     assert hotkey.is_valid_hotkey("f9")
     assert hotkey.is_valid_hotkey("a")  # caractere único
-    assert not hotkey.is_valid_hotkey("ctrl + a")  # acorde não é push-to-talk
+    assert hotkey.is_valid_hotkey("ctrl + shift")  # combinação de modificadores
+    assert not hotkey.is_valid_hotkey("ctrl + a")  # combo só com modificadores ('a' não é)
     assert not hotkey.is_valid_hotkey("")
     assert not hotkey.is_valid_hotkey("ab")  # mais de um caractere e fora do mapa
