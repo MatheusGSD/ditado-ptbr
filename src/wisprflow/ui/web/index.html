@@ -520,6 +520,11 @@
   .seg button:hover:not([aria-pressed="true"]) { color: var(--ink); }
   .seg button[aria-pressed="true"] { background: #fff; color: var(--accent); box-shadow: var(--shadow); }
   .sub-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  /* O atributo hidden (do JS setPolishProvider) precisa vencer o display:flex acima:
+     a regra de UA [hidden]{display:none} é de origem user-agent e perde para esta
+     classe de autor. Sem isto, os campos dos provedores não-selecionados aparecem
+     todos juntos (Embarcado + Servidor + OpenRouter). */
+  .sub-row[hidden] { display: none; }
   .sub-row .label { font-size: 13px; font-weight: 550; color: var(--ink); }
 
   .pill-soon {
@@ -934,17 +939,34 @@
    fora do pywebview (navegador comum), caímos em MODO MOCK para o arquivo
    seguir sendo uma maquete navegável.
    ===================================================================== */
-const state = { live: false, editing: false };
+// booted: o init() já cabeou tudo. Enquanto false, o applyHash() de parse só
+// troca a tela visível (sem disparar loadHistory, que toca estado declarado mais
+// abaixo — ver showScreen). O init() faz a primeira carga de forma autoritativa.
+const state = { live: false, editing: false, booted: false };
 let API = null;
 
 const bridgeReady = new Promise(resolve => {
-  if (window.pywebview && window.pywebview.api) { API = window.pywebview.api; return resolve(true); }
-  window.addEventListener("pywebviewready", () => {
-    API = (window.pywebview && window.pywebview.api) || null;
-    resolve(!!API);
-  }, { once: true });
-  // Sem pywebview (navegador puro): libera em modo mock após um instante.
-  setTimeout(() => { if (!API) resolve(false); }, 400);
+  let settled = false;
+  const done = v => { if (!settled) { settled = true; resolve(v); } };
+  const grab = () => {
+    if (window.pywebview && window.pywebview.api) { API = window.pywebview.api; done(true); return true; }
+    return false;
+  };
+  if (grab()) return;
+  // Sinal definitivo numa janela pywebview — dispara quando a ponte é injetada.
+  window.addEventListener("pywebviewready", grab, { once: true });
+  // Rede de segurança: faz polling (o evento pode ser perdido) e só cai em MODO
+  // MOCK quando NÃO há objeto pywebview (navegador puro). A injeção da ponte no
+  // pywebview 6.x / Python 3.14 pode levar bem mais que algumas centenas de ms,
+  // então não desistimos cedo se window.pywebview existir (senão a janela real
+  // ficaria em mock: histórico vazio e configurações que não persistem).
+  let ticks = 0;
+  const timer = setInterval(() => {
+    if (settled || grab()) { clearInterval(timer); return; }
+    ticks++;
+    if (ticks >= 3 && !window.pywebview) { clearInterval(timer); done(false); }  // ~600ms: navegador puro → mock
+    else if (ticks >= 40) { clearInterval(timer); done(false); }                 // ~8s: trava de segurança
+  }, 200);
 });
 
 /* ---------- Dados de exemplo (só no modo mock) ---------- */
@@ -1038,7 +1060,10 @@ function showScreen(target) {
   document.querySelector(".content").scrollTop = 0;
   // Entrar no Histórico recarrega os dados — garante a lista fresca mesmo que um
   // poll de status tenha sido perdido (janela minimizada/timer estrangulado).
-  if (target === "historico" && !state.editing && !currentPlay) loadHistory();
+  // state.booted vem PRIMEIRO: durante o applyHash() de parse (antes do init), o
+  // && faz curto-circuito e não avalia currentPlay, que ainda está na TDZ (só é
+  // declarado mais abaixo). Sem isso, o ReferenceError abortava todo o <script>.
+  if (state.booted && target === "historico" && !state.editing && !currentPlay) loadHistory();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
@@ -1681,6 +1706,7 @@ function setBanner(kind, text) {
 }
 
 let prevState = null;
+let lastHistToken = null;  // carimbo do metadata.jsonl visto no último poll
 function applyStatus(s) {
   const word = document.getElementById("stat-word");
   const dot = document.querySelector(".status .dot");
@@ -1705,13 +1731,21 @@ function applyStatus(s) {
     setBanner(null);
   }
 
-  // Voltou ao repouso vindo de um estado de trabalho → recarrega o histórico p/
-  // mostrar a nova entrada. Cobre qualquer pipeline ativo (transcrevendo →
-  // [polindo] → aguardando): a condição antiga só pegava "transcrevendo" e, com
-  // o polimento por LLM ligado, prevState era "polindo" ao chegar em aguardando,
-  // então o histórico nunca atualizava. (Não recarrega enquanto edita/reproduz.)
-  const veioDeTrabalho = prevState && prevState !== "aguardando" && prevState !== "offline";
-  if (veioDeTrabalho && st === "aguardando" && !state.editing && !currentPlay) loadHistory();
+  // Atualização ao vivo robusta: recarrega quando o metadata.jsonl muda no disco
+  // (hist_token = mtime+tamanho vindo de get_status). Não depende de flagrar a
+  // transição de estado entre dois polls — o gatilho antigo (transcrevendo/polindo
+  // → aguardando) perdia ditados cujo ciclo inteiro cabia entre polls, então só a
+  // 1ª transcrição aparecia ao vivo. Mantém token defasado enquanto edita/reproduz,
+  // para recarregar assim que liberar (não perde a entrada nova).
+  const token = (s && s.hist_token != null) ? s.hist_token : null;
+  if (token !== null) {
+    if (lastHistToken === null) {
+      lastHistToken = token;  // baseline: o init() já fez a 1ª carga
+    } else if (token !== lastHistToken && !state.editing && !currentPlay) {
+      lastHistToken = token;
+      loadHistory();
+    }
+  }
   prevState = st;
 }
 
@@ -1719,6 +1753,7 @@ function applyStatus(s) {
    Inicialização: espera a ponte, aplica a tela inicial e carrega os dados.
    ===================================================================== */
 async function init() {
+  state.booted = true;  // a partir daqui, navegar p/ o Histórico pode recarregar
   state.live = await bridgeReady;
   await loadHistory();
   await loadSettings();

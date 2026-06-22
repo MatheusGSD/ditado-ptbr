@@ -128,14 +128,33 @@ class Api:
 
         Verifica o PID publicado: se o app não está mais rodando, devolve
         "offline" em vez de um estado obsoleto.
+
+        Inclui ``hist_token`` — um carimbo (mtime+tamanho) do ``metadata.jsonl``.
+        A janela recarrega o histórico quando ele muda, em vez de inferir por
+        transição de estado (frágil: o polling pode perder o intervalo de trabalho
+        e novas transcrições não apareciam ao vivo). Calculado aqui, no processo da
+        janela, que enxerga o mesmo arquivo que a bandeja grava (mesmo DATA_DIR).
         """
         s = settings.read_status()
         if not s:
-            return {"state": "offline"}
+            return {"state": "offline", "hist_token": self._hist_token()}
         pid = s.get("pid")
         if pid and not settings.pid_alive(pid):
-            return {"state": "offline"}
-        return {"state": s.get("state", "offline"), "detail": s.get("detail", "")}
+            return {"state": "offline", "hist_token": self._hist_token()}
+        return {
+            "state": s.get("state", "offline"),
+            "detail": s.get("detail", ""),
+            "hist_token": self._hist_token(),
+        }
+
+    @staticmethod
+    def _hist_token() -> str:
+        """Carimbo de frescor do metadata.jsonl (mtime_ns+tamanho); "0" se ausente."""
+        try:
+            st = config.METADATA_FILE.stat()
+            return f"{st.st_mtime_ns}-{st.st_size}"
+        except OSError:
+            return "0"
 
     def poll_command(self) -> dict:
         """Comando pendente da bandeja (trocar de tela + focar). {} se nenhum novo."""
