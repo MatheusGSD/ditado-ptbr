@@ -72,20 +72,36 @@
   fresco: **2.726 → 2.439 MB** (−287 MB), exe 90→73 MB, **`+xpu` mantido**, `peft` intacto (vai pro
   PYZ — 217 refs no TOC; o adapter LoRA segue carregável). O peso restante é **torch + triton
   (~1,5 GB)** = decisão de backend, não mais faxina.
+- **Dicionário pessoal (fase 4) — v1** — termos do usuário em `dictionary.json` (DATA_DIR), com dois
+  tipos de entrada: mapeamento `de → para` e termo puro (só vocabulário), como o print da Wispr.
+  Dois efeitos: (1) **substituição determinística** (`dictionary.apply_replacements` — regex única,
+  whole-word `\b`, case-insensitive, longest-first, `to` verbatim) como **último passo antes de
+  colar, sempre-ligada e 100% offline**; (2) **injeção dos termos no prompt do polish**
+  (`vocabulary_terms` → `polish.build_messages(text, terms)`, ponto único compartilhado por
+  HTTP+embarcado) quando o polish está ligado ("spells the way you do"). O `app._process_audio` lê o
+  dicionário **fresco a cada transcrição** (edição na janela vale ao vivo) e o replace determinístico
+  **não** entra como `polished` (mantém limpo o sinal de destilação). Ponte `ui/api.py`
+  get/save_dictionary (valida server-side) + tela **Dicionário** na janela (`ui/web/index.html`,
+  nav ligado, lista editável). A rota de **viés na ASR** (`prompt_ids`) seguiu **rejeitada**. Testes:
+  `tests/test_dictionary.py` (lógica pura) + cobertura em `test_polish*`/`test_app_polish`/`test_api`.
+- **Dicionário pessoal — auto-sugestão (fase 2)** — fecha o ciclo do flywheel: o que o usuário
+  corrige no Histórico vira sugestão de dicionário. `dictionary.suggest_from_corrections` (puro)
+  alinha os pares `transcription` (cru) → `ground_truth` (corrigido) com `difflib` e extrai os
+  trechos substituídos recorrentes (`count >= min_count`, de 1 a `MAX_SUGGESTION_WORDS` palavras —
+  termo, não reescrita; preserva caixa p/ nomes próprios), excluindo o que já é mapeamento ou foi
+  dispensado. Ponte `ui/api.py` get_dictionary_suggestions/accept_suggestion/dismiss_suggestion
+  (dispensados em `dictionary_dismissed.json`) + seção **"Sugestões do seu histórico"** na tela do
+  Dicionário (aceitar com 1 clique / dispensar). Testes em `test_dictionary.py` + `test_api.py`.
 
 ## Próximos passos
 
-> **→ PRÓXIMO PASSO: Dicionário pessoal (fase 4).** Decisão desta rodada: o **empacotamento `.exe`
-> foi reprioritizado para o FIM** (ver *Empacotamento parkeado* logo abaixo). Para a audiência atual
-> (1 pessoa) com o `.lnk` "cru" já abrindo o app, o `.exe` não entrega valor novo — então ele só
-> volta com um conjunto de features estável + um usuário externo real. A próxima alavanca é de
-> **produto**: o **Dicionário pessoal** (fase 4). Escopo decidido (espelhando a Wispr Flow,
-> pesquisado em `docs/inspiration/wispr-flow/03-dictionary.png` + docs oficiais): **substituição
-> determinística** dos termos no texto (sempre-ligada, 100% offline) **+ injeção dos termos no
-> prompt do polish** quando ligado ("spells the way you do"). A rota de **viés na ASR** (`prompt_ids`
-> do Whisper) foi **rejeitada** — não é como a Wispr faz e é frágil (orçamento de ~224 tokens,
-> repetição, long-form). Em paralelo, na trilha de LLM, a **fase 2 (latência local)** segue
-> **iniciada** — falta o veredito formal local-vs-nuvem, melhor reavaliado com GGUF no servidor `local`.
+> **→ Dicionário pessoal (fase 4): v1 + auto-sugestão (fase 2) ENTREGUES** (ver *Feito*). A próxima
+> alavanca de **produto** está em aberto entre: **snippets/comandos de voz** ("novo parágrafo",
+> "apaga isso") e o **veredito formal de latência local** (fase 2 da trilha de LLM, já **iniciada**
+> — melhor reavaliado com GGUF no servidor `local`). O **empacotamento `.exe` segue reprioritizado para o
+> FIM** (ver *Empacotamento parkeado* logo abaixo): para a audiência atual (1 pessoa) com o `.lnk`
+> "cru" já abrindo o app, o `.exe` não entrega valor novo — só volta com um conjunto de features
+> estável + um usuário externo real.
 
 ### Empacotamento parkeado (reprioritizado para o fim)
 
@@ -152,7 +168,7 @@ Referência de mercado. A comparação abaixo orienta o que priorizar.
 | **AI auto-edits** (limpar hesitações, reescrever fala em texto polido) | ✅ diferencial central | ❌ transcrição literal | **Alta** |
 | **Comandos de voz** ("novo parágrafo", "apaga isso", "deixa formal") | ✅ | ❌ | Média |
 | **Snippets / atalhos de voz** (frases-modelo por palavra-chave) | ✅ | ❌ | Média |
-| **Dicionário pessoal automático** (nomes próprios, jargão) | ✅ aprende sozinho | ⚠️ só via fine-tuning manual | Média |
+| **Dicionário pessoal** (nomes próprios, jargão) | ✅ aprende sozinho | ✅ manual + auto-sugestão do histórico (replace + vocabulário no polish) | Média |
 | **Adaptação de tom** (formal/casual conforme contexto) | ✅ | ❌ | Baixa |
 | **Consciência de contexto** (sabe se é Slack, e-mail, código) | ✅ | ❌ | Baixa |
 | **100+ idiomas com troca automática** | ✅ | ❌ só PT-BR | Baixa (fora do escopo) |
@@ -240,12 +256,13 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
    (`openrouter`) é o default e o offline é opt-in. Reavaliar com GGUF no servidor `local`.
 3. **Captura do par (áudio, texto polido)** — ⚙️ **iniciado**: `data_collector.save()` já grava o
    campo `polished` (par áudio→polido). Falta consumir esses pares no treino (decisão de fase 5).
-4. **Features de produtividade** — ⚙️ **Dicionário pessoal = próximo passo.** Escopo v1 decidido:
-   replace determinístico (sempre, offline) + injeção dos termos no prompt do polish (quando ligado),
+4. **Features de produtividade** — ✅ **Dicionário pessoal v1 FEITO** (ver *Feito*): replace
+   determinístico (sempre, offline) + injeção dos termos no prompt do polish (quando ligado),
    espelhando a Wispr Flow; `prompt_ids` na ASR rejeitado. Modelo de dado com dois tipos de entrada
    (termo puro p/ vocabulário + mapeamento `de → para` p/ substituição), como o print deles.
-   Auto-sugestão a partir das correções do Histórico (`ground_truth`) = fase 2 do dicionário.
-   Depois: snippets e comandos de voz ("novo parágrafo", "apaga isso").
+   **Auto-sugestão a partir das correções do Histórico (`ground_truth`) = fase 2 FEITA** (fecha o
+   flywheel: correção → sugestão de dicionário). Próximo no tema: snippets e comandos de voz
+   ("novo parágrafo", "apaga isso").
 5. **LoRA automática + avaliação** — retreino por usuário com avaliação automática para evitar
    regressão. Operacionalmente pesado; só depois que a fase 3 provar valor.
 
