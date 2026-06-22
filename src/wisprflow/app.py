@@ -19,6 +19,7 @@ Modelo de threads:
 
 from __future__ import annotations
 
+import atexit
 import queue
 import sys
 import threading
@@ -130,9 +131,21 @@ class WisprApp:
             self._indicator.start()
             self._set_title("aguardando")
             self._notify(f"Pronto. Segure [{self._hotkey_name}] para falar.")
-        except Exception as exc:  # feedback visível em vez de morrer em silêncio
+        except (Exception, SystemExit) as exc:  # feedback visível em vez de morrer em silêncio
+            # _register_hotkey levanta SystemExit quando o hook do teclado falha
+            # (falta de permissão). Como _on_ready roda na thread de setup do
+            # pystray, um SystemExit não encerraria o processo — só mataria essa
+            # thread em silêncio, deixando a bandeja "pronta" e o atalho morto.
+            # Tratamos como erro de inicialização (aviso + status p/ a janela).
+            detail = (
+                "Falha ao registrar o atalho — confira a permissão (Windows: rodar "
+                "como Administrador)."
+                if isinstance(exc, SystemExit)
+                else str(exc)
+            )
             self._set_title("erro ao iniciar")
-            self._notify(f"Erro ao iniciar: {exc}")
+            self._notify(f"Erro ao iniciar: {detail}")
+            settings.write_status("erro", detail)  # senão a janela fica no banner "carregando…"
             print(f"Erro ao iniciar: {exc}", flush=True)
 
     def _notify(self, msg: str) -> None:
@@ -401,6 +414,12 @@ def main() -> None:
         print("Wisprflow já está em execução. Use o ícone na bandeja.", flush=True)
         return
     settings.write_app_lock()
+    # Libera o lock em qualquer saída do interpretador, não só pelo "Sair" da
+    # bandeja (espelha o atexit do lock da janela em ui/window.py). Sem isto, uma
+    # saída fora do menu deixa o lock com PID morto e, se o SO reusar esse PID,
+    # bloquearia o próximo start. (Kill abrupto não dispara atexit; aí o
+    # pid_alive em app_is_running cuida do lock órfão.)
+    atexit.register(settings.clear_app_lock)
 
     WisprApp().run()
 

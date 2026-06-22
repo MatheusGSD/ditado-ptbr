@@ -1705,7 +1705,6 @@ function setBanner(kind, text) {
   el.hidden = false;
 }
 
-let prevState = null;
 let lastHistToken = null;  // carimbo do metadata.jsonl visto no último poll
 function applyStatus(s) {
   const word = document.getElementById("stat-word");
@@ -1746,7 +1745,6 @@ function applyStatus(s) {
       loadHistory();
     }
   }
-  prevState = st;
 }
 
 /* =====================================================================
