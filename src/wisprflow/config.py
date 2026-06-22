@@ -32,11 +32,12 @@ SILENCE_RMS = 0.005  # ignora áudio sem som detectável
 #
 # Resolução não-destrutiva (preserva um dataset/ pessoal já existente):
 #   1. $WISPRFLOW_DATA_DIR, se definido
-#   2. ./dataset, se existir no diretório atual (uso a partir do repositório)
-#   3. <raiz-do-repo>/dataset, derivado da localização do pacote (instalação a
-#      partir do código-fonte) — INDEPENDENTE do cwd, pois a bandeja e a janela
-#      são processos distintos e, lançadas pelo atalho elevado/autostart, rodam
-#      fora do repo (cwd = System32). Sem isto a janela lia um dataset vazio.
+#   2. <raiz-do-repo>/dataset, derivado da localização do pacote (instalação a
+#      partir do código-fonte) — INDEPENDENTE do cwd, pois a bandeja e a janela são
+#      processos distintos e, lançadas pelo atalho elevado/autostart, rodam fora do
+#      repo (cwd = System32). Vem ANTES do ./dataset por isso; validado por
+#      pyproject.toml na raiz. Sem isto a janela lia um dataset vazio.
+#   3. ./dataset no diretório atual (build congelado ou escolha explícita por execução)
 #   4. diretório de dados do usuário do SO (instalação via pip / build congelado)
 
 
@@ -44,17 +45,21 @@ def _resolve_data_dir() -> Path:
     env = os.getenv("WISPRFLOW_DATA_DIR")
     if env:
         return Path(env).expanduser()
+    # Instalação a partir do código-fonte: caminho ESTÁVEL derivado da localização
+    # do pacote (config.py vive em <repo>/src/wisprflow/config.py, então parents[2]
+    # é a raiz do repo), independente do cwd. O check de pyproject.toml garante que
+    # parents[2] é mesmo a raiz do projeto — e não, p.ex., um diretório acima de
+    # site-packages que por acaso tenha um 'dataset'. Não vale para o build congelado
+    # (o pacote fica dentro do bundle do PyInstaller, não no repo).
+    if not getattr(sys, "frozen", False):
+        root = Path(__file__).resolve().parents[2]
+        if (root / "pyproject.toml").exists() and (root / "dataset").exists():
+            return root / "dataset"
+    # ./dataset no diretório atual: build congelado (sem o passo acima) ou escolha
+    # explícita por execução.
     local = Path.cwd() / "dataset"
     if local.exists():
         return local
-    # Instalação a partir do código-fonte (editable/repo): config.py vive em
-    # <repo>/src/wisprflow/config.py, então parents[2] é a raiz do repo. Estável
-    # independente do cwd. Não vale para o build congelado (o pacote fica dentro
-    # do bundle do PyInstaller, não no repo) — aí cai no diretório do usuário.
-    if not getattr(sys, "frozen", False):
-        repo_dataset = Path(__file__).resolve().parents[2] / "dataset"
-        if repo_dataset.exists():
-            return repo_dataset
     from platformdirs import user_data_dir
 
     return Path(user_data_dir("wisprflow", "wisprflow"))

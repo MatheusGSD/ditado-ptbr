@@ -147,6 +147,14 @@ class Api:
             "hist_token": self._hist_token(),
         }
 
+    def hist_token(self) -> str:
+        """Carimbo de frescor do histórico, exposto ao JS.
+
+        ``loadHistory`` no front lê isto junto com a lista para fixar o baseline do
+        reload ao vivo nos dados recém-carregados — sem corrida com o 1º poll.
+        """
+        return self._hist_token()
+
     @staticmethod
     def _hist_token() -> str:
         """Carimbo de frescor do metadata.jsonl (mtime_ns+tamanho); "0" se ausente."""

@@ -1105,8 +1105,16 @@ function escapeHTML(s) {
 async function loadHistory() {
   stopPlayback(true);  // recarga completa → interrompe qualquer reprodução
   if (state.live && API && API.list_history) {
+    // Lê o carimbo do metadata ANTES da lista e o adota como baseline do reload
+    // ao vivo: qualquer gravação durante/após esta carga muda o token, então o
+    // próximo poll dispara novo reload. Fixar o baseline aqui (e não "preguiçoso"
+    // no 1º poll) elimina a corrida em que um ditado salvo entre o init e o 1º
+    // poll virava baseline e só aparecia na mudança seguinte.
+    let tok = lastHistToken;
+    if (API.hist_token) { try { tok = await API.hist_token(); } catch (e) {} }
     try { transcricoes = await API.list_history(); }
     catch (e) { transcricoes = []; }
+    lastHistToken = tok;
   } else {
     transcricoes = mockEntries();
   }
@@ -1734,16 +1742,13 @@ function applyStatus(s) {
   // (hist_token = mtime+tamanho vindo de get_status). Não depende de flagrar a
   // transição de estado entre dois polls — o gatilho antigo (transcrevendo/polindo
   // → aguardando) perdia ditados cujo ciclo inteiro cabia entre polls, então só a
-  // 1ª transcrição aparecia ao vivo. Mantém token defasado enquanto edita/reproduz,
-  // para recarregar assim que liberar (não perde a entrada nova).
+  // 1ª transcrição aparecia ao vivo. O baseline é fixado por loadHistory (lê o
+  // token junto com a lista), então este poll já compara contra o estado exibido.
+  // Token defasado enquanto edita/reproduz → recarrega assim que liberar.
   const token = (s && s.hist_token != null) ? s.hist_token : null;
-  if (token !== null) {
-    if (lastHistToken === null) {
-      lastHistToken = token;  // baseline: o init() já fez a 1ª carga
-    } else if (token !== lastHistToken && !state.editing && !currentPlay) {
-      lastHistToken = token;
-      loadHistory();
-    }
+  if (token !== null && token !== lastHistToken && !state.editing && !currentPlay) {
+    lastHistToken = token;
+    loadHistory();
   }
 }
 

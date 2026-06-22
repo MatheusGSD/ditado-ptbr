@@ -118,10 +118,14 @@ menu launches training modules in a new terminal via `platform.terminal.open_ter
 
 ## Data paths
 
-`config` resolves `DATA_DIR` non-destructively: `$WISPRFLOW_DATA_DIR` → `./dataset` (if it
-exists in cwd) → OS user-data dir (`platformdirs`). Audio + metadata + LoRA adapter +
-sentence queue all live under it. If `dataset/adapter/adapter_config.json` exists at startup,
-a PEFT adapter is loaded on top of the base model.
+`config` resolves `DATA_DIR` non-destructively: `$WISPRFLOW_DATA_DIR` → `<repo>/dataset`
+(source install, derived from the package location via `__file__`, cwd-independent, validated
+by `pyproject.toml` at the root) → `./dataset` in cwd (frozen build or explicit per-run choice)
+→ OS user-data dir (`platformdirs`). The repo-source step comes before `./dataset` so the tray
+and window (separate processes, launched from the elevated shortcut/autostart with cwd=System32)
+agree on one directory. Audio + metadata + LoRA adapter + sentence queue all live under it. If
+`dataset/adapter/adapter_config.json` exists at startup, a PEFT adapter is loaded on top of the
+base model.
 
 ## Packaging
 
