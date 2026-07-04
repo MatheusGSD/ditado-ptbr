@@ -123,6 +123,12 @@ class WisprApp:
     def _on_ready(self, icon) -> None:
         """Inicialização pesada, já com o ícone da bandeja visível."""
         icon.visible = True
+        # Início manual (atalho/terminal) abre a janela junto com a bandeja —
+        # só o ícone no tray (às vezes escondido no overflow do Windows) lê como
+        # "não abriu nada". No autostart o app deve subir quieto: a tarefa de
+        # logon passa --sem-janela (ver autostart._launch_argv).
+        if "--sem-janela" not in sys.argv:
+            launch_window()
         self._set_title("carregando modelo...")
         self._notify("Carregando modelo... (pode levar alguns segundos)")
         try:
@@ -486,11 +492,14 @@ def main() -> None:
         open_window(tela)
         return
 
-    # Instância única: reclicar o atalho (sem feedback imediato no Windows) não
-    # deve subir um 2º app carregando outro modelo de 1,5 GB. Se já há uma
-    # instância viva, sai cedo — a que está rodando já tem ícone na bandeja.
+    # Instância única: reclicar o atalho não deve subir um 2º app carregando
+    # outro modelo de 1,5 GB. Mas sair calado também não serve: sob pythonw não
+    # há console e o print é invisível — o clique parecia "não fazer nada"
+    # (bandeja escondida no overflow). Abrimos a janela da instância que já
+    # roda (launch_window traz a existente à frente se já estiver aberta).
     if settings.app_is_running():
-        print("Wisprflow já está em execução. Use o ícone na bandeja.", flush=True)
+        print("Wisprflow já está em execução. Abrindo a janela.", flush=True)
+        launch_window()
         return
     settings.write_app_lock()
     # Libera o lock em qualquer saída do interpretador, não só pelo "Sair" da
