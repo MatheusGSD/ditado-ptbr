@@ -72,6 +72,8 @@ src/wisprflow/
 ├─ polish.py        # LLM cleanup via OpenAI-compat HTTP (OpenRouter OR local server, stdlib urllib)
 ├─ polish_local.py  # "embedded" provider: HF causal LM in-process via transformers (like Whisper)
 ├─ dictionary.py    # personal dictionary: pure apply_replacements()/vocabulary_terms() + load/save (dictionary.json)
+├─ commands.py      # voice commands (fixed set, pure): "novo parágrafo"/"nova linha" inline → \n; "apaga isso"/"desfazer" full-utterance → undo
+├─ snippets.py      # snippets: spoken trigger (full utterance) → template text pasted verbatim (snippets.json)
 ├─ partials.py      # live preview (F1): pure build_window()/tail() for partial transcripts while recording
 ├─ vad.py           # hands-free VAD (F3): pure Chunker/SegmentAssembler + lazy SileroVad wrapper (silero-vad, CPU)
 ├─ autostart.py     # OS autostart (schtasks / launchd / XDG)
@@ -125,7 +127,20 @@ dictionary entries; bridge `get_dictionary_suggestions`/`accept_suggestion`/`dis
 (dismissed pairs tracked in `dictionary_dismissed.json`), shown as a "Sugestões" section on the
 Dicionário screen.
 
-### Threads (app)
+### Voice commands & snippets
+
+`wisprflow.commands` (fixed set, pure, zero project deps — owner of `normalize_utterance`):
+inline "novo parágrafo"/"nova linha" become `\n\n`/`\n` via `apply_inline()` (**last step
+before paste**, after polish+dictionary; a polish few-shot example preserves the phrase);
+full-utterance "apaga isso"/"apagar isso"/"desfazer" → `match_full_command()` → 
+`platform.clipboard.send_undo()` (Ctrl+Z / Cmd+Z), short-circuiting `_process_audio`
+**without pasting or saving** (action, not content). `wisprflow.snippets` (user data,
+dictionary.py clone): `snippets.json` list of `{trigger, text}`; fires when the **whole
+utterance** equals the trigger (via `normalize_utterance`) → pastes the template
+**verbatim, skipping polish and dictionary** (the text is authored, not Whisper output);
+the raw pair is still saved for the flywheel. Precedence: command > snippet > normal
+dictation. Both read fresh per dictation (window edits apply live); UI = Snippets screen
+(editable list + static voice-command card), bridge `get_snippets`/`save_snippets`.
 
 | Thread | Role |
 |---|---|
@@ -148,7 +163,7 @@ menu launches training modules in a new terminal via `platform.terminal.open_ter
 by `pyproject.toml` at the root) → `./dataset` in cwd (frozen build or explicit per-run choice)
 → OS user-data dir (`platformdirs`). The repo-source step comes before `./dataset` so the tray
 and window (separate processes, launched from the elevated shortcut/autostart with cwd=System32)
-agree on one directory. Audio + metadata + LoRA adapter + sentence queue + personal dictionary (`dictionary.json`) all live under it. If
+agree on one directory. Audio + metadata + LoRA adapter + sentence queue + personal dictionary (`dictionary.json`) + snippets (`snippets.json`) all live under it. If
 `dataset/adapter/adapter_config.json` exists at startup, a PEFT adapter is loaded on top of the
 base model.
 
