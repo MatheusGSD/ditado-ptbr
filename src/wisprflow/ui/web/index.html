@@ -570,6 +570,18 @@
   .dict-field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .dict-arrow { flex: 0 0 auto; color: var(--faint-text); }
 
+  /* Snippets: o "para" é um texto-modelo longo → textarea no lugar do input */
+  textarea.dict-field { resize: vertical; min-height: 36px; max-height: 220px; flex: 2 1 0; }
+  .cmd-row {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+  }
+  .cmd-row:last-child { border-bottom: 0; }
+  .cmd-row kbd { flex: 0 0 auto; }
+  .cmd-row .desc { margin: 0; }
+
   /* sugestões a partir das correções do Histórico (fase 2) */
   .sugg-row {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -677,17 +689,17 @@
         <span class="grow">Dicionário</span>
       </button>
 
-      <!-- Navegação FUTURA (desabilitada) -->
-      <div class="nav-caption">Em breve</div>
-
-      <button class="nav-item" disabled aria-disabled="true">
+      <!-- Snippets: gatilho falado → texto-modelo colado (+ lista de comandos de voz) -->
+      <button class="nav-item" data-screen="snippets">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="16 18 22 12 16 6"></polyline>
           <polyline points="8 6 2 12 8 18"></polyline>
         </svg>
         <span class="grow">Snippets</span>
-        <span class="badge-soon">em breve</span>
       </button>
+
+      <!-- Navegação FUTURA (desabilitada) -->
+      <div class="nav-caption">Em breve</div>
 
       <button class="nav-item" disabled aria-disabled="true">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1026,6 +1038,42 @@
         </div>
       </section>
 
+      <!-- ---------- TELA 4: SNIPPETS ---------- -->
+      <section id="screen-snippets" class="screen" aria-labelledby="snip-title">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" id="snip-title">Snippets</h1>
+            <p class="page-sub">Fale o gatilho e o Flow PT cola o texto completo.</p>
+          </div>
+          <button class="btn btn-primary" id="snip-add">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Adicionar
+          </button>
+        </div>
+
+        <div class="banner" role="note">
+          <span class="b-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="8.01"></line></svg>
+          </span>
+          <span>Um snippet dispara quando o ditado <strong>inteiro</strong> é exatamente o gatilho — ex.: diga “minha assinatura” e o texto-modelo é colado no lugar. No meio de uma frase, nada acontece.</span>
+        </div>
+
+        <!-- Lista renderizada via JS (Api.get_snippets / save_snippets). -->
+        <div class="card">
+          <div id="snip-list"></div>
+        </div>
+
+        <!-- Comandos de voz: conjunto FIXO do app (commands.py) — só informação. -->
+        <div class="settings-section" style="margin-top:22px">
+          <p class="section-cap">Comandos de voz (sempre ativos)</p>
+          <div class="card">
+            <div class="cmd-row"><kbd>novo parágrafo</kbd><p class="desc">No meio do ditado, vira uma quebra dupla de linha.</p></div>
+            <div class="cmd-row"><kbd>nova linha</kbd><p class="desc">No meio do ditado, vira uma quebra simples.</p></div>
+            <div class="cmd-row"><kbd>apaga isso</kbd><p class="desc">Dito sozinho (também “apagar isso” ou “desfazer”), desfaz no app em foco — como Ctrl+Z.</p></div>
+          </div>
+        </div>
+      </section>
+
     </div>
   </main>
 </div>
@@ -1180,6 +1228,7 @@ function showScreen(target) {
   // declarado mais abaixo). Sem isso, o ReferenceError abortava todo o <script>.
   if (state.booted && target === "historico" && !state.editing && !currentPlay) loadHistory();
   if (state.booted && target === "dicionario") loadDictionary();
+  if (state.booted && target === "snippets") loadSnippets();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
@@ -2046,6 +2095,98 @@ if (dictListEl) {
     del.closest(".dict-row").remove();
     saveDict();
     if (!dictListEl.querySelector(".dict-row")) renderDict([]);
+  });
+}
+
+/* =====================================================================
+   Snippets — gatilho falado → texto-modelo (lista editável, auto-save)
+   ===================================================================== */
+const snipListEl = document.getElementById("snip-list");
+const snipAddBtn = document.getElementById("snip-add");
+
+function mockSnips() {
+  return [
+    { trigger: "minha assinatura", text: "Abraços,\nHelena Prado" },
+    { trigger: "meu email", text: "helena@exemplo.com" },
+  ];
+}
+
+function snipRowHTML(e) {
+  return `
+        <div class="dict-row">
+          <input class="dict-field" data-role="trigger" type="text" value="${escapeHTML(e.trigger || "")}"
+                 placeholder="quando eu disser…" aria-label="Gatilho falado" autocomplete="off" />
+          <span class="dict-arrow" aria-hidden="true">→</span>
+          <textarea class="dict-field" data-role="text" rows="1"
+                    placeholder="colar este texto" aria-label="Texto-modelo">${escapeHTML(e.text || "")}</textarea>
+          <button class="icon-btn danger" data-act="snip-del" title="Remover" aria-label="Remover snippet">${ICON.excluir}</button>
+        </div>`;
+}
+
+function snipEmptyHTML() {
+  return `
+      <div class="empty" style="padding:48px 20px">
+        <div class="ring">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+        </div>
+        <h3>Nenhum snippet ainda.</h3>
+        <p>Salve o que você digita sempre — assinatura, e-mail, um prompt — e cole falando o gatilho.</p>
+      </div>`;
+}
+
+function renderSnips(entries) {
+  const list = entries || [];
+  snipListEl.innerHTML = list.length ? list.map(snipRowHTML).join("") : snipEmptyHTML();
+}
+
+// Coleta as linhas do DOM como {trigger, text} (sem sanear — isso é server-side).
+function collectSnips() {
+  return Array.from(snipListEl.querySelectorAll(".dict-row")).map(row => ({
+    trigger: row.querySelector('[data-role="trigger"]').value,
+    text: row.querySelector('[data-role="text"]').value,
+  }));
+}
+
+// Auto-save da lista inteira (blur/remoção); não re-renderiza (não rouba o foco).
+async function saveSnips() {
+  const entries = collectSnips();
+  if (state.live && API && API.save_snippets) {
+    try {
+      const r = await API.save_snippets(entries);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao salvar"); return; }
+    } catch (e) { toast("Falha ao salvar"); return; }
+  }
+  toast("Snippets salvos");
+}
+
+async function loadSnippets() {
+  let entries = [];
+  if (state.live && API && API.get_snippets) {
+    try { entries = await API.get_snippets(); } catch (e) { entries = []; }
+  } else {
+    entries = mockSnips();
+  }
+  renderSnips(entries);
+}
+
+function addSnipRow() {
+  if (!snipListEl.querySelector(".dict-row")) snipListEl.innerHTML = "";  // sai do vazio
+  snipListEl.insertAdjacentHTML("beforeend", snipRowHTML({ trigger: "", text: "" }));
+  const rows = snipListEl.querySelectorAll(".dict-row");
+  rows[rows.length - 1].querySelector('[data-role="trigger"]').focus();
+}
+
+if (snipAddBtn) snipAddBtn.addEventListener("click", addSnipRow);
+if (snipListEl) {
+  snipListEl.addEventListener("change", e => {
+    if (e.target.classList.contains("dict-field")) saveSnips();
+  });
+  snipListEl.addEventListener("click", e => {
+    const del = e.target.closest('[data-act="snip-del"]');
+    if (!del) return;
+    del.closest(".dict-row").remove();
+    saveSnips();
+    if (!snipListEl.querySelector(".dict-row")) renderSnips([]);
   });
 }
 

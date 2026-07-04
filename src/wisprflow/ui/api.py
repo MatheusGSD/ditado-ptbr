@@ -577,6 +577,29 @@ class Api:
             return {"ok": False, "error": str(exc)}
         return {"ok": True}
 
+    # --------------------------------------------------------------- snippets
+    def get_snippets(self) -> list[dict]:
+        """Snippets salvos, já saneados (lista de ``{trigger, text}``; [] se vazio)."""
+        from .. import snippets
+
+        return snippets.load()
+
+    def save_snippets(self, entries) -> dict:
+        """Sanea (server-side) e persiste os snippets; devolve ``{ok, entries}``.
+
+        Espelho de ``save_dictionary``: ``snippets.save`` faz trim/dedupe pelo
+        gatilho normalizado/tetos e devolve o resultado salvo. Em falha de
+        escrita, devolve o que está no disco.
+        """
+        from .. import snippets
+
+        try:
+            saved = snippets.save(entries or [])
+        except OSError as exc:
+            logger.exception("Falha ao gravar snippets")
+            return {"ok": False, "error": str(exc), "entries": snippets.load()}
+        return {"ok": True, "entries": saved}
+
     # ----------------------------------------------------------- polimento (LLM)
     def get_polish(self) -> dict:
         """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``."""

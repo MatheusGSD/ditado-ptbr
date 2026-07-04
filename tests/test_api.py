@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from wisprflow import config, settings
+from wisprflow import config, settings, snippets
 from wisprflow.ui.api import Api, _percentile
 
 
@@ -124,6 +124,33 @@ def test_list_history_expoe_lat_total(api, tmp_path):
     hist = api.list_history()
     assert hist[0]["lat_total"] == 2.1
     assert hist[1]["lat_total"] is None  # entrada antiga → tolerada
+
+
+# --- snippets (ponte, espelho do dicionário) ---
+
+
+def test_get_snippets_vazio(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+    assert api.get_snippets() == []
+
+
+def test_save_snippets_round_trip_saneado(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+    r = api.save_snippets(
+        [
+            {"trigger": " minha assinatura ", "text": " Abraços,\nMatheus "},
+            {"trigger": "", "text": "descartado"},
+        ]
+    )
+    assert r["ok"] is True
+    assert r["entries"] == [{"trigger": "minha assinatura", "text": "Abraços,\nMatheus"}]
+    assert api.get_snippets() == r["entries"]
+
+
+def test_save_snippets_none_nao_quebra(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+    r = api.save_snippets(None)
+    assert r == {"ok": True, "entries": []}
 
 
 # --- telemetria de latência (F0) ---
