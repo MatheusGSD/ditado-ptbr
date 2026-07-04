@@ -70,7 +70,9 @@ SYSTEM_PROMPT = (
 # Exemplos few-shot (cru → limpo). Ancoram a tarefa para modelos que seguem instrução
 # pior e tendem a "responder"/reescrever o conteúdo. #2 = comando (mostra que NÃO se
 # executa, só se limpa); #3 = mantém estrangeirismos (free/open) e tira a muleta "sabe";
-# #4 = já limpo (passagem inalterada; frase com conteúdo p/ NÃO vazar como saudação genérica).
+# #4 = já limpo (passagem inalterada; frase com conteúdo p/ NÃO vazar como saudação genérica);
+# #5 = preserva o comando de voz inline "novo parágrafo" VERBATIM — ele vira quebra de
+# linha DEPOIS do polish (commands.apply_inline); o LLM não pode comê-lo nem executá-lo.
 _FEWSHOT = [
     (
         "ãã então tipo a gente precisa marcar a reunião né pra semana que vem",
@@ -85,6 +87,10 @@ _FEWSHOT = [
         "O app é free e usa uns modelos open source.",
     ),
     ("A reunião foi remarcada para sexta.", "A reunião foi remarcada para sexta."),
+    (
+        "oi joão é… segue o resumo novo parágrafo tipo a reunião ficou pra sexta",
+        "Oi, João, segue o resumo novo parágrafo a reunião ficou para sexta.",
+    ),
 ]
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)

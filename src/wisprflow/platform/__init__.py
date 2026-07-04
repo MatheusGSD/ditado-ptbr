@@ -8,7 +8,7 @@ não há conflito de nomes).
 
 import sys
 
-from .clipboard import paste_text
+from .clipboard import paste_text, send_undo
 from .hotkey import HotkeyListener
 from .indicator import RecordingIndicator
 from .logfile import setup_logging
@@ -24,6 +24,7 @@ __all__ = [
     "IS_MACOS",
     "IS_LINUX",
     "paste_text",
+    "send_undo",
     "HotkeyListener",
     "RecordingIndicator",
     "OrbWidget",

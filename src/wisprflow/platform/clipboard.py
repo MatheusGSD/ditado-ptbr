@@ -1,8 +1,9 @@
-"""Injeção de texto multiplataforma via clipboard + atalho de colar.
+"""Injeção de teclado multiplataforma: colar texto e enviar desfazer.
 
-Salva o clipboard atual, copia o texto, simula o atalho de colar (Cmd+V no
-macOS, Ctrl+V no Windows/Linux) e restaura o clipboard anterior — para não
-atrapalhar o que o usuário tinha copiado.
+``paste_text`` salva o clipboard atual, copia o texto, simula o atalho de colar
+(Cmd+V no macOS, Ctrl+V no Windows/Linux) e restaura o clipboard anterior — para
+não atrapalhar o que o usuário tinha copiado. ``send_undo`` envia o atalho de
+desfazer (comando de voz "apaga isso"/"desfazer").
 
 No Linux, ``pyperclip`` requer ``xclip`` ou ``xsel`` instalado.
 """
@@ -39,3 +40,18 @@ def paste_text(text: str, *, copy_delay: float = 0.05, restore_delay: float = 0.
         pyperclip.copy(previous)
     except Exception:
         pass
+
+
+def send_undo() -> None:
+    """Envia Ctrl+Z (Cmd+Z no macOS) ao app em foco — comando de voz "desfazer".
+
+    Sem sleeps: ao contrário do paste, não há clipboard a esperar. Se o app em
+    foco não tem nada a desfazer, é um no-op inofensivo.
+    """
+    from pynput.keyboard import Controller, Key
+
+    controller = Controller()
+    modifier = Key.cmd if _IS_MACOS else Key.ctrl
+    with controller.pressed(modifier):
+        controller.press("z")
+        controller.release("z")

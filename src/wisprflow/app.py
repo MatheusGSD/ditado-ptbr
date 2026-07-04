@@ -35,7 +35,7 @@ import numpy as np
 import pystray
 import sounddevice as sd
 
-from . import __version__, config, dictionary, partials, settings, vad
+from . import __version__, commands, config, dictionary, partials, settings, snippets, vad
 from .icon import TILE_IDLE, TILE_RECORDING, mic_image
 from .model import load_model, transcribe, warmup
 from .platform import (
@@ -45,6 +45,7 @@ from .platform import (
     RecordingIndicator,
     open_terminal,
     paste_text,
+    send_undo,
     setup_logging,
 )
 from .platform.hotkey import is_valid_hotkey
@@ -300,12 +301,20 @@ class WisprApp:
             self._work_queue.task_done()
 
     def _process_audio(self, audio, t_release: float | None = None) -> None:
-        """Transcreve um item, aplica polish + dicionário e cola (levanta em falha real).
+        """Transcreve um item e executa o pipeline do ditado (levanta em falha real).
 
-        Pipeline final do ditado: ``transcribe`` → polish opcional (recebe o vocabulário
-        do dicionário) → **substituição determinística do dicionário (último passo, sempre
-        ligada, 100% offline)** → cola. O dicionário é lido FRESCO a cada item, então
-        editá-lo na janela vale ao vivo, sem reiniciar o app.
+        Ordem com short-circuits (precedência: comando > snippet > ditado normal):
+
+        1. **Comando de ditado-inteiro** no texto CRU ("apaga isso"/"desfazer") →
+           envia o desfazer e RETORNA — é ação, não conteúdo (não cola nem salva;
+           se um dia quisermos medir uso, a porta é um ``source="command"``).
+        2. **Snippet** (o ditado inteiro é um gatilho) → cola o texto-modelo
+           VERBATIM, pulando polish (latência/risco à toa) e dicionário (o modelo é
+           autoral, nunca passou pelo Whisper). Salva o par cru normalmente.
+        3. Fluxo normal: polish opcional → substituição do dicionário → comandos
+           inline ("novo parágrafo"/"nova linha" → quebras; último passo antes de
+           colar) → cola. Dicionário e snippets são lidos FRESCOS a cada item
+           (edição na janela vale ao vivo).
 
         ``t_release`` é o ``perf_counter()`` de quando o usuário soltou a tecla; com ele
         cada estágio é cronometrado e o campo ``latency`` (segundos) vai junto no
@@ -331,14 +340,39 @@ class WisprApp:
             self._set_title("(vazio ou silêncio)")
             return
         print(f"Transcrito: {text}", flush=True)
-        entries = dictionary.load()  # fresco: edição do dicionário na janela vale ao vivo
-        final, polished = self._maybe_polish(
-            text, terms=dictionary.vocabulary_terms(entries), lat=lat
-        )
+
+        # 1) Comando de ditado-inteiro (checado no CRU; nunca chega ao polish).
+        if commands.match_full_command(text) == "undo":
+            try:
+                send_undo()
+                self._set_title("desfazer enviado")
+                print("Comando de voz: desfazer.", flush=True)
+            except Exception as exc:  # comando nunca derruba o worker
+                print(f"[comando] desfazer falhou: {exc}", flush=True)
+            return
+
+        # 2) Snippet: ditado inteiro == gatilho → cola o texto-modelo verbatim.
+        snippet_text = None
         try:
-            final = dictionary.apply_replacements(final, entries)  # autoridade final, offline
-        except Exception as exc:  # como o polish: o dicionário nunca pode travar o ditado
-            print(f"[dicionario] substituição falhou ({exc}); colando sem aplicar", flush=True)
+            snippet_text = snippets.match(text, snippets.load())  # fresco, como o dicionário
+        except Exception as exc:  # snippets nunca travam o ditado
+            print(f"[snippets] match falhou ({exc}); seguindo como ditado normal", flush=True)
+        if snippet_text is not None:
+            final, polished = snippet_text, None  # autoral: sem polish, sem dicionário
+        else:
+            # 3) Fluxo normal: polish → dicionário → comandos inline → colar.
+            entries = dictionary.load()  # fresco: edição na janela vale ao vivo
+            final, polished = self._maybe_polish(
+                text, terms=dictionary.vocabulary_terms(entries), lat=lat
+            )
+            try:
+                final = dictionary.apply_replacements(final, entries)  # autoridade offline
+            except Exception as exc:  # como o polish: o dicionário nunca trava o ditado
+                print(f"[dicionario] substituição falhou ({exc}); colando sem aplicar", flush=True)
+            try:
+                final = commands.apply_inline(final)  # "novo parágrafo"/"nova linha" → \n
+            except Exception as exc:
+                print(f"[comando] inline falhou ({exc}); colando sem aplicar", flush=True)
         t_paste = time.perf_counter()
         paste_text(final)
         done = time.perf_counter()

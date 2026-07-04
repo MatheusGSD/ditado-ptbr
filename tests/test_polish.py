@@ -214,6 +214,17 @@ def test_build_messages_few_shot_e_texto_no_fim():
     assert len(msgs) >= 4
 
 
+def test_few_shot_preserva_comando_inline_novo_paragrafo():
+    """O exemplo ancora o LLM a NÃO comer "novo parágrafo" (vira \\n depois do polish)."""
+    msgs = polish.build_messages("qualquer texto")
+    pares = [
+        (msgs[i]["content"], msgs[i + 1]["content"])
+        for i in range(1, len(msgs) - 1, 2)
+        if msgs[i]["role"] == "user" and msgs[i + 1]["role"] == "assistant"
+    ]
+    assert any("novo parágrafo" in cru and "novo parágrafo" in limpo for cru, limpo in pares)
+
+
 def test_clean_output_tira_think_e_aspas():
     assert polish.clean_output("<think>deixa eu ver</think>Texto limpo.") == "Texto limpo."
     assert polish.clean_output('"Texto limpo."') == "Texto limpo."
