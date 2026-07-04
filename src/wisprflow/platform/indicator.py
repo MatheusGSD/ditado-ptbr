@@ -20,8 +20,10 @@ import threading
 
 _TEXT = "● ouvindo"
 _W, _H = 150, 46
+_W_WIDE, _H_WIDE = 560, 64  # layout largo quando há prévia ao vivo (parcial)
 _BG = "#2a0a0a"  # vermelho bem escuro (fundo)
 _FG = "#ff5a5a"  # vermelho claro (texto + ponto)
+_FG_PARTIAL = "#f0d7d7"  # quase-branco quente para o texto parcial
 _POLL_MS = 60
 _MARGIN_BOTTOM = 80
 
@@ -31,6 +33,7 @@ class RecordingIndicator:
         self._visible = False  # estado desejado (setado por show/hide)
         self._stopping = False
         self._started = False
+        self._text = ""  # prévia ao vivo (parcial); mesma disciplina das flags
         self._thread: threading.Thread | None = None
 
     # --- API pública (thread-safe; chamável de qualquer thread) ---
@@ -48,6 +51,11 @@ class RecordingIndicator:
 
     def hide(self) -> None:
         self._visible = False
+        self._text = ""  # parcial velho nunca pisca na próxima gravação
+
+    def set_text(self, text: str) -> None:
+        """Atualiza a prévia ao vivo exibida sob o "● ouvindo" (parcial, display-only)."""
+        self._text = text or ""
 
     def stop(self) -> None:
         self._stopping = True
@@ -77,13 +85,19 @@ class RecordingIndicator:
         tk.Label(root, text=_TEXT, fg=_FG, bg=_BG, font=("Segoe UI", 12, "bold")).pack(
             expand=True, fill="both"
         )
+        # Prévia ao vivo (parcial): label extra, criado escondido; só entra no layout
+        # quando chega o primeiro parcial (a janela alarga junto — ver _apply_geometry).
+        partial_label = tk.Label(root, text="", fg=_FG_PARTIAL, bg=_BG, font=("Segoe UI", 10))
 
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        x = (sw - _W) // 2
-        y = sh - _H - _MARGIN_BOTTOM
-        root.geometry(f"{_W}x{_H}+{x}+{y}")
 
-        state = {"shown": False, "phase": 0.0, "rising": True}
+        def _apply_geometry(wide: bool) -> None:
+            w, h = (_W_WIDE, _H_WIDE) if wide else (_W, _H)
+            root.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh - h - _MARGIN_BOTTOM}")
+
+        _apply_geometry(False)
+
+        state = {"shown": False, "phase": 0.0, "rising": True, "text": ""}
 
         def poll():
             if self._stopping:
@@ -92,6 +106,20 @@ class RecordingIndicator:
                 except Exception:
                     pass
                 return
+
+            # Concilia a prévia ao vivo (parcial). Geometria só muda na transição
+            # vazio↔não-vazio (nada de re-geometry a cada tick de 60 ms).
+            text = self._text
+            if text != state["text"]:
+                was_empty, is_empty = not state["text"], not text
+                state["text"] = text
+                partial_label.config(text=text)
+                if was_empty != is_empty:
+                    if is_empty:
+                        partial_label.pack_forget()
+                    else:
+                        partial_label.pack(side="bottom", fill="x", pady=(0, 6))
+                    _apply_geometry(wide=not is_empty)
 
             if self._visible:
                 if not state["shown"]:
@@ -136,5 +164,5 @@ class RecordingIndicator:
                     tk._default_root = None
             except Exception:
                 pass
-            poll = root = None  # quebra refs locais (e a célula do closure)
+            poll = root = partial_label = _apply_geometry = None  # quebra refs locais/closure
             gc.collect()  # força a desalocação do tkapp aqui, nesta thread

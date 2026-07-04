@@ -66,6 +66,20 @@ def _display_text(entry: dict) -> str:
     return entry.get("ground_truth") or entry.get("transcription") or ""
 
 
+def _percentile(values: list[float], q: float) -> float | None:
+    """Percentil ``q`` (0–100) por interpolação linear; ``None`` para lista vazia."""
+    if not values:
+        return None
+    data = sorted(values)
+    if len(data) == 1:
+        return float(data[0])
+    pos = (len(data) - 1) * (q / 100.0)
+    lo = int(pos)
+    hi = min(lo + 1, len(data) - 1)
+    frac = pos - lo
+    return float(data[lo] + (data[hi] - data[lo]) * frac)
+
+
 def _human_size(n: int) -> str:
     """Formata bytes de forma legível (B/KB/MB/GB)."""
     size = float(n)
@@ -165,11 +179,20 @@ class Api:
             return "0"
 
     def poll_command(self) -> dict:
-        """Comando pendente da bandeja (trocar de tela + focar). {} se nenhum novo."""
+        """Comando pendente da bandeja (trocar de tela/focar ou fechar). {} se nenhum novo."""
         cmd = settings.read_window_command()
         ts = cmd.get("ts", 0)
         if ts and ts > self._last_cmd_ts:
             self._last_cmd_ts = ts
+            if cmd.get("action") == "close":
+                # "Sair" da bandeja encerra o app inteiro — a janela (processo
+                # separado) fecha junto em vez de sobrar órfã.
+                try:
+                    if self._window is not None:
+                        self._window.destroy()
+                except Exception:
+                    pass
+                return {}
             try:
                 if self._window is not None:
                     self._window.restore()  # traz a janela à frente
@@ -199,9 +222,45 @@ class Api:
                     "audio": bool(e.get("audio")),
                     "source": e.get("source", "free"),
                     "editado": bool(e.get("ground_truth")) and e.get("source") == "free",
+                    # Tempo soltar→colar (s); None em entradas antigas, sem telemetria.
+                    "lat_total": (e.get("latency") or {}).get("total"),
                 }
             )
         out.sort(key=lambda x: x["ts"] or 0, reverse=True)
+        return out
+
+    def latency_stats(self) -> dict:
+        """Agregado P50/P95 (segundos) da telemetria de latência do ditado (F0).
+
+        Considera só entradas com o campo ``latency`` (as antigas não têm).
+        ``{"count": 0}`` quando não há dados — a UI esconde a linha. O corte por
+        estágio + o split por provedor de polish respondem a pergunta aberta do
+        ROADMAP (latência do polish local vs nuvem).
+        """
+        entries = [e["latency"] for e in _read_metadata() if isinstance(e.get("latency"), dict)]
+        if not entries:
+            return {"count": 0}
+
+        def stats(values: list[float]) -> dict | None:
+            values = [v for v in values if isinstance(v, (int, float))]
+            if not values:
+                return None
+            return {
+                "p50": round(_percentile(values, 50), 3),
+                "p95": round(_percentile(values, 95), 3),
+            }
+
+        out: dict = {"count": len(entries)}
+        for stage in ("total", "queue", "transcribe", "polish", "paste"):
+            out[stage] = stats([lat[stage] for lat in entries if stage in lat])
+        providers: dict = {}
+        for lat in entries:
+            prov = lat.get("polish_provider")
+            if prov and isinstance(lat.get("polish"), (int, float)):
+                providers.setdefault(prov, []).append(lat["polish"])
+        out["polish_providers"] = {
+            prov: {"count": len(vals), **stats(vals)} for prov, vals in providers.items()
+        }
         return out
 
     def update_entry(self, entry_id: str, texto: str) -> dict:

@@ -5,6 +5,8 @@ pulamos onde não há backend de teclado (CI headless). ``_maybe_polish`` não u
 ``self``, então testamos numa instância crua (``object.__new__``) sem áudio/modelo.
 """
 
+import itertools
+import threading
 import types
 
 import pytest
@@ -128,7 +130,7 @@ def test_process_audio_replace_ultimo_passo_e_vocabulario(monkeypatch):
     monkeypatch.setattr(
         WisprApp,
         "_maybe_polish",
-        lambda self, text, terms=None: (cap.update(terms=terms), (text, None))[1],
+        lambda self, text, terms=None, lat=None: (cap.update(terms=terms), (text, None))[1],
     )
     pasted = {}
     monkeypatch.setattr(appmod, "paste_text", lambda t: pasted.update(t=t))
@@ -136,8 +138,9 @@ def test_process_audio_replace_ultimo_passo_e_vocabulario(monkeypatch):
     saved = {}
     app = _app()
     app._processor = app._model = app._device = None
+    app._model_lock = threading.Lock()
     app._collector = types.SimpleNamespace(
-        save=lambda audio, text, source=None, polished=None: saved.update(
+        save=lambda audio, text, source=None, polished=None, latency=None: saved.update(
             text=text, polished=polished
         )
     )
@@ -158,5 +161,56 @@ def test_process_audio_texto_vazio_nao_cola(monkeypatch):
     monkeypatch.setattr(WisprApp, "_set_title", lambda self, m: None)
     app = _app()
     app._processor = app._model = app._device = None
+    app._model_lock = threading.Lock()
     app._process_audio(object())
     assert chamado["paste"] == 0  # vazio/silêncio → não cola nada
+
+
+# --- telemetria de latência (F0) ---
+
+
+def test_process_audio_captura_latency(monkeypatch):
+    """Relógio fake incremental → cada estágio mede exatamente 1 "tick"."""
+    from wisprflow import app as appmod
+
+    monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: "oi")
+    monkeypatch.setattr(appmod.dictionary, "load", lambda: [])
+    monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": False})
+    monkeypatch.setattr(appmod, "paste_text", lambda t: None)
+    monkeypatch.setattr(WisprApp, "_set_title", lambda self, m: None)
+    ticks = itertools.count()  # perf_counter fake: 0.0, 1.0, 2.0, ...
+    monkeypatch.setattr(appmod.time, "perf_counter", lambda: float(next(ticks)))
+    saved = {}
+    app = _app()
+    app._processor = app._model = app._device = None
+    app._model_lock = threading.Lock()
+    app._collector = types.SimpleNamespace(
+        save=lambda audio, text, source=None, polished=None, latency=None: saved.update(
+            latency=latency
+        )
+    )
+    app._process_audio(object(), t_release=-1.0)
+
+    lat = saved["latency"]
+    # t0=0 → queue = 0-(-1) = 1; transcribe = 1-0 = 1; paste = 3-2 = 1; total = 3-(-1) = 4
+    assert lat == {"queue": 1.0, "transcribe": 1.0, "paste": 1.0, "total": 4.0}
+    assert "polish" not in lat  # polish desligado → estágio ausente
+    assert "audio_s" not in lat  # object() não tem len → campo pulado
+
+
+def test_maybe_polish_preenche_lat_e_provider(monkeypatch):
+    monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": True})
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
+    monkeypatch.setattr(polish, "polish", lambda text, **k: "P")
+    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
+    lat = {}
+    assert _app()._maybe_polish("cru", lat=lat) == ("P", "P")
+    assert lat["polish_provider"] == "openrouter"
+    assert isinstance(lat["polish"], float)
+
+
+def test_maybe_polish_off_nao_toca_lat(monkeypatch):
+    monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": False})
+    lat = {}
+    _app()._maybe_polish("oi", lat=lat)
+    assert lat == {}  # sem LLM chamado → telemetria intocada

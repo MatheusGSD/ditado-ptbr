@@ -27,6 +27,7 @@ class DataCollector:
         ground_truth: str | None = None,  # apenas em read_aloud
         wer: float | None = None,
         polished: str | None = None,  # saída do polimento por LLM (flywheel)
+        latency: dict | None = None,  # medição por estágio do ditado (ver app._process_audio)
         sample_rate: int = config.SAMPLE_RATE,
     ) -> str:
         """Salva par (áudio, texto) e retorna o ID do registro."""
@@ -50,6 +51,10 @@ class DataCollector:
         # ground_truth (não-verificado por humano), só captura — ver training/selection.py.
         if polished is not None:
             meta["polished"] = polished
+        # Latência por estágio (segundos): total/queue/transcribe/polish/paste/audio_s.
+        # Telemetria do ditado — leitores do JSONL usam .get(), campo opcional é seguro.
+        if latency is not None:
+            meta["latency"] = dict(latency)
 
         with open(self.metadata_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(meta, ensure_ascii=False) + "\n")

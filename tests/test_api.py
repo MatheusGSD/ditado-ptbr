@@ -13,7 +13,7 @@ import json
 import pytest
 
 from wisprflow import config, settings
-from wisprflow.ui.api import Api
+from wisprflow.ui.api import Api, _percentile
 
 
 @pytest.fixture
@@ -62,6 +62,136 @@ def test_list_history_mapeia_e_ordena(api, tmp_path):
     assert hist[0]["texto"] == "segundo"
     assert hist[0]["ts"] == 200.0
     assert hist[0]["audio"] is True
+
+
+def test_poll_command_close_destroi_a_janela(api, tmp_path, monkeypatch):
+    """ "Sair" da bandeja → write_window_close → a janela se destrói no poll."""
+    monkeypatch.setattr(settings, "WINDOW_CMD", tmp_path / "window_cmd.json")
+
+    class _FakeWindow:
+        def __init__(self):
+            self.destroyed = False
+
+        def destroy(self):
+            self.destroyed = True
+
+    w = _FakeWindow()
+    api.set_window(w)
+    assert api.poll_command() == {}  # sem comando pendente
+    settings.write_window_close()
+    assert api.poll_command() == {}
+    assert w.destroyed is True
+    # comando já consumido: não destrói de novo
+    w.destroyed = False
+    assert api.poll_command() == {}
+    assert w.destroyed is False
+
+
+def test_poll_command_close_preexistente_ignorado(tmp_path, monkeypatch):
+    """Close deixado para trás não mata uma janela recém-aberta (baseline de ts)."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "METADATA_FILE", tmp_path / "metadata.jsonl")
+    monkeypatch.setattr(settings, "WINDOW_CMD", tmp_path / "window_cmd.json")
+    settings.write_window_close()  # ANTES da janela existir
+
+    class _FakeWindow:
+        destroyed = False
+
+        def destroy(self):
+            self.destroyed = True
+
+    fresh = Api()  # baseline = ts do comando pendente
+    w = _FakeWindow()
+    fresh.set_window(w)
+    assert fresh.poll_command() == {}
+    assert w.destroyed is False
+
+
+def test_list_history_expoe_lat_total(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {"id": "1", "transcription": "sem telemetria", "source": "free", "timestamp": 1.0},
+            {
+                "id": "2",
+                "transcription": "com telemetria",
+                "source": "free",
+                "timestamp": 2.0,
+                "latency": {"total": 2.1, "transcribe": 1.5},
+            },
+        ],
+    )
+    hist = api.list_history()
+    assert hist[0]["lat_total"] == 2.1
+    assert hist[1]["lat_total"] is None  # entrada antiga → tolerada
+
+
+# --- telemetria de latência (F0) ---
+
+
+def test_percentile():
+    assert _percentile([], 50) is None
+    assert _percentile([3.0], 95) == 3.0
+    assert _percentile([1.0, 2.0, 3.0], 50) == 2.0
+    assert _percentile([1.0, 2.0], 50) == 1.5  # interpolação linear
+
+
+def test_latency_stats_vazio(api):
+    assert api.latency_stats() == {"count": 0}
+
+
+def test_latency_stats_agrega_p50_p95(api, tmp_path):
+    # 21 valores 1.0..21.0 → P50 = 11.0, P95 = 20.0 (posições exatas, sem interpolação)
+    entries = [
+        {
+            "id": str(i),
+            "transcription": "x",
+            "source": "free",
+            "timestamp": float(i),
+            "latency": {"total": float(i), "transcribe": float(i) / 2},
+        }
+        for i in range(1, 22)
+    ]
+    entries.append({"id": "999", "transcription": "sem latency", "source": "free"})
+    _seed(tmp_path, entries)
+    st = api.latency_stats()
+    assert st["count"] == 21  # a entrada sem latency não conta
+    assert st["total"] == {"p50": 11.0, "p95": 20.0}
+    assert st["transcribe"] == {"p50": 5.5, "p95": 10.0}
+    assert st["polish"] is None  # nenhum entry tem polish
+    assert st["polish_providers"] == {}
+
+
+def test_latency_stats_split_por_provedor(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "transcription": "x",
+                "source": "free",
+                "latency": {"total": 3.0, "polish": 1.0, "polish_provider": "openrouter"},
+            },
+            {
+                "id": "2",
+                "transcription": "x",
+                "source": "free",
+                "latency": {"total": 5.0, "polish": 3.0, "polish_provider": "openrouter"},
+            },
+            {
+                "id": "3",
+                "transcription": "x",
+                "source": "free",
+                "latency": {"total": 2.0},  # sem polish
+            },
+        ],
+    )
+    st = api.latency_stats()
+    assert st["count"] == 3
+    assert st["polish"] == {"p50": 2.0, "p95": 2.9}
+    prov = st["polish_providers"]["openrouter"]
+    assert prov["count"] == 2
+    assert prov["p50"] == 2.0
 
 
 def test_list_history_prefere_ground_truth(api, tmp_path):

@@ -72,13 +72,16 @@ src/wisprflow/
 ├─ polish.py        # LLM cleanup via OpenAI-compat HTTP (OpenRouter OR local server, stdlib urllib)
 ├─ polish_local.py  # "embedded" provider: HF causal LM in-process via transformers (like Whisper)
 ├─ dictionary.py    # personal dictionary: pure apply_replacements()/vocabulary_terms() + load/save (dictionary.json)
+├─ partials.py      # live preview (F1): pure build_window()/tail() for partial transcripts while recording
+├─ vad.py           # hands-free VAD (F3): pure Chunker/SegmentAssembler + lazy SileroVad wrapper (silero-vad, CPU)
 ├─ autostart.py     # OS autostart (schtasks / launchd / XDG)
 ├─ launcher.py      # clickable shortcut to open the app per OS (Windows .lnk run-as-admin)
 ├─ platform/        # OS integration (detected via sys.platform; never imports stdlib `platform`)
 │  ├─ hotkey.py     # HotkeyListener (pynput) — push-to-talk
 │  ├─ clipboard.py  # paste_text() — clipboard + Ctrl/Cmd+V via pynput
 │  ├─ terminal.py   # open_terminal() — new terminal window per OS
-│  ├─ indicator.py  # RecordingIndicator — Tk "● ouvindo" overlay (own thread, best-effort)
+│  ├─ widget.py     # OrbWidget — floating always-visible orb (state colors, RMS pulse, drag; click = hands-free). Win32 WS_EX_NOACTIVATE so clicks don't steal focus
+│  ├─ indicator.py  # RecordingIndicator — Tk "● ouvindo" overlay (fallback when orb_enabled=False)
 │  └─ logfile.py    # setup_logging() — redirect stdout/stderr when frozen
 └─ training/
    ├─ data_collector.py   # DataCollector → dataset/metadata.jsonl + dataset/audio/*.wav
@@ -127,9 +130,12 @@ Dicionário screen.
 | Thread | Role |
 |---|---|
 | Main | `pystray` message loop (blocks) |
-| pynput Listener | Fires `_start_recording` / `_stop_recording` |
-| sounddevice | Runs only during recording; appends frames |
-| `TranscriptionWorker` (daemon) | Drains `queue.Queue` → transcribe → paste → save |
+| pynput Listener | Fires `_start_recording` / `_stop_recording` (no-op during hands-free) |
+| sounddevice | Runs during PTT recording or hands-free session; PTT appends frames, hands-free feeds a chunk queue (blocksize=512, accumulate=False) |
+| `TranscriptionWorker` (daemon) | Drains `queue.Queue` of `(audio, t_release)` → transcribe → polish → dictionary → paste → save (with per-stage `latency` telemetry) |
+| `PartialsLoop` (daemon, per PTT recording) | Live preview: transcribes the ≤28 s buffer tail every ~1.5 s under `_model_lock` (skip-if-busy); display-only |
+| `VadLoop` (daemon, per hands-free session) | 512-sample chunks → Silero prob → `SegmentAssembler` → speech segments into the same work queue |
+| `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles hands-free (Tk-thread callbacks only spawn/flag) |
 
 Text injection: `platform.clipboard.paste_text()` saves the clipboard, copies, sends
 Ctrl+V (Cmd+V on macOS) via pynput, restores. Tray icons are in-memory PIL images. Tray
