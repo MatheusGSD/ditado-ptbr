@@ -33,6 +33,10 @@ def test_match_full_as_formas_de_undo():
     # Whisper trunca fala curta ("apaga isso" rápido → "Apaga.") — variantes curtas casam
     assert match_full_command("Apaga.") == "undo"
     assert match_full_command("apagar") == "undo"
+    # ...e conjuga ("Apague isso." foi o que apareceu no metadata.jsonl do uso real)
+    assert match_full_command("Apague isso.") == "undo"
+    assert match_full_command("Apague.") == "undo"
+    assert match_full_command("Desfaça!") == "undo"
 
 
 def test_match_full_nao_casa_frases_maiores_nem_variacoes():

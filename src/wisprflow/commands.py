@@ -19,14 +19,19 @@ import re
 
 # Comandos de ditado-inteiro → ação. Conjunto FIXO no v1 (sem UI de edição).
 # A ação é um nome simbólico; quem executa é o app (ver app._process_audio).
-# "apaga"/"apagar" sozinhos entram porque o Whisper trunca fala curta ("apaga
-# isso" dito rápido vira "Apaga.") — como ditado-INTEIRO o falso-positivo é raro.
+# A lista cobre o que o Whisper REALMENTE produz (visto no metadata.jsonl):
+# conjugações ("Apague isso.") e truncamento de fala curta ("apaga isso" rápido
+# vira "Apaga.") — como ditado-INTEIRO o falso-positivo é raro.
 FULL_COMMANDS = {
     "apaga isso": "undo",
     "apagar isso": "undo",
+    "apague isso": "undo",
     "apaga": "undo",
     "apagar": "undo",
+    "apague": "undo",
     "desfazer": "undo",
+    "desfaz": "undo",
+    "desfaça": "undo",
 }
 
 # Comandos de ditado-inteiro → TEXTO colado (sem polish/dicionário). "parágrafo"
