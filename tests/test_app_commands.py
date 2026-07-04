@@ -88,6 +88,21 @@ def test_precedencia_comando_vence_snippet(monkeypatch):
     assert pasted == {}
 
 
+def test_paragrafo_sozinho_cola_quebra_sem_polish(monkeypatch):
+    """Gesto natural: dizer só "Parágrafo." → cola \\n\\n direto (sem polish/dicionário)."""
+    from wisprflow import app as appmod
+
+    saved, pasted = {}, {}
+    app = _wire(monkeypatch, appmod, transcribed="Parágrafo.", saved=saved, pasted=pasted)
+    monkeypatch.setattr(
+        WisprApp, "_maybe_polish", lambda *a, **k: pytest.fail("comando de texto pula o polish")
+    )
+    monkeypatch.setattr(snippets, "load", lambda: [])
+    app._process_audio(object())
+    assert pasted["t"] == "\n\n"
+    assert saved["text"] == "Parágrafo."  # par cru preservado
+
+
 def test_inline_no_fluxo_normal(monkeypatch):
     from wisprflow import app as appmod
 

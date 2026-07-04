@@ -26,10 +26,13 @@ def test_normalize_vazio_e_none():
 # ---------------------------------------------------------- match_full_command
 
 
-def test_match_full_as_tres_formas():
+def test_match_full_as_formas_de_undo():
     assert match_full_command("Apaga isso.") == "undo"
     assert match_full_command("  APAGAR ISSO! ") == "undo"
     assert match_full_command("Desfazer") == "undo"
+    # Whisper trunca fala curta ("apaga isso" rápido → "Apaga.") — variantes curtas casam
+    assert match_full_command("Apaga.") == "undo"
+    assert match_full_command("apagar") == "undo"
 
 
 def test_match_full_nao_casa_frases_maiores_nem_variacoes():
@@ -37,6 +40,18 @@ def test_match_full_nao_casa_frases_maiores_nem_variacoes():
     assert match_full_command("apaga issos") is None
     assert match_full_command("") is None
     assert match_full_command("bom dia") is None
+
+
+def test_match_full_text_paragrafo_sozinho():
+    from wisprflow.commands import match_full_text
+
+    assert match_full_text("Parágrafo.") == "\n\n"
+    assert match_full_text("paragrafo") == "\n\n"  # sem acento
+    assert match_full_text("Novo parágrafo.") == "\n\n"
+    assert match_full_text("nova linha") == "\n"
+    # "parágrafo" no MEIO da frase é palavra comum — não é comando de texto
+    assert match_full_text("neste parágrafo eu explico") is None
+    assert match_full_text("") is None
 
 
 # ----------------------------------------------------------------- apply_inline

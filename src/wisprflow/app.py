@@ -351,12 +351,14 @@ class WisprApp:
                 print(f"[comando] desfazer falhou: {exc}", flush=True)
             return
 
-        # 2) Snippet: ditado inteiro == gatilho → cola o texto-modelo verbatim.
-        snippet_text = None
-        try:
-            snippet_text = snippets.match(text, snippets.load())  # fresco, como o dicionário
-        except Exception as exc:  # snippets nunca travam o ditado
-            print(f"[snippets] match falhou ({exc}); seguindo como ditado normal", flush=True)
+        # 2) Comando de texto ("Parágrafo." sozinho → \n\n) ou snippet (ditado
+        #    inteiro == gatilho) → cola o texto pronto verbatim.
+        snippet_text = commands.match_full_text(text)
+        if snippet_text is None:
+            try:
+                snippet_text = snippets.match(text, snippets.load())  # fresco, como o dicionário
+            except Exception as exc:  # snippets nunca travam o ditado
+                print(f"[snippets] match falhou ({exc}); seguindo como ditado normal", flush=True)
         if snippet_text is not None:
             final, polished = snippet_text, None  # autoral: sem polish, sem dicionário
         else:
