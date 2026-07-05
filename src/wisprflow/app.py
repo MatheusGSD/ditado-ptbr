@@ -283,9 +283,7 @@ class WisprApp:
                 settings.write_status("erro", str(exc))
             finally:
                 # O orb volta ao estado real IMEDIATAMENTE — ficar âmbar por 3 s com
-                # o texto já colado lia como "delay estranho". O sleep existe só para
-                # o título "ok: …" da bandeja ficar legível, e só com a fila vazia
-                # (com backlog do mãos-livres ele taxava cada segmento em 3 s).
+                # o texto já colado lia como "delay estranho".
                 self._indicator.set_state(
                     resolve_state(
                         recording=self._recording,
@@ -294,10 +292,11 @@ class WisprApp:
                         busy=not self._work_queue.empty(),
                     )
                 )
+                # O título "ok: …" fica legível por 3 s via Timer — o worker NUNCA
+                # dorme (um sleep aqui fazia o PRÓXIMO ditado esperar até 3 s na
+                # fila; a telemetria F0 flagrou queue de 2,8 s em ditados seguidos).
                 if self._work_queue.empty():
-                    time.sleep(3)
-                    if self._work_queue.empty():
-                        self._refresh_idle_state()
+                    threading.Timer(3.0, self._idle_reset_after_grace).start()
             self._work_queue.task_done()
 
     def _process_audio(self, audio, t_release: float | None = None) -> None:
@@ -577,6 +576,11 @@ class WisprApp:
             settings.save_settings({"orb_x": int(x), "orb_y": int(y)})
         except Exception as exc:
             print(f"[orb] não persistiu a posição: {exc}", flush=True)
+
+    def _idle_reset_after_grace(self) -> None:
+        """Timer do título "ok: …": reconcilia se o app seguir ocioso (idempotente)."""
+        if self._work_queue.empty():
+            self._refresh_idle_state()
 
     def _refresh_idle_state(self) -> None:
         """Reconcilia título/status/orb quando um trabalho termina."""
