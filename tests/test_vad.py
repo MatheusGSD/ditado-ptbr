@@ -8,7 +8,7 @@ convenção do repo (nada de modelo/áudio/GUI).
 import numpy as np
 
 from wisprflow import config
-from wisprflow.vad import CHUNK, Chunker, SegmentAssembler, level_from_rms
+from wisprflow.vad import CHUNK, Chunker, SegmentAssembler, level_from_rms, paste_separator
 
 SR = config.SAMPLE_RATE
 CHUNK_MS = CHUNK / SR * 1000.0  # 32 ms
@@ -168,6 +168,28 @@ def test_assembler_snapshot_e_copia_e_zera_apos_fechar():
     assert len(asm.snapshot()) == 11
     _feed_n(asm, asm._silence_chunks, prob=0.1)  # fecha o segmento
     assert asm.snapshot() == []
+
+
+# ------------------------------------------------------------ paste_separator
+
+
+def test_paste_separator_gruda_vira_espaco():
+    assert paste_separator("esperava.", "O deploy") == " "
+
+
+def test_paste_separator_primeiro_segmento_sem_espaco():
+    assert paste_separator(None, "Primeiro.") == ""
+    assert paste_separator("", "Primeiro.") == ""
+
+
+def test_paste_separator_anterior_termina_em_quebra_ou_espaco():
+    assert paste_separator("resumo\n\n", "A reunião") == ""  # "novo parágrafo" no fim
+    assert paste_separator("resumo ", "A reunião") == ""
+
+
+def test_paste_separator_proximo_comeca_com_quebra():
+    assert paste_separator("esperava.", "\n\n") == ""  # "Parágrafo." dito sozinho
+    assert paste_separator("esperava.", "") == ""
 
 
 # ------------------------------------------------------------ level_from_rms

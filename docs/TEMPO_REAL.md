@@ -154,6 +154,11 @@ delimita cada fala e cada segmento entra no pipeline existente
   push-to-talk e mãos-livres são mutuamente exclusivos por guardas explícitas.
 - O gesto do toggle (decisão em aberto nº 4): resolvida — **clique no orb** + item da
   bandeja (nada de duplo-toque de combo).
+- Follow-up (jul/2026): ✅ smart spacing entre segmentos — achado do 1º teste real:
+  colagens consecutivas da sessão grudavam ("esperava.O deploy"). O item da fila
+  carrega a origem (`handsfree`) e a colagem prefixa espaço via `vad.paste_separator`
+  (puro: sem espaço no 1º segmento da sessão, após quebra/espaço, ou antes de "\n\n");
+  o par cru/polished salvo fica sem o prefixo (flywheel limpo).
 - Follow-up (jul/2026): ✅ parciais ao vivo DENTRO do mãos-livres — o mesmo
   `_partials_loop` do PTT, parametrizado pela fonte de frames (`Recorder.snapshot`
   no PTT, `SegmentAssembler.snapshot` no mãos-livres = só a fala em andamento);

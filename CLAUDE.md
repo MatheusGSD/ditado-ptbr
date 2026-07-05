@@ -147,7 +147,7 @@ dictation. Both read fresh per dictation (window edits apply live); UI = Snippet
 | Main | `pystray` message loop (blocks) |
 | pynput Listener | Fires `_start_recording` / `_stop_recording` (no-op during hands-free) |
 | sounddevice | Runs during PTT recording or hands-free session; PTT appends frames, hands-free feeds a chunk queue (blocksize=512, accumulate=False) |
-| `TranscriptionWorker` (daemon) | Drains `queue.Queue` of `(audio, t_release)` → transcribe → polish → dictionary → paste → save (with per-stage `latency` telemetry) |
+| `TranscriptionWorker` (daemon) | Drains `queue.Queue` of `(audio, t_release, handsfree)` → transcribe → polish → dictionary → paste → save (with per-stage `latency` telemetry). Hands-free items get smart spacing on paste (`vad.paste_separator`): consecutive segments would otherwise glue ("esperava.O deploy"); only the pasted text gets the prefix, the saved raw/polished pair stays clean |
 | `PartialsLoop` (daemon, per PTT recording or hands-free session) | Live preview: transcribes the ≤28 s buffer tail every ~1.5 s under `_model_lock` (skip-if-busy); display-only. Frame source is a callable: `Recorder.snapshot` (PTT) or `SegmentAssembler.snapshot` (hands-free = in-progress speech only) |
 | `VadLoop` (daemon, per hands-free session) | 512-sample chunks → Silero prob → `SegmentAssembler` → speech segments into the same work queue |
 | `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles hands-free (Tk-thread callbacks only spawn/flag) |

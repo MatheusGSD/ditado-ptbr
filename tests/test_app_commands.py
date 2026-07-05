@@ -146,6 +146,37 @@ def test_falha_no_snippets_load_nao_derruba_o_ditado(monkeypatch):
     assert pasted["t"] == "um ditado comum"  # segue como ditado normal
 
 
+def test_maos_livres_smart_spacing_entre_segmentos(monkeypatch):
+    """Segmentos consecutivos da sessão ganham espaço na COLAGEM; o cru salvo não.
+
+    Sequência real do bug: "esperava." + "O deploy…" colava "esperava.O deploy".
+    O comando "Parágrafo." (→ "\\n\\n") não ganha espaço, e o segmento seguinte a
+    ele também não (a quebra já separa).
+    """
+    from wisprflow import app as appmod
+
+    textos = iter(["Primeiro segmento.", "Segundo segmento.", "Parágrafo.", "Terceiro."])
+    monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: next(textos))
+    monkeypatch.setattr(WisprApp, "_set_title", lambda self, m: None)
+    app = _app()
+    saved, pasted_all = {}, []
+
+    def _save(audio, text, source=None, polished=None, latency=None):
+        saved.update(text=text)
+
+    app._collector = types.SimpleNamespace(save=_save)
+    monkeypatch.setattr(appmod, "paste_text", lambda t: pasted_all.append(t))
+    monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": False})
+    monkeypatch.setattr(snippets, "load", lambda: [])
+    monkeypatch.setattr(appmod.dictionary, "load", lambda: [])
+    app._handsfree_tail = None  # sessão recém-iniciada
+
+    for _ in range(4):
+        app._process_audio(object(), handsfree=True)
+    assert pasted_all == ["Primeiro segmento.", " Segundo segmento.", "\n\n", "Terceiro."]
+    assert saved["text"] == "Terceiro."  # par cru do flywheel sem o espaço da colagem
+
+
 def test_falha_no_send_undo_nao_derruba_o_worker(monkeypatch):
     from wisprflow import app as appmod
 

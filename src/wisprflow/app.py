@@ -165,6 +165,9 @@ class WisprApp:
         self._vad_stop: threading.Event | None = None
         self._vad = vad.SileroVad()  # lazy: só carrega na 1ª sessão
         self._handsfree_lock = threading.Lock()  # duplo-clique não alterna 2x
+        # Fim da última colagem da sessão mãos-livres (smart spacing entre
+        # segmentos). Só o worker lê/escreve; resetado a cada sessão nova.
+        self._handsfree_tail: str | None = None
         # Preferências do usuário (atalho/dispositivo) — fonte de verdade
         # compartilhada com a janela de Configurações.
         self._settings = settings.load_settings()
@@ -264,7 +267,7 @@ class WisprApp:
 
     def _worker_loop(self) -> None:
         while True:
-            audio, t_release = self._work_queue.get()
+            audio, t_release, handsfree = self._work_queue.get()
             # Cada item republica seu próprio estado (não herda o "polindo" do anterior
             # durante backlog) → a sidebar reflete o item em processamento.
             settings.write_status("transcrevendo")
@@ -277,7 +280,7 @@ class WisprApp:
                 )
             )
             try:
-                self._process_audio(audio, t_release)
+                self._process_audio(audio, t_release, handsfree=handsfree)
             except Exception as exc:
                 self._set_title(f"erro: {exc}")
                 settings.write_status("erro", str(exc))
@@ -299,7 +302,9 @@ class WisprApp:
                     threading.Timer(3.0, self._idle_reset_after_grace).start()
             self._work_queue.task_done()
 
-    def _process_audio(self, audio, t_release: float | None = None) -> None:
+    def _process_audio(
+        self, audio, t_release: float | None = None, *, handsfree: bool = False
+    ) -> None:
         """Transcreve um item e executa o pipeline do ditado (levanta em falha real).
 
         Ordem com short-circuits (precedência: comando > snippet > ditado normal):
@@ -375,6 +380,12 @@ class WisprApp:
             except Exception as exc:
                 print(f"[comando] inline falhou ({exc}); colando sem aplicar", flush=True)
         t_paste = time.perf_counter()
+        if handsfree:
+            # Smart spacing: sem isto, segmentos consecutivos da sessão grudam na
+            # colagem ("esperava.O deploy"). Só o texto COLADO ganha o prefixo — o
+            # par cru/polished salvo fica intacto (flywheel limpo).
+            final = vad.paste_separator(self._handsfree_tail, final) + final
+            self._handsfree_tail = final
         paste_text(final)
         done = time.perf_counter()
         lat["paste"] = done - t_paste
@@ -563,7 +574,7 @@ class WisprApp:
         if audio is not None:
             settings.write_status("transcrevendo")
             self._indicator.set_state("processing")
-            self._work_queue.put((audio, t_release))
+            self._work_queue.put((audio, t_release, False))
         else:
             self._indicator.set_state("idle")
             self._set_title("aguardando")
@@ -662,6 +673,10 @@ class WisprApp:
             return
         self._vad_stop = stop
         self._handsfree = True
+        # Sessão nova começa sem continuidade de colagem (o 1º segmento não ganha
+        # espaço; segmentos atrasados da sessão ANTERIOR ainda usam o tail antigo,
+        # o que é o encadeamento correto para eles).
+        self._handsfree_tail = None
         threading.Thread(
             target=self._vad_loop, args=(chunk_queue, stop, assembler), daemon=True, name="VadLoop"
         ).start()
@@ -751,7 +766,7 @@ class WisprApp:
     def _enqueue_segment(self, audio) -> None:
         settings.write_status("transcrevendo")
         self._indicator.set_state("processing")
-        self._work_queue.put((audio, time.perf_counter()))
+        self._work_queue.put((audio, time.perf_counter(), True))
 
     def _abort_handsfree(self, detail: str) -> None:
         """Encerra a sessão por erro do VAD (chamado de dentro do VadLoop)."""

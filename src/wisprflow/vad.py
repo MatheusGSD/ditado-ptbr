@@ -197,6 +197,22 @@ class SileroVad:
             self._model.reset_states()
 
 
+def paste_separator(prev_tail: str | None, nxt: str) -> str:
+    """Separador entre colagens consecutivas da sessão mãos-livres (smart spacing).
+
+    O Whisper não emite espaço à direita, então dois segmentos colados em sequência
+    grudariam ("esperava.O deploy"). Regra: espaço simples, EXCETO quando não houve
+    colagem anterior na sessão (``prev_tail`` vazio/None), quando a anterior já
+    termina em espaço/quebra (ex.: "novo parágrafo" no fim do segmento) ou quando a
+    próxima já começa com espaço/quebra (ex.: "Parágrafo." dito sozinho → "\\n\\n").
+    """
+    if not prev_tail or prev_tail[-1].isspace():
+        return ""
+    if not nxt or nxt[0].isspace():
+        return ""
+    return " "
+
+
 def level_from_rms(rms: float, knee: float = 0.12) -> float:
     """Mapeia o RMS do microfone para o nível 0..1 do orb (saturação suave).
 
