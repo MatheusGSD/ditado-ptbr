@@ -147,15 +147,19 @@ delimita cada fala e cada segmento entra no pipeline existente
 - **Widget orb** (`platform/widget.py`, design do `DESIGN.md` do Space
   `hf-realtime-voice` — "a cor pertence só à voz"): cinza=parado, verde=sessão
   aguardando fala, ciano=ouvindo (pulsa pelo **RMS real** do mic), âmbar=processando,
-  vermelho=erro; a prévia parcial (F1, só no PTT) vira balão acima do orb. No Windows
+  vermelho=erro; a prévia parcial (F1, no PTT e no mãos-livres) vira balão acima do orb. No Windows
   o toplevel recebe `WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW` (clique não rouba o foco da
   janela onde o texto será colado). `orb_enabled=False` volta ao overlay "● ouvindo".
 - A sessão **nunca persiste ligada** (colar sozinho fora de sessão é o pior bug);
   push-to-talk e mãos-livres são mutuamente exclusivos por guardas explícitas.
 - O gesto do toggle (decisão em aberto nº 4): resolvida — **clique no orb** + item da
   bandeja (nada de duplo-toque de combo).
-- Follow-up documentado: parciais ao vivo DENTRO do mãos-livres (hoje o buffer é
-  por-segmento e as finais já disputam o `_model_lock`).
+- Follow-up (jul/2026): ✅ parciais ao vivo DENTRO do mãos-livres — o mesmo
+  `_partials_loop` do PTT, parametrizado pela fonte de frames (`Recorder.snapshot`
+  no PTT, `SegmentAssembler.snapshot` no mãos-livres = só a fala em andamento);
+  mesmo setting `live_preview`, mesmo skip-if-busy no `_model_lock`. O balão limpa
+  quando o segmento fecha, com recheque da fonte pós-inferência para o tick
+  atrasado não ressuscitar texto velho.
 
 ## O que deliberadamente NÃO entra
 

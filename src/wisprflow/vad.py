@@ -104,6 +104,17 @@ class SegmentAssembler:
         """True entre o "start" e o fechamento do segmento (inclui o rabo de silêncio)."""
         return self._active
 
+    def snapshot(self) -> list[np.ndarray]:
+        """Cópia rasa dos chunks da fala em andamento — fonte da prévia ao vivo.
+
+        Vazio quando não há segmento ativo. Seguro para ler de outra thread sob o
+        GIL: o VadLoop só faz ``append`` na lista e ``list()`` copia atomicamente
+        (mesmo contrato do ``Recorder.snapshot`` usado pela prévia do push-to-talk).
+        """
+        if not self._active:
+            return []
+        return list(self._segment)
+
     def feed(self, chunk: np.ndarray, prob: float) -> tuple[str, np.ndarray | None]:
         chunk = np.asarray(chunk, dtype=np.float32).reshape(-1)
         if not self._active:

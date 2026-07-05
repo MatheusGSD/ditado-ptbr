@@ -142,6 +142,34 @@ def test_assembler_reset():
     assert asm.flush() is None
 
 
+def test_assembler_snapshot_vazio_sem_fala_ativa():
+    asm = SegmentAssembler()
+    assert asm.snapshot() == []
+    asm.feed(_chunk(), 0.1)  # silêncio (vai pro ring, não pro segmento)
+    assert asm.snapshot() == []
+
+
+def test_assembler_snapshot_da_fala_em_andamento():
+    asm = SegmentAssembler()
+    _feed_n(asm, 3, prob=0.1)  # pré-rolo no ring
+    asm.feed(_chunk(), 0.9)  # start
+    _feed_n(asm, 5, prob=0.9)
+    snap = asm.snapshot()
+    assert len(snap) == 3 + 1 + 5  # pré-rolo + start + fala
+    assert all(len(c) == CHUNK for c in snap)
+
+
+def test_assembler_snapshot_e_copia_e_zera_apos_fechar():
+    asm = SegmentAssembler()
+    asm.feed(_chunk(), 0.9)
+    _feed_n(asm, 10, prob=0.9)
+    snap = asm.snapshot()
+    snap.append(_chunk())  # mutar a cópia não afeta o segmento interno
+    assert len(asm.snapshot()) == 11
+    _feed_n(asm, asm._silence_chunks, prob=0.1)  # fecha o segmento
+    assert asm.snapshot() == []
+
+
 # ------------------------------------------------------------ level_from_rms
 
 

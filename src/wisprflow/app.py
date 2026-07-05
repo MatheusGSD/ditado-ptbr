@@ -533,7 +533,10 @@ class WisprApp:
             stop = threading.Event()
             self._partials_stop = stop
             threading.Thread(
-                target=self._partials_loop, args=(stop,), daemon=True, name="PartialsLoop"
+                target=self._partials_loop,
+                args=(stop, self._recorder.snapshot),
+                daemon=True,
+                name="PartialsLoop",
             ).start()
         settings.write_status("gravando")
         if self._icon:
@@ -662,6 +665,16 @@ class WisprApp:
         threading.Thread(
             target=self._vad_loop, args=(chunk_queue, stop, assembler), daemon=True, name="VadLoop"
         ).start()
+        # Prévia ao vivo também no mãos-livres (follow-up da F3): mesmo loop do PTT,
+        # trocando só a fonte de frames — a fala em andamento do assembler. Mesmo
+        # Event da sessão: parar o mãos-livres encerra os dois loops.
+        if cfg.get("live_preview", True):
+            threading.Thread(
+                target=self._partials_loop,
+                args=(stop, assembler.snapshot),
+                daemon=True,
+                name="PartialsLoop",
+            ).start()
         settings.write_status("maos-livres")
         self._indicator.set_state("ready")
         self._set_title("mãos-livres — clique no widget para parar")
@@ -720,6 +733,7 @@ class WisprApp:
                 self._handle_vad_event(*assembler.feed(chunk, prob))
         tail_audio = assembler.flush()
         self._speech_active = False
+        self._indicator.set_text("")  # sessão acabou: some com a prévia pendente
         if tail_audio is not None:
             self._enqueue_segment(tail_audio)
         self._refresh_idle_state()
@@ -731,6 +745,7 @@ class WisprApp:
             settings.write_status("gravando")
         elif event == "segment":
             self._speech_active = False
+            self._indicator.set_text("")  # a prévia sai de cena; a colagem final assume
             self._enqueue_segment(audio)
 
     def _enqueue_segment(self, audio) -> None:
@@ -753,8 +768,14 @@ class WisprApp:
         time.sleep(3)
         self._refresh_idle_state()
 
-    def _partials_loop(self, stop: threading.Event) -> None:
+    def _partials_loop(self, stop: threading.Event, snapshot) -> None:
         """Prévia ao vivo: transcreve a cauda do buffer a cada tick e mostra no overlay.
+
+        ``snapshot`` é o callable que fornece os frames acumulados — a ÚNICA diferença
+        entre os dois modos: ``Recorder.snapshot`` no push-to-talk (buffer da gravação
+        inteira) e ``SegmentAssembler.snapshot`` no mãos-livres (só a fala em andamento;
+        entre falas vem vazio → o tick vira no-op e o balão fica como está até o
+        segmento fechar, quando ``_handle_vad_event`` o limpa).
 
         Display-only — nunca toca em ``_work_queue`` nem no texto final. Se o modelo
         está ocupado (transcrição final do ditado anterior, ou o tick anterior), pula
@@ -762,7 +783,7 @@ class WisprApp:
         nunca cair no caminho long-form. Sai sozinho ≤ 1 tick após o ``stop``.
         """
         while not stop.wait(1.5):
-            window = partials.build_window(self._recorder.snapshot())
+            window = partials.build_window(snapshot())
             if window is None:
                 continue  # curto/silêncio → não alimenta alucinação do Whisper
             if not self._model_lock.acquire(blocking=False):
@@ -775,7 +796,10 @@ class WisprApp:
             finally:
                 self._model_lock.release()
             if stop.is_set():
-                break  # gravação acabou durante a inferência → não escreve texto velho
+                break  # gravação/sessão acabou durante a inferência → não escreve texto velho
+            if not snapshot():
+                continue  # mãos-livres: o segmento fechou durante a inferência e o
+                # balão já foi limpo — texto velho não volta a aparecer
             if text:
                 self._indicator.set_text(partials.tail(text))
 
