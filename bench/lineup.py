@@ -25,8 +25,34 @@ CANDIDATES = [
     # Nota: o catálogo OpenRouter (jun/2026) NÃO tem Qwen3 pequeno (4b/1.7b); menor denso = qwen3-8b.
     {"provider": "openrouter", "model": "google/gemini-3-flash-preview"},
     {"provider": "openrouter", "model": "google/gemini-3.1-flash-lite"},  # flash-lite mais novo
-    {"provider": "openrouter", "model": "google/gemma-3-4b-it"},
-    {"provider": "openrouter", "model": "qwen/qwen3-8b"},
+    # --- Round 3 (jul/2026): candidatos de INFERÊNCIA RÁPIDA (Groq/Cerebras) p/ cortar a
+    # latência do polish (F0 mediu polish P50 1,41s > transcrição). "extra" = campos extras
+    # do payload OpenRouter (roteamento pinado + reasoning), mesclados pelo eval_polish.
+    {
+        "provider": "openrouter",
+        "model": "openai/gpt-oss-120b",
+        "extra": {
+            "provider": {"order": ["cerebras"], "allow_fallbacks": False},
+            "reasoning": {"effort": "low"},  # não permite desligar; low = ~26 tokens
+        },
+    },
+    {
+        "provider": "openrouter",
+        "model": "meta-llama/llama-3.3-70b-instruct",
+        "extra": {
+            "provider": {"order": ["groq"], "allow_fallbacks": False},
+            "reasoning": {"enabled": False},
+        },
+    },
+    {
+        "provider": "openrouter",
+        "model": "meta-llama/llama-3.1-8b-instruct",
+        "extra": {
+            "provider": {"order": ["groq"], "allow_fallbacks": False},
+            "reasoning": {"enabled": False},
+        },
+    },
+    # --- Aposentados do round 2 (nota 6, lentos): gemma-3-4b-it, qwen3-8b ---
     # --- Gated/pesado (descomente após `huggingface-cli login` + aceitar termos no HF) ---
     # {"provider": "embedded", "model": "google/gemma-4-E2B-it"},
 ]

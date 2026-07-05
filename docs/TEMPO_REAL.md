@@ -1,7 +1,9 @@
 # Proposta: Ditado em tempo real
 
-> Status: **aprovada** (jul/2026) — F0 + F1 + F3 implementadas; F2 condicionada aos
-> números da F0. Decisões: `live_preview` default ON; parcial só no overlay/orb;
+> Status: **aprovada** (jul/2026) — F0 + F1 + F3 implementadas; F2 **parkeada pelo
+> baseline da F0** (jul/2026, 64 ditados reais: nenhuma fala ≥30 s — máx 21,5 s — e
+> transcrição P50 0,72 s; o gargalo medido é o polish na nuvem, P50 1,41 s > a própria
+> transcrição). Decisões: `live_preview` default ON; parcial só no overlay/orb;
 > F3 = widget **orb sempre visível** (clique alterna o mãos-livres; design do Space
 > `hf-realtime-voice` — cor por estado, pulso pelo RMS), colagem **por frase** (VAD).
 > Origem: estudo do pipeline de voz em tempo real da Hugging Face + Cerebras
@@ -104,7 +106,13 @@ texto final, então não há risco de regressão.
 - Risco: contensão de GPU ao emendar ditados (final do anterior + parciais do novo) —
   o lock + skip-if-busy resolve; pior caso o parcial atrasa um tick.
 
-### F2 — LocalAgreement-2: fala longa cola na hora (o paper de verdade)
+### F2 — LocalAgreement-2: fala longa cola na hora (o paper de verdade) — ⏸️ PARKEADA
+
+> Veredito do gate (jul/2026, baseline F0 com 64 ditados): **não entra por ora.**
+> Nenhuma fala real passou de 30 s (máx 21,5 s); a faixa 10–30 s transcreve em
+> P50 1,11 s. O caminho long-form que a F2 aceleraria não é exercitado na prática.
+> Reabrir se o uso mudar (ditados longos frequentes no metadata.jsonl). O gargalo
+> real medido é o **polish** (P50 1,41 s, maior que a transcrição) — atacado à parte.
 
 Hoje a fala >30 s decodifica **tudo** depois de soltar a tecla (caminho long-form
 sequencial). Com a política do paper, os parciais da F1 deixam de ser descartáveis:

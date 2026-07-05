@@ -120,6 +120,36 @@ def _extract_json(text: str) -> dict:
     return json.loads(m.group(0) if m else text)
 
 
+def _polish_cloud_extra(
+    raw: str, model: str, key: str, extra: dict, *, timeout: float = 120
+) -> str:
+    """Como ``polish.polish``, mas mescla campos extras no payload OpenRouter (roteamento
+    pinado em provedor rápido, reasoning) — recurso só do bench; o produto adota depois
+    se o candidato vencer. Mesmo prompt (``build_messages``) e mesma limpeza de saída."""
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": polish.build_messages(raw),
+            "temperature": 0.2,
+            **extra,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        polish.OPENROUTER_ENDPOINT,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "X-Title": "Wisprflow-Bench",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    out = polish.clean_output((data["choices"][0]["message"]["content"] or "").strip())
+    return out or raw
+
+
 # ------------------------------------------------------------------- rodar candidato
 def run_candidate(c: dict, raw: str, key: str) -> dict:
     """Roda o polish de um candidato; mede latência. Erro vira {'error': ...} (não derruba o bench)."""
@@ -142,9 +172,12 @@ def run_candidate(c: dict, raw: str, key: str) -> dict:
         times, out = [], raw
         for _ in range(lineup.LATENCY_RUNS):
             t0 = time.perf_counter()
-            out = polish.polish(
-                raw, model=model, api_key=key, endpoint=polish.OPENROUTER_ENDPOINT, timeout=120
-            )
+            if c.get("extra"):
+                out = _polish_cloud_extra(raw, model, key, c["extra"])
+            else:
+                out = polish.polish(
+                    raw, model=model, api_key=key, endpoint=polish.OPENROUTER_ENDPOINT, timeout=120
+                )
             times.append(time.perf_counter() - t0)
         times.sort()
         return {"output": out, "latency": times[len(times) // 2], "load": None}
@@ -265,8 +298,11 @@ def main(argv=None) -> int:
 
     rows = []
     for c in candidates:
-        print(f"→ {c['provider']}:{c['model']} ...", flush=True)
-        r = {"model": c["model"], "provider": c["provider"], **run_candidate(c, raw, key)}
+        # roteamento pinado (extra.provider.order) entra no nome exibido: "modelo @groq"
+        pinned = (c.get("extra", {}).get("provider") or {}).get("order") or []
+        display = c["model"] + (f" @{pinned[0]}" if pinned else "")
+        print(f"→ {c['provider']}:{display} ...", flush=True)
+        r = {"model": display, "provider": c["provider"], **run_candidate(c, raw, key)}
         if not r.get("error"):
             r["metrics"] = metrics(r["output"], gold, raw)
             r["judge"] = judge(raw, gold, r["output"], key)
