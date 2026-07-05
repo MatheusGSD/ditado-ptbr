@@ -39,6 +39,19 @@ DEFAULTS: dict = {
     "microphone": None,  # None = auto-detectar; senão índice do sounddevice
     "device": "auto",  # "auto" | "cpu" | "xpu" | "cuda" | "mps"
     "autostart": None,  # None = ainda não definido pelo usuário; senão bool
+    # Prévia ao vivo no indicador durante a gravação (parciais display-only;
+    # o texto colado continua vindo da transcrição do áudio completo).
+    "live_preview": True,
+    # Widget "orb" flutuante (sempre visível; clique = modo mãos-livres). False volta
+    # ao overlay antigo "● ouvindo". orb_x/orb_y = posição persistida ao fim do
+    # arraste (None = centro-inferior). Vale ao reiniciar o app.
+    "orb_enabled": True,
+    "orb_x": None,
+    "orb_y": None,
+    # VAD do modo mãos-livres (Silero). Defaults espelham wisprflow.vad.DEFAULT_*.
+    "vad_threshold": 0.5,
+    "vad_min_silence_ms": 700,
+    "vad_min_speech_ms": 250,
     # Polimento por LLM — opcional, default OFF (preserva 100% offline).
     "polish_enabled": False,
     # Provedor: "embedded" (modelo HF no app, como o Whisper) | "local" (servidor
@@ -277,6 +290,20 @@ def write_window_command(screen: str | None) -> None:
     """Pede à janela existente que mostre ``screen`` e venha à frente."""
     try:
         _write_json_atomic(WINDOW_CMD, {"screen": screen or "historico", "ts": time.time()})
+    except OSError:
+        pass
+
+
+def write_window_close() -> None:
+    """Pede à janela existente que FECHE ("Sair" da bandeja encerra o app inteiro).
+
+    Mesmo canal do comando de tela (a janela consome via ``Api.poll_command`` no
+    poll de ~1,2 s). Um comando pré-existente é ignorado por uma janela nova
+    (baseline de ``ts`` no ``Api.__init__``), então o arquivo pode ficar para trás
+    sem matar a próxima janela aberta.
+    """
+    try:
+        _write_json_atomic(WINDOW_CMD, {"action": "close", "ts": time.time()})
     except OSError:
         pass
 

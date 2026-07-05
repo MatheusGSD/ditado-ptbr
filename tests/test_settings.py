@@ -34,6 +34,27 @@ def test_polish_defaults_e_round_trip(tmp_path, monkeypatch):
     assert cfg2["openrouter_api_key"] == "k"
 
 
+def test_orb_e_vad_defaults_e_round_trip(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    cfg = settings.load_settings()
+    assert cfg["orb_enabled"] is True  # widget flutuante ligado por padrão
+    assert cfg["orb_x"] is None and cfg["orb_y"] is None  # posição = centro-inferior
+    assert cfg["vad_threshold"] == 0.5
+    assert cfg["vad_min_silence_ms"] == 700
+    assert cfg["vad_min_speech_ms"] == 250
+    settings.save_settings({"orb_x": 120, "orb_y": 340, "vad_min_silence_ms": 900})
+    cfg2 = settings.load_settings()
+    assert (cfg2["orb_x"], cfg2["orb_y"]) == (120, 340)
+    assert cfg2["vad_min_silence_ms"] == 900
+
+
+def test_live_preview_default_e_round_trip(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    assert settings.load_settings()["live_preview"] is True  # prévia ligada por padrão
+    settings.save_settings({"live_preview": False})
+    assert settings.load_settings()["live_preview"] is False
+
+
 def test_save_load_round_trip(tmp_path, monkeypatch):
     _redirect(tmp_path, monkeypatch)
     settings.save_settings({"hotkey": "f9", "device": "cpu"})
@@ -104,6 +125,10 @@ def test_window_lock_e_comando(tmp_path, monkeypatch):
     assert settings.window_is_open() is False
     settings.write_window_command("config")
     assert settings.read_window_command()["screen"] == "config"
+    settings.write_window_close()
+    cmd = settings.read_window_command()
+    assert cmd["action"] == "close"
+    assert cmd["ts"] > 0
 
 
 def test_window_is_open_pid_morto(tmp_path, monkeypatch):

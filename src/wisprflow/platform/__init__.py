@@ -8,11 +8,12 @@ não há conflito de nomes).
 
 import sys
 
-from .clipboard import paste_text
+from .clipboard import paste_text, send_undo
 from .hotkey import HotkeyListener
 from .indicator import RecordingIndicator
 from .logfile import setup_logging
 from .terminal import open_terminal
+from .widget import IndicatorAdapter, OrbWidget
 
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MACOS = sys.platform == "darwin"
@@ -23,8 +24,11 @@ __all__ = [
     "IS_MACOS",
     "IS_LINUX",
     "paste_text",
+    "send_undo",
     "HotkeyListener",
     "RecordingIndicator",
+    "OrbWidget",
+    "IndicatorAdapter",
     "open_terminal",
     "setup_logging",
 ]

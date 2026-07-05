@@ -84,6 +84,21 @@
   get/save_dictionary (valida server-side) + tela **Dicionário** na janela (`ui/web/index.html`,
   nav ligado, lista editável). A rota de **viés na ASR** (`prompt_ids`) seguiu **rejeitada**. Testes:
   `tests/test_dictionary.py` (lógica pura) + cobertura em `test_polish*`/`test_app_polish`/`test_api`.
+- **Goal "ditado tempo-real" (F0+F1+F3)** — ver `docs/TEMPO_REAL.md`: telemetria de
+  latência por estágio (P50/P95 no Histórico), prévia ao vivo (parciais no balão do
+  push-to-talk) e **widget orb + modo mãos-livres** (clique no orb → Silero VAD segmenta
+  cada frase → mesmo pipeline; orb com design do Space hf-realtime-voice, pulso pelo RMS,
+  WS_EX_NOACTIVATE p/ não roubar foco). F2 (LocalAgreement p/ fala longa) fica gateada
+  pelos números da F0.
+- **Comandos de voz + Snippets (fase 4, v1)** — `commands.py` (conjunto fixo, puro):
+  "novo parágrafo"/"nova linha" inline → quebras (último passo antes do paste; few-shot
+  do polish preserva a frase) e "apaga isso"/"apagar isso"/"desfazer" (ditado inteiro) →
+  Ctrl+Z no app em foco, sem colar/salvar. `snippets.py` (clone do dicionário):
+  `snippets.json` gatilho→texto-modelo; dispara quando o ditado INTEIRO é o gatilho e
+  cola verbatim (pula polish e dicionário — texto autoral). Precedência: comando >
+  snippet > ditado normal. Tela Snippets na janela (lista editável + card dos comandos)
+  via `get_snippets`/`save_snippets`. Testes puros em `test_commands`/`test_snippets`/
+  `test_app_commands`.
 - **Dicionário pessoal — auto-sugestão (fase 2)** — fecha o ciclo do flywheel: o que o usuário
   corrige no Histórico vira sugestão de dicionário. `dictionary.suggest_from_corrections` (puro)
   alinha os pares `transcription` (cru) → `ground_truth` (corrigido) com `difflib` e extrai os
@@ -95,13 +110,15 @@
 
 ## Próximos passos
 
-> **→ Dicionário pessoal (fase 4): v1 + auto-sugestão (fase 2) ENTREGUES** (ver *Feito*). A próxima
-> alavanca de **produto** está em aberto entre: **snippets/comandos de voz** ("novo parágrafo",
-> "apaga isso") e o **veredito formal de latência local** (fase 2 da trilha de LLM, já **iniciada**
-> — melhor reavaliado com GGUF no servidor `local`). O **empacotamento `.exe` segue reprioritizado para o
-> FIM** (ver *Empacotamento parkeado* logo abaixo): para a audiência atual (1 pessoa) com o `.lnk`
-> "cru" já abrindo o app, o `.exe` não entrega valor novo — só volta com um conjunto de features
-> estável + um usuário externo real.
+> **→ Goal tempo-real (F0+F1+F3) + Snippets/Comandos de voz v1 ENTREGUES** (ver *Feito*).
+> Em aberto: **F2 LocalAgreement** (gateada pelos números da telemetria F0 — deixar o uso
+> acumular dados), o **veredito formal de latência local do polish** (agora respondível
+> pelo próprio Histórico, que separa a latência por provedor) e follow-ups menores
+> (parciais no mãos-livres, parâmetros do VAD na UI, "deixa formal"). O **empacotamento
+> `.exe` segue reprioritizado para o FIM** (ver *Empacotamento parkeado* logo abaixo):
+> para a audiência atual (1 pessoa) com o `.lnk` "cru" já abrindo o app, o `.exe` não
+> entrega valor novo — só volta com um conjunto de features estável + um usuário externo
+> real.
 
 ### Empacotamento parkeado (reprioritizado para o fim)
 
@@ -166,8 +183,8 @@ Referência de mercado. A comparação abaixo orienta o que priorizar.
 | Recurso | Wispr Flow | Nós | Prioridade |
 |---|---|---|---|
 | **AI auto-edits** (limpar hesitações, reescrever fala em texto polido) | ✅ diferencial central | ❌ transcrição literal | **Alta** |
-| **Comandos de voz** ("novo parágrafo", "apaga isso", "deixa formal") | ✅ | ❌ | Média |
-| **Snippets / atalhos de voz** (frases-modelo por palavra-chave) | ✅ | ❌ | Média |
+| **Comandos de voz** ("novo parágrafo", "apaga isso", "deixa formal") | ✅ | ✅ v1 (novo parágrafo/nova linha inline + apaga isso→undo; "deixa formal" pendente) | Média |
+| **Snippets / atalhos de voz** (frases-modelo por palavra-chave) | ✅ | ✅ (gatilho = ditado inteiro → cola o modelo; tela própria) | Média |
 | **Dicionário pessoal** (nomes próprios, jargão) | ✅ aprende sozinho | ✅ manual + auto-sugestão do histórico (replace + vocabulário no polish) | Média |
 | **Adaptação de tom** (formal/casual conforme contexto) | ✅ | ❌ | Baixa |
 | **Consciência de contexto** (sabe se é Slack, e-mail, código) | ✅ | ❌ | Baixa |
@@ -261,8 +278,9 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
    espelhando a Wispr Flow; `prompt_ids` na ASR rejeitado. Modelo de dado com dois tipos de entrada
    (termo puro p/ vocabulário + mapeamento `de → para` p/ substituição), como o print deles.
    **Auto-sugestão a partir das correções do Histórico (`ground_truth`) = fase 2 FEITA** (fecha o
-   flywheel: correção → sugestão de dicionário). Próximo no tema: snippets e comandos de voz
-   ("novo parágrafo", "apaga isso").
+   flywheel: correção → sugestão de dicionário). ✅ **Snippets e comandos de voz v1 FEITOS**
+   (ver *Feito*); pendente no tema: "deixa formal" (transform via polish) e edição dos
+   comandos pelo usuário.
 5. **LoRA automática + avaliação** — retreino por usuário com avaliação automática para evitar
    regressão. Operacionalmente pesado; só depois que a fase 3 provar valor.
 

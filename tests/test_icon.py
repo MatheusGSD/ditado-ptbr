@@ -35,6 +35,49 @@ def test_escalas_pequenas_nao_quebram():
         assert icon.mic_image(n).size == (n, n)
 
 
+# --- orb do widget flutuante ---
+
+
+def test_orb_image_size_mode_e_alfa():
+    img = icon.orb_image(72, icon.ORB_COLORS["idle"])
+    assert img.size == (72, 72)
+    assert img.mode == "RGBA"
+    assert img.getpixel((0, 0))[3] == 0  # canto transparente (é um chip circular)
+    assert img.getpixel((36, 36))[3] == 255  # centro opaco
+
+
+def test_orb_image_alfa_binario():
+    """O -transparentcolor do Tk não tem semitransparência → alfa só 0/255."""
+    img = icon.orb_image(72, icon.ORB_COLORS["listening"], glow=0.7)
+    assert set(img.getchannel("A").getdata()) <= {0, 255}
+
+
+def test_orb_image_estados_diferem():
+    a = icon.orb_image(48, icon.ORB_COLORS["listening"])
+    b = icon.orb_image(48, icon.ORB_COLORS["processing"])
+    assert list(a.getdata()) != list(b.getdata())
+
+
+def test_orb_image_glow_altera_pixels():
+    off = icon.orb_image(72, icon.ORB_COLORS["idle"], glow=0.0)
+    on = icon.orb_image(72, icon.ORB_COLORS["idle"], glow=1.0)
+    assert list(off.getdata()) != list(on.getdata())
+
+
+def test_orb_image_spin_gira_o_arco():
+    a = icon.orb_image(72, icon.ORB_COLORS["processing"], spin=0.0)
+    b = icon.orb_image(72, icon.ORB_COLORS["processing"], spin=180.0)
+    assert list(a.getdata()) != list(b.getdata())  # arco em posições diferentes
+    # e o modo spinner difere do anel cheio
+    ring = icon.orb_image(72, icon.ORB_COLORS["processing"])
+    assert list(a.getdata()) != list(ring.getdata())
+
+
+def test_orb_image_tamanhos_pequenos():
+    for n in (24, 48, 96):
+        assert icon.orb_image(n, icon.ORB_COLORS["error"]).size == (n, n)
+
+
 def test_write_ico_multi_resolucao(tmp_path):
     path = icon.write_ico(tmp_path / "wf.ico")
     assert path.exists() and path.stat().st_size > 0

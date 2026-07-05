@@ -44,3 +44,16 @@ def test_polished_ausente_quando_none(tmp_path):
     dc = DataCollector(dataset_dir=tmp_path)
     dc.save(np.zeros(1600, dtype=np.float32), "x", source="free")
     assert "polished" not in dc.load_all()[0]
+
+
+def test_latency_salvo_quando_presente(tmp_path):
+    dc = DataCollector(dataset_dir=tmp_path)
+    lat = {"total": 3.412, "queue": 0.021, "transcribe": 1.85, "paste": 0.052}
+    dc.save(np.zeros(1600, dtype=np.float32), "x", source="free", latency=lat)
+    assert dc.load_all()[0]["latency"] == lat
+
+
+def test_latency_ausente_quando_none(tmp_path):
+    dc = DataCollector(dataset_dir=tmp_path)
+    dc.save(np.zeros(1600, dtype=np.float32), "x", source="free")
+    assert "latency" not in dc.load_all()[0]

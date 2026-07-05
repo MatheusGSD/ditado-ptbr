@@ -25,6 +25,7 @@ dependencies = [
     "pyperclip",
     "platformdirs",
     "pywebview",
+    "silero-vad",  # VAD do modo mãos-livres (~2 MB, MIT, modelo no wheel; import lazy)
     "pythonnet; sys_platform == 'win32'",
 ]
 

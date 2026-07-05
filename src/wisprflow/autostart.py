@@ -23,8 +23,12 @@ LABEL = "com.wisprflow.local"
 
 
 def _launch_argv() -> list[str]:
-    """Comando que inicia o app (preserva o diretório de trabalho atual)."""
-    return [sys.executable, "-m", "wisprflow"]
+    """Comando que inicia o app (preserva o diretório de trabalho atual).
+
+    ``--sem-janela``: no logon o app sobe quieto na bandeja — a janela abrindo
+    a cada boot seria intrusiva. O início manual (atalho) é que abre a janela.
+    """
+    return [sys.executable, "-m", "wisprflow", "--sem-janela"]
 
 
 # ---------------------------------------------------------------------------
@@ -36,8 +40,10 @@ def _windows_launcher() -> Path:
     """Cria um .bat que entra no diretório atual antes de iniciar o app."""
     bat = Path.home() / "wisprflow_launch.bat"
     workdir = Path.cwd()
+    argv = _launch_argv()
+    args = " ".join(argv[1:])
     bat.write_text(
-        f'@echo off\r\ncd /d "{workdir}"\r\n"{sys.executable}" -m wisprflow\r\n',
+        f'@echo off\r\ncd /d "{workdir}"\r\n"{argv[0]}" {args}\r\n',
         encoding="utf-8",
     )
     return bat

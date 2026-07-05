@@ -281,6 +281,15 @@
     font-variant-numeric: tabular-nums;
     padding-top: 1px;
   }
+  /* Badge de latência (soltar→colar) — telemetria F0; ausente em entradas antigas. */
+  .entry .lat {
+    flex: 0 0 auto;
+    color: var(--faint-text);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    padding-top: 2px;
+    margin-right: 8px;
+  }
   .entry .text {
     flex: 1 1 auto;
     color: var(--ink);
@@ -561,6 +570,18 @@
   .dict-field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .dict-arrow { flex: 0 0 auto; color: var(--faint-text); }
 
+  /* Snippets: o "para" é um texto-modelo longo → textarea no lugar do input */
+  textarea.dict-field { resize: vertical; min-height: 36px; max-height: 220px; flex: 2 1 0; }
+  .cmd-row {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+  }
+  .cmd-row:last-child { border-bottom: 0; }
+  .cmd-row kbd { flex: 0 0 auto; }
+  .cmd-row .desc { margin: 0; }
+
   /* sugestões a partir das correções do Histórico (fase 2) */
   .sugg-row {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -668,17 +689,17 @@
         <span class="grow">Dicionário</span>
       </button>
 
-      <!-- Navegação FUTURA (desabilitada) -->
-      <div class="nav-caption">Em breve</div>
-
-      <button class="nav-item" disabled aria-disabled="true">
+      <!-- Snippets: gatilho falado → texto-modelo colado (+ lista de comandos de voz) -->
+      <button class="nav-item" data-screen="snippets">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="16 18 22 12 16 6"></polyline>
           <polyline points="8 6 2 12 8 18"></polyline>
         </svg>
         <span class="grow">Snippets</span>
-        <span class="badge-soon">em breve</span>
       </button>
+
+      <!-- Navegação FUTURA (desabilitada) -->
+      <div class="nav-caption">Em breve</div>
 
       <button class="nav-item" disabled aria-disabled="true">
         <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -735,6 +756,8 @@
             <rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
           Armazenado localmente. Nada é enviado para a nuvem.
+          <!-- Telemetria de latência (F0) — populado por Api.latency_stats(). -->
+          <span id="lat-stats" hidden></span>
         </div>
       </section>
 
@@ -843,6 +866,34 @@
                   </select>
                   <span class="chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
                 </div>
+              </div>
+            </div>
+
+            <!-- 6b. Prévia ao vivo (parciais no indicador; display-only) -->
+            <div class="row">
+              <div>
+                <div class="label">Prévia ao vivo</div>
+                <div class="desc">Mostra o texto parcial no indicador enquanto você fala. Vale na próxima gravação.</div>
+              </div>
+              <div class="control">
+                <!-- settings.live_preview via get_settings()/save_settings(). -->
+                <button class="switch" id="sw-live" role="switch" aria-checked="true" aria-label="Prévia ao vivo">
+                  <span class="knob"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 6c. Widget flutuante (orb clicável; modo mãos-livres) -->
+            <div class="row">
+              <div>
+                <div class="label">Widget flutuante</div>
+                <div class="desc">Bolinha sempre visível: mostra o estado pela cor e um clique liga o modo mãos-livres (fale e pause — o texto cola sozinho). Desligado, volta o aviso simples "● ouvindo". Vale ao reiniciar o app.</div>
+              </div>
+              <div class="control">
+                <!-- settings.orb_enabled via get_settings()/save_settings(). -->
+                <button class="switch" id="sw-orb" role="switch" aria-checked="true" aria-label="Widget flutuante">
+                  <span class="knob"></span>
+                </button>
               </div>
             </div>
           </div>
@@ -984,6 +1035,42 @@
         <!-- Lista renderizada via JS (Api.get_dictionary / save_dictionary). -->
         <div class="card">
           <div id="dict-list"></div>
+        </div>
+      </section>
+
+      <!-- ---------- TELA 4: SNIPPETS ---------- -->
+      <section id="screen-snippets" class="screen" aria-labelledby="snip-title">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" id="snip-title">Snippets</h1>
+            <p class="page-sub">Fale o gatilho e o Flow PT cola o texto completo.</p>
+          </div>
+          <button class="btn btn-primary" id="snip-add">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Adicionar
+          </button>
+        </div>
+
+        <div class="banner" role="note">
+          <span class="b-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="8.01"></line></svg>
+          </span>
+          <span>Um snippet dispara quando o ditado <strong>inteiro</strong> é exatamente o gatilho — ex.: diga “minha assinatura” e o texto-modelo é colado no lugar. No meio de uma frase, nada acontece.</span>
+        </div>
+
+        <!-- Lista renderizada via JS (Api.get_snippets / save_snippets). -->
+        <div class="card">
+          <div id="snip-list"></div>
+        </div>
+
+        <!-- Comandos de voz: conjunto FIXO do app (commands.py) — só informação. -->
+        <div class="settings-section" style="margin-top:22px">
+          <p class="section-cap">Comandos de voz (sempre ativos)</p>
+          <div class="card">
+            <div class="cmd-row"><kbd>novo parágrafo</kbd><p class="desc">No meio do ditado, vira uma quebra dupla de linha. Dito sozinho, “parágrafo” também funciona.</p></div>
+            <div class="cmd-row"><kbd>nova linha</kbd><p class="desc">No meio do ditado, vira uma quebra simples.</p></div>
+            <div class="cmd-row"><kbd>apaga isso</kbd><p class="desc">Dito sozinho (vale “apaga”, “apague isso”, “apagar” ou “desfazer”), desfaz no app em foco — como Ctrl+Z. Só funciona onde o próprio Ctrl+Z funciona (terminais, por exemplo, não têm desfazer).</p></div>
+          </div>
         </div>
       </section>
 
@@ -1141,6 +1228,7 @@ function showScreen(target) {
   // declarado mais abaixo). Sem isso, o ReferenceError abortava todo o <script>.
   if (state.booted && target === "historico" && !state.editing && !currentPlay) loadHistory();
   if (state.booted && target === "dicionario") loadDictionary();
+  if (state.booted && target === "snippets") loadSnippets();
   // Move o foco para a tela exibida — orientação para teclado/leitor de tela.
   sec.setAttribute("tabindex", "-1");
   sec.focus({ preventScroll: true });
@@ -1196,12 +1284,38 @@ async function loadHistory() {
     transcricoes = mockEntries();
   }
   render();
+  loadLatencyStats();  // rodapé P50/P95 (assíncrono, não bloqueia a lista)
+}
+
+// Segundos formatados em PT-BR ("1,8 s") para os badges e o rodapé de latência.
+function fmtS(x) {
+  return x.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " s";
+}
+
+// Telemetria de latência (F0): agrega P50/P95 no rodapé do Histórico.
+async function loadLatencyStats() {
+  const el = document.getElementById("lat-stats");
+  if (!el) return;
+  if (!(state.live && API && API.latency_stats)) { el.hidden = true; return; }
+  let st = null;
+  try { st = await API.latency_stats(); } catch (e) {}
+  if (!st || !st.count || !st.total) { el.hidden = true; return; }
+  let txt = `· Latência (${st.count} ditado${st.count === 1 ? "" : "s"}): ` +
+    `total P50 ${fmtS(st.total.p50)} · P95 ${fmtS(st.total.p95)}`;
+  if (st.transcribe) txt += ` — transcrição ${fmtS(st.transcribe.p50)}`;
+  if (st.polish) {
+    const provs = Object.keys(st.polish_providers || {});
+    txt += ` · polimento ${fmtS(st.polish.p50)}${provs.length ? ` (${provs.join(", ")})` : ""}`;
+  }
+  el.textContent = txt;
+  el.hidden = false;
 }
 
 function entryHTML(t) {
   return `
         <div class="entry" data-id="${escapeHTML(String(t.id))}">
           <span class="time">${escapeHTML(timeLabel(t.ts))}</span>
+          ${t.lat_total != null ? `<span class="lat" title="Tempo soltar→colar">${escapeHTML(fmtS(t.lat_total))}</span>` : ""}
           <div class="text" data-role="text">${escapeHTML(t.texto || "")}</div>
           <div class="actions">
             ${t.audio ? `<button class="icon-btn" data-act="ouvir" title="Ouvir" aria-label="Ouvir áudio">${ICON.ouvir}</button>` : ""}
@@ -1466,6 +1580,14 @@ async function loadSettings() {
   const sw = document.getElementById("sw-autostart");
   if (sw) sw.setAttribute("aria-checked", caps.autostart ? "true" : "false");
 
+  // Prévia ao vivo (default ligada; só False explícito desliga).
+  const swLive = document.getElementById("sw-live");
+  if (swLive) swLive.setAttribute("aria-checked", cfg.live_preview !== false ? "true" : "false");
+
+  // Widget flutuante (orb) — default ligado.
+  const swOrb = document.getElementById("sw-orb");
+  if (swOrb) swOrb.setAttribute("aria-checked", cfg.orb_enabled !== false ? "true" : "false");
+
   if (API.get_polish) { try { applyPolish(await API.get_polish()); } catch (e) {} }
 
   await refreshDataSize();
@@ -1568,6 +1690,52 @@ if (swAuto) {
   swAuto.addEventListener("click", toggleAuto);
   swAuto.addEventListener("keydown", e => {
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleAuto(); }
+  });
+}
+
+// Prévia ao vivo (parciais no indicador): settings.live_preview, vale na próxima gravação.
+const swLive = document.getElementById("sw-live");
+if (swLive) {
+  const toggleLive = async () => {
+    const on = swLive.getAttribute("aria-checked") === "true";
+    const next = !on;
+    swLive.setAttribute("aria-checked", String(next));  // otimista
+    if (state.live && API) {
+      try { await API.save_settings({ live_preview: next }); }
+      catch (e) {
+        swLive.setAttribute("aria-checked", String(on));  // reverte
+        toast("Não foi possível alterar");
+        return;
+      }
+    }
+    toast(next ? "Prévia ao vivo ligada" : "Prévia ao vivo desligada");
+  };
+  swLive.addEventListener("click", toggleLive);
+  swLive.addEventListener("keydown", e => {
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleLive(); }
+  });
+}
+
+// Widget flutuante (orb): settings.orb_enabled, vale ao reiniciar o app.
+const swOrb = document.getElementById("sw-orb");
+if (swOrb) {
+  const toggleOrb = async () => {
+    const on = swOrb.getAttribute("aria-checked") === "true";
+    const next = !on;
+    swOrb.setAttribute("aria-checked", String(next));  // otimista
+    if (state.live && API) {
+      try { await API.save_settings({ orb_enabled: next }); }
+      catch (e) {
+        swOrb.setAttribute("aria-checked", String(on));  // reverte
+        toast("Não foi possível alterar");
+        return;
+      }
+    }
+    toast(next ? "Widget ligado — vale ao reiniciar o app" : "Widget desligado — vale ao reiniciar o app");
+  };
+  swOrb.addEventListener("click", toggleOrb);
+  swOrb.addEventListener("keydown", e => {
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleOrb(); }
   });
 }
 
@@ -1931,6 +2099,98 @@ if (dictListEl) {
 }
 
 /* =====================================================================
+   Snippets — gatilho falado → texto-modelo (lista editável, auto-save)
+   ===================================================================== */
+const snipListEl = document.getElementById("snip-list");
+const snipAddBtn = document.getElementById("snip-add");
+
+function mockSnips() {
+  return [
+    { trigger: "minha assinatura", text: "Abraços,\nHelena Prado" },
+    { trigger: "meu email", text: "helena@exemplo.com" },
+  ];
+}
+
+function snipRowHTML(e) {
+  return `
+        <div class="dict-row">
+          <input class="dict-field" data-role="trigger" type="text" value="${escapeHTML(e.trigger || "")}"
+                 placeholder="quando eu disser…" aria-label="Gatilho falado" autocomplete="off" />
+          <span class="dict-arrow" aria-hidden="true">→</span>
+          <textarea class="dict-field" data-role="text" rows="1"
+                    placeholder="colar este texto" aria-label="Texto-modelo">${escapeHTML(e.text || "")}</textarea>
+          <button class="icon-btn danger" data-act="snip-del" title="Remover" aria-label="Remover snippet">${ICON.excluir}</button>
+        </div>`;
+}
+
+function snipEmptyHTML() {
+  return `
+      <div class="empty" style="padding:48px 20px">
+        <div class="ring">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+        </div>
+        <h3>Nenhum snippet ainda.</h3>
+        <p>Salve o que você digita sempre — assinatura, e-mail, um prompt — e cole falando o gatilho.</p>
+      </div>`;
+}
+
+function renderSnips(entries) {
+  const list = entries || [];
+  snipListEl.innerHTML = list.length ? list.map(snipRowHTML).join("") : snipEmptyHTML();
+}
+
+// Coleta as linhas do DOM como {trigger, text} (sem sanear — isso é server-side).
+function collectSnips() {
+  return Array.from(snipListEl.querySelectorAll(".dict-row")).map(row => ({
+    trigger: row.querySelector('[data-role="trigger"]').value,
+    text: row.querySelector('[data-role="text"]').value,
+  }));
+}
+
+// Auto-save da lista inteira (blur/remoção); não re-renderiza (não rouba o foco).
+async function saveSnips() {
+  const entries = collectSnips();
+  if (state.live && API && API.save_snippets) {
+    try {
+      const r = await API.save_snippets(entries);
+      if (!r || !r.ok) { toast((r && r.error) || "Falha ao salvar"); return; }
+    } catch (e) { toast("Falha ao salvar"); return; }
+  }
+  toast("Snippets salvos");
+}
+
+async function loadSnippets() {
+  let entries = [];
+  if (state.live && API && API.get_snippets) {
+    try { entries = await API.get_snippets(); } catch (e) { entries = []; }
+  } else {
+    entries = mockSnips();
+  }
+  renderSnips(entries);
+}
+
+function addSnipRow() {
+  if (!snipListEl.querySelector(".dict-row")) snipListEl.innerHTML = "";  // sai do vazio
+  snipListEl.insertAdjacentHTML("beforeend", snipRowHTML({ trigger: "", text: "" }));
+  const rows = snipListEl.querySelectorAll(".dict-row");
+  rows[rows.length - 1].querySelector('[data-role="trigger"]').focus();
+}
+
+if (snipAddBtn) snipAddBtn.addEventListener("click", addSnipRow);
+if (snipListEl) {
+  snipListEl.addEventListener("change", e => {
+    if (e.target.classList.contains("dict-field")) saveSnips();
+  });
+  snipListEl.addEventListener("click", e => {
+    const del = e.target.closest('[data-act="snip-del"]');
+    if (!del) return;
+    del.closest(".dict-row").remove();
+    saveSnips();
+    if (!snipListEl.querySelector(".dict-row")) renderSnips([]);
+  });
+}
+
+/* =====================================================================
    Utilidades
    ===================================================================== */
 async function copy(text) {
@@ -1990,6 +2250,7 @@ function applyStatus(s) {
   if (st === "gravando")           { word.textContent = "gravando";      dot.classList.add("is-rec"); }
   else if (st === "transcrevendo") { word.textContent = "transcrevendo"; dot.classList.add("is-busy"); }
   else if (st === "carregando")    { word.textContent = "carregando";    dot.classList.add("is-busy"); }
+  else if (st === "maos-livres")   { word.textContent = "mãos-livres";   dot.classList.add("is-rec"); }
   else if (st === "erro")          { word.textContent = "erro";          dot.classList.add("is-rec"); }
   else if (st === "offline")       { word.textContent = "parado";        dot.classList.add("is-off"); }  // app não está rodando
   else                             { word.textContent = "offline"; }  // aguardando (rodando) → verde; "offline" = local/privacidade

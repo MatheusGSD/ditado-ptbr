@@ -56,7 +56,8 @@ hiddenimports = [
     "pyperclip",  # importado lazy em platform/clipboard.py (cola no cursor)
     "soundfile",  # importado lazy em ui/api.py (player "ouvir" do Histórico)
     "platformdirs",
-    "tkinter",  # overlay "● ouvindo" (importado lazy em platform/indicator.py)
+    "tkinter",  # orb/overlay flutuante (importado lazy em platform/widget.py|indicator.py)
+    "silero_vad",  # VAD do modo mãos-livres (import lazy em wisprflow/vad.py) — NÃO validado no build (parkeado)
     "wisprflow",
     "wisprflow.app",
     "wisprflow.icon",  # glifo de microfone da bandeja (importado por app.py)
@@ -65,10 +66,13 @@ hiddenimports = [
     "wisprflow.settings",
     "wisprflow.autostart",  # importado lazy em ui/api.py (autostart toggle)
     "wisprflow.model",
+    "wisprflow.vad",  # segmentação de fala do mãos-livres
+    "wisprflow.partials",  # prévia ao vivo (parciais display-only)
     "wisprflow.platform",
     "wisprflow.platform.clipboard",
     "wisprflow.platform.hotkey",
     "wisprflow.platform.indicator",
+    "wisprflow.platform.widget",  # orb flutuante (clique = mãos-livres)
     "wisprflow.platform.terminal",
     "wisprflow.platform.logfile",
     "wisprflow.training.data_collector",
@@ -85,6 +89,8 @@ hiddenimports += collect_submodules("webview")
 
 datas = collect_data_files("transformers") + collect_data_files("sounddevice")
 datas += collect_data_files("webview")
+# Modelo JIT do Silero VAD (~2 MB) vem dentro do wheel — precisa ir junto.
+datas += collect_data_files("silero_vad")
 # Mockup web da UI (arquivo único, offline) → extraído em wisprflow/ui/web/.
 datas += [
     (os.path.join(_SRC, "wisprflow", "ui", "web", "index.html"), "wisprflow/ui/web"),
