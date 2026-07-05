@@ -45,6 +45,9 @@ packaging/icon.icns
 .idea/
 *.swp
 
+# Claude Code (estado local de sessão)
+.claude/
+
 # OS
 Thumbs.db
 .DS_Store
