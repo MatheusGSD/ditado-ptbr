@@ -1,0 +1,477 @@
+# Próximos passos imediatos — Wisprflow PT-BR
+
+Data: **16/09/2026** · Base analisada: **`bce9d92`** · Status: **planejado; implementação pendente**.
+
+Este documento reúne a fila executável das melhorias de confiabilidade, histórico,
+velocidade, manutenção e modelos. Os checkboxes de implementação começam desmarcados.
+As constatações vêm da inspeção do código, de testes locais e das fontes oficiais
+consultadas nesta data. Modelos candidatos ainda não foram medidos neste ambiente.
+
+## 1. Resultado esperado
+
+Ao ditar uma mensagem, o usuário deve conseguir recuperar o resultado mesmo se a
+colagem falhar. Ao abrir o Histórico, deve encontrar o texto final, poder consultar
+o original e fazer uma correção sem perder outro ditado salvo naquele momento.
+Na bandeja, deve poder alternar rapidamente entre ditado com e sem polimento.
+
+Atualizações de modelos entram em uma avaliação reproduzível de português, tempo
+de resposta e memória. A escolha do padrão será consequência dessas medições.
+
+## 2. Ponto de partida verificado
+
+### Aplicativo e ambiente
+
+| Item | Estado observado |
+|---|---|
+| Versão do projeto | `0.2.0` |
+| Sistema/Python | Windows / Python 3.14 |
+| Dispositivo no último `runtime.json` | XPU — Intel Arc 140V GPU (16 GB reportados pelo runtime) |
+| Bibliotecas instaladas | `torch 2.12.1+xpu`, `transformers 5.4.0`, `huggingface-hub 1.8.0`, `peft 0.19.1` |
+| Interface e VAD | `pywebview 6.2.1`, `pythonnet 3.1.0`, `silero-vad 6.2.1` |
+| ASR padrão | `freds0/distil-whisper-large-v3-ptbr` + adapter pessoal quando presente |
+| Revisão ASR no cache local | `3edf997edaa2a34c233d6f0d0184d9a33ef4132a`; não foi confirmada igualdade com o HEAD remoto |
+| Polimento na nuvem | `google/gemini-3.1-flash-lite`, opcional e desligado por padrão |
+| Polimento embarcado | `Qwen/Qwen2.5-1.5B-Instruct` por padrão |
+| Polimento via servidor local | Endpoint compatível com OpenAI; modelo padrão `qwen2.5:1.5b-instruct` |
+| Geração de frases | Padrão `google/gemini-2.0-flash-001` em código e `.env.example` |
+| Qualidade do código | 260 testes passaram; Ruff passou; 68 arquivos formatados |
+| Limite da validação | Testes sem microfone/modelo real; houve apenas aviso de permissão no cache do pytest |
+
+Recursos já entregues: push-to-talk, prévia ao vivo inclusive no mãos-livres,
+orb flutuante, VAD, polimento com três provedores, dicionário com sugestões,
+snippets, comandos de voz e telemetria. Eles são a base a reaproveitar.
+
+### Telemetria local
+
+Recorte obtido por `python bench/latency_report.py` durante a análise de 16/09/2026:
+**149 ditados**, dos quais **147** têm tempo de polimento OpenRouter.
+É um histórico acumulado; não é uma comparação controlada entre modelos.
+
+| Etapa | P50 | P95 |
+|---|---:|---:|
+| Fila | 0,31 s | 1,10 s |
+| Transcrição | 0,82 s | 2,66 s |
+| Polimento | 1,53 s | 2,72 s |
+| Colagem | 0,21 s | 0,30 s |
+| Total até colar | **3,02 s** | **5,65 s** |
+
+Há **4 falas com pelo menos 30 s**, com transcrição P50 de **5,00 s** e total P50 de
+**7,29 s**. Isso atualiza o diagnóstico antigo de nenhuma fala longa, mas a amostra
+ainda é pequena para justificar uma troca imediata do algoritmo de streaming.
+Os percentis das etapas não devem ser somados como se fossem o percentil do total.
+
+Os benchmarks locais anteriores também orientam a fila: no round de 05/07/2026,
+Gemini 3.1 Flash-Lite recebeu nota 9 do juiz, enquanto alternativas rápidas
+Llama/GPT-OSS perderam fidelidade ou disciplina. São indícios de uma amostra pequena,
+não uma avaliação definitiva. O polimento embarcado já apresentou lentidão no Arc.
+Reaproveitar esses resultados para selecionar candidatos e ampliar a avaliação.
+
+### Falhas e divergências concretas
+
+1. **Concorrência no histórico:** `DataCollector.save()` acrescenta ao JSONL enquanto
+   `Api.update_entry()`/`delete_entry()` leem e substituem o arquivo inteiro. Um
+   intercalamento simulado em diretório temporário reduziu duas entradas para uma.
+   `os.replace()` evita um arquivo parcialmente substituído, mas não uma edição obsoleta.
+2. **Falha de colagem:** `_process_audio()` chama `paste_text()` antes de salvar.
+   Uma exceção nessa chamada impede o registro do resultado no histórico.
+3. **Texto exibido:** `_display_text()` prefere `ground_truth`, depois `transcription`.
+   Não usa `polished`; o resultado de dicionário, snippets e comandos também não é
+   armazenado como um texto final próprio.
+4. **Manutenção:** README, roadmap e algumas descrições da UI ficaram atrás do código;
+   o CI testa 3.11/3.12, mas o ambiente de uso está em 3.14.
+5. **Modelo antigo de geração:** Gemini 2.0 ainda aparece como padrão. A Google informa
+   encerramento em **01/06/2026**. A disponibilidade de uma página no OpenRouter não
+   comprova que a rota continuará aceitando chamadas. [Fonte oficial de descontinuações](https://ai.google.dev/gemini-api/docs/deprecations).
+
+## 3. Ordem de execução e dependências
+
+Esforço relativo: **P** = alteração concentrada; **M** = vários módulos e regressões;
+**G** = experimento com integração de runtime. Não são promessas de prazo.
+
+| ID | Entrega | Prioridade | Esforço | Depende de |
+|---|---|---|---|---|
+| A0 | Preservar baseline e preparar validação | P0 | P | — |
+| A1 | Coordenar acesso ao histórico entre processos | P0 | M | A0 |
+| A2 | Salvar resultado antes da colagem e permitir recuperação | P0 | M | A1 |
+| A3 | Exibir texto final e distinguir original/correção | P1 | M | A2 |
+| A4 | Alternância rápida de polimento e medição por modelo | P1 | P–M | A2 |
+| A5 | Corrigir documentação e ampliar CI | P1 | P–M | A0; finalizar após A1–A4 |
+| M1 | Retirar o padrão Gemini 2.0 da geração | P0 | P | A0 |
+| M2 | Benchmark Gemini 3.5 Flash-Lite e polimento local | P1 | M | A0; usar telemetria de A4 |
+| M3 | POC Qwen3-ASR com runtime isolado | P2 | G | A0 e corpus de avaliação |
+| R1 | Validação conjunta, registro de decisões e entrega | P1 | M | A1–A5, M1; incorporar apenas modelos aprovados |
+
+M1 e a preparação dos benchmarks podem avançar independentemente das correções de
+histórico. R1 não precisa esperar uma POC de modelo que não tenha demonstrado ganho.
+
+```mermaid
+flowchart LR
+    A0[Baseline] --> A1[Histórico coordenado]
+    A1 --> A2[Resultado recuperável]
+    A2 --> A3[Histórico fiel]
+    A2 --> A4[Polimento rápido]
+    A0 --> M1[Migrar gerador de frases]
+    A0 --> M2[Benchmark de polimento]
+    A0 --> M3[POC de ASR]
+    A3 --> R1[Validar e entregar]
+    A4 --> R1
+    M1 --> R1
+    M2 -. Somente se aprovado .-> R1
+    M3 -. Somente se aprovado .-> R1
+```
+
+## 4. TODO de implementação
+
+### A0 — Baseline e preparação
+
+Reutilizar `bench/latency_report.py`, a suíte existente e o isolamento de dataset em
+`tests/conftest.py`.
+
+- [ ] Registrar versões, revisão Git, revisão dos pesos, dispositivo, presença do
+  adapter e configurações relevantes em um relatório local sem chaves de API.
+- [ ] Antes da primeira alteração de armazenamento, criar backup consistente do
+  metadata e dos arquivos referenciados, com o app sem escrever durante a cópia.
+- [ ] Guardar o relatório agregado da telemetria e uma cópia da configuração de modelos.
+- [ ] Definir um corpus fixo de avaliação e separar dados de treino e de avaliação.
+- [ ] Confirmar que os testes continuam usando pasta temporária, inclusive quando
+  `WISPRFLOW_DATA_DIR` já existir no ambiente que executa a suíte.
+
+**Concluído quando:** baseline reproduzível registrado e restauração da cópia de
+teste demonstrada sem modificar o dataset de uso.
+
+### A1 — Histórico consistente entre processos
+
+Reutilizar o JSONL atual e a interface de `DataCollector`. Criar uma camada pequena
+de armazenamento, proposta em `src/wisprflow/storage.py`, compartilhada por UI,
+coletor e consumidores do dataset.
+
+**Decisão proposta:** manter JSONL neste ciclo, com bloqueio entre processos em
+arquivo separado e estável, por exemplo `metadata.lock`, usando
+[Portalocker](https://portalocker.readthedocs.io/en/latest/). Toda operação de
+ler–alterar–gravar deve ocorrer sob o mesmo bloqueio. Usar apenas `threading.Lock`
+seria insuficiente, pois bandeja e janela rodam em processos diferentes.
+
+- [ ] Centralizar leitura, append, atualização por ID e exclusão na camada compartilhada.
+- [ ] Abrir o metadata somente depois de obter o bloqueio; reler o estado atual
+  dentro dele, evitando regravar um snapshot obsoleto da UI.
+- [ ] Usar arquivo temporário com nome único, flush e substituição atômica nas regravações.
+- [ ] Adotar IDs novos resistentes a colisões, como UUID, preservando os IDs legados.
+- [ ] Fazer leituras consistentes também no treino, análise de erros e exportação;
+  adaptar os leitores de `bench/` ao mesmo contrato de snapshot.
+- [ ] Definir comportamento para linha inválida: preservar o arquivo e informar erro;
+  não permitir que uma leitura parcial seguida de edição apague o restante silenciosamente.
+- [ ] Coordenar `delete_entry` e `delete_all` com metadados e áudios. Um ditado salvo
+  após a exclusão deve permanecer; a limpeza não pode apagar o áudio de uma entrada nova.
+- [ ] Delimitar a região crítica: inferência e chamadas de rede ficam fora do bloqueio.
+- [ ] Testar dois processos com ordem controlada: append + editar, append + excluir,
+  append + apagar tudo, falha de escrita e colisão de horário.
+
+**Arquivos:** `training/data_collector.py`, `ui/api.py`, leitores de `training/`,
+`bench/`, `pyproject.toml`; novo módulo de armazenamento e testes de concorrência.
+
+**Concluído quando:** nenhum registro não selecionado é perdido nos cenários
+concorrentes; o arquivo continua legível após falhas simuladas e preserva dados antigos.
+
+**Evolução posterior:** SQLite com transações permanece uma opção se volume, consultas
+ou complexidade justificarem a migração. Exige plano próprio para importação, exportação
+e localização dos dados; o diretório atual fica no OneDrive. Não criar dois armazenamentos
+autoritativos simultâneos. [Referência de transações SQLite](https://docs.python.org/3/library/sqlite3.html#transaction-control).
+
+### A2 — Resultado recuperável quando a colagem falhar
+
+Reutilizar `_process_audio()`, `DataCollector.save()` e `Api.reuse()`.
+
+- [ ] Persistir áudio, texto original, resultado final e estado `pending` antes de colar.
+- [ ] Atualizar a mesma entrada após a tentativa, sem duplicar o ditado.
+- [ ] Em exceção, registrar `failed`, manter o resultado acessível e mostrar uma
+  mensagem curta: “Texto salvo. Não foi possível colar.”
+- [ ] Na UI, disponibilizar “Copiar” e “Tentar colar novamente” para a entrada.
+- [ ] Executar nova colagem apenas por ação explícita; não reenviar automaticamente
+  depois de reinício, pois a primeira tentativa pode ter chegado ao aplicativo.
+- [ ] Representar como `unknown` tentativas interrompidas por encerramento inesperado.
+- [ ] Atualizar `_handsfree_tail` após envio bem-sucedido, evitando contaminar o
+  espaçamento dos segmentos seguintes com uma tentativa que falhou.
+- [ ] Restaurar clipboard em caminho de exceção quando possível, sem sobrescrever
+  uma cópia nova feita pelo usuário durante a operação.
+- [ ] Se o próprio salvamento falhar, manter acesso ao texto em memória e comunicar
+  a falha; não informar “salvo” sem confirmação de escrita.
+- [ ] Medir persistência separadamente e preservar a definição de latência até colar.
+- [ ] Testar exceção de clipboard/teclado, falha de atualização do estado, retry manual,
+  encerramento intermediário e erro de disco com dependências de SO substituídas nos testes.
+
+**Arquivos:** `app.py`, `platform/clipboard.py`, `training/data_collector.py`,
+`ui/api.py`, `ui/web/index.html`; testes de pipeline, armazenamento e clipboard.
+
+**Concluído quando:** falha de colagem não elimina o resultado; reiniciar o app não
+provoca colagem duplicada. `sent` significa atalho enviado sem exceção, não confirmação
+de que um aplicativo externo inseriu o texto.
+
+### A3 — Histórico fiel ao resultado
+
+Reutilizar `Api.list_history()`, `_display_text()`, edição existente e componentes
+do Histórico. O esquema abaixo é uma proposta de campos adicionais, compatível
+com leitores que ignoram chaves desconhecidas.
+
+| Campo | Significado |
+|---|---|
+| `transcription` | Texto original do ASR, preservado |
+| `polished` | Saída do LLM quando houver; permanece distinta de correção humana |
+| `final_text` | Conteúdo após polimento, dicionário, snippet ou comandos inline |
+| `paste_payload` | Texto exato preparado para a última tentativa, incluindo espaço de emenda |
+| `ground_truth` | Correção explicitamente gravada pelo usuário; sem preenchimento automático |
+| `delivery` | Estado, número de tentativas, horário e código de erro da entrega |
+| `model_info` | Identificação de ASR/polimento, revisão, adapter e dispositivo |
+
+- [ ] Salvar `final_text` em todos os caminhos de texto, incluindo snippets e quebras de linha.
+- [ ] Exibir por padrão correção humana, depois `final_text`, depois `polished`,
+  depois `transcription`; para campos de texto, verificar presença/`None`, sem
+  descartar quebras de linha significativas por uma normalização genérica.
+- [ ] Em registros antigos, identificar a versão exibida e não afirmar que é o
+  texto exato colado quando esse dado não existe.
+- [ ] Oferecer detalhes “Original”, “Polido” e “Final”, somente quando disponíveis;
+  mostrar falha/pendência de colagem sem apresentar texto pendente como entregue.
+- [ ] Fazer busca, cópia e reutilização seguirem a versão selecionada de forma consistente.
+- [ ] Manter a ação de correção explícita: exibir/copiar/recuperar não cria `ground_truth`.
+- [ ] Preservar a seleção de treino em `training/selection.py`; `final_text` e
+  `paste_payload` não passam a ser rótulos humanos automaticamente.
+- [ ] Manter comandos de ação, como “desfazer”, fora do histórico de conteúdo.
+- [ ] Testar dados legados, final sem polish, snippet, parágrafo, correção humana,
+  espaço entre segmentos e invariância do sinal de treino.
+
+**Concluído quando:** o usuário recupera o resultado final sem perder acesso à fala
+original; registros antigos continuam utilizáveis e o treino mantém sua semântica.
+
+### A4 — Alternância rápida e diagnóstico de latência
+
+Reutilizar `settings.polish_enabled`, leitura de configuração em `_maybe_polish()`,
+menu da bandeja e estatísticas existentes.
+
+- [ ] Adicionar item marcado “Polimento” na bandeja, sincronizado com Configurações.
+- [ ] Apresentar a diferença em linguagem simples: “Rápido” usa ASR, dicionário e
+  comandos; “Com polimento” acrescenta a limpeza pelo provedor escolhido.
+- [ ] Tornar a preferência efetiva no próximo item processado, sem reiniciar o app;
+  não alterar uma requisição já em andamento.
+- [ ] Evitar que a alteração pela bandeja sobrescreva outra preferência salva pela
+  janela: coordenar também o ler–mesclar–gravar de `settings.json` entre processos.
+- [ ] Registrar modelo/provedor, modo escolhido e motivo de fallback; distinguir
+  texto legitimamente inalterado de falha/timeout na resposta do polimento.
+- [ ] Separar P50/P95 por modo e modelo. Não misturar candidatos no mesmo baseline.
+- [ ] Conferir o orçamento de espera: atualmente nuvem usa 4 s e local/embarcado 30 s.
+  Antes de expor limites menores, validar deadline total; timeout de socket e
+  interrupção de geração não garantem, sozinhos, um teto para carregamento + inferência.
+- [ ] Testar alternância com item na fila, offline, erro de provedor e fallback cru.
+
+**Concluído quando:** alternar pela bandeja funciona sem reinício e as medições
+permitem atribuir lentidão ao modelo/modo correto. Atalho global adicional fica para
+uma segunda etapa, se a opção da bandeja não atender ao uso.
+
+### A5 — Documentação e CI alinhados ao produto
+
+- [ ] Atualizar README com os três provedores, padrão real, orb, mãos-livres, prévia,
+  dicionário e snippets; revisar instruções que descrevem comportamento antigo.
+- [ ] Reconciliar `ROADMAP.md` e `TEMPO_REAL.md`: marcar entregas já feitas, retirar
+  decisões já resolvidas e registrar as quatro falas longas do novo recorte.
+- [ ] Atualizar `ARCHITECTURE.md` com armazenamento, campos e ordem salvar–colar.
+- [ ] Conferir instruções da UI contra código, inclusive aplicação do microfone na
+  próxima gravação e reinício necessário para mudanças de dispositivo/modelo.
+- [ ] Adicionar Python 3.14 ao CI inicialmente em Windows; manter 3.11/3.12 existentes
+  e ampliar outras combinações após confirmar dependências nos respectivos sistemas.
+- [ ] Resolver a promessa `requires-python >=3.10`: verificar instalação/testes em 3.10
+  ou documentar e ajustar a versão mínima conforme o resultado, sem adivinhar suporte.
+- [ ] Manter Ruff na versão já fixada e dependências no `pyproject.toml`.
+- [ ] Registrar combinação conhecida de bibliotecas para reproduzir experimentos;
+  atualizar dependências por necessidade comprovada, em ambiente isolado.
+
+**Concluído quando:** instruções reproduzem o comportamento entregue e CI cobre o
+Python do ambiente de uso. Um teste local em Windows não comprova suporte nos três SOs.
+
+## 5. Modelos: o que atualizar e o que avaliar
+
+### M1 — Migração imediata do gerador de frases
+
+**Recomendação:** trocar o padrão da geração para `google/gemini-3.1-flash-lite`,
+já usado pelo projeto no polimento, após um teste específico de geração. Preservar
+`OPENROUTER_MODEL` como escolha explícita do usuário. O sucessor 3.5 participa de M2.
+
+- [ ] Atualizar o default em `training/adaptive_generator.py` e `.env.example`.
+- [ ] Documentar como reconhecer e substituir configuração explícita antiga, sem
+  sobrescrever silenciosamente o `.env` existente.
+- [ ] Validar retorno não vazio, quantidade de frases, palavras-alvo e instruções
+  de formato; evitar adicionar respostas inválidas à fila.
+- [ ] Cobrir modelo indisponível, timeout e resposta sem conteúdo em testes isolados.
+- [ ] Fazer uma chamada de validação com palavras sintéticas e registrar o resultado.
+- [ ] Revisar também os IDs de gold/juiz em `bench/lineup.py` antes do próximo benchmark.
+
+**Concluído quando:** nenhuma instalação nova depende do padrão Gemini 2.0 e a geração
+com o substituto funciona; escolhas explícitas do usuário são respeitadas.
+
+### M2 — Candidatos de polimento
+
+Disponibilidade foi verificada em páginas do mantenedor/provedor. A coluna de ação
+é recomendação para este projeto, não um resultado de benchmark.
+
+| Candidato | Evidência e adequação | Ação proposta |
+|---|---|---|
+| `google/gemini-3.1-flash-lite` | Padrão atual, com resultados locais prévios | Manter como controle |
+| `google/gemini-3.5-flash-lite` | Versão estável documentada pela Google em julho/2026 e listada no OpenRouter | Primeiro desafiante na nuvem |
+| `Qwen/Qwen3.5-0.8B` | Checkpoint compacto oficial | Triagem local de velocidade/qualidade |
+| `Qwen/Qwen3.5-2B` | Checkpoint oficial entre os tamanhos pequenos | Primeiro candidato local de equilíbrio |
+| `Qwen/Qwen3.5-4B` | Checkpoint maior da mesma família | Avaliar se 2B perder qualidade e houver memória |
+| `google/gemma-4-E2B-it` | Família atual; existe também quantização oficial GGUF | Segundo candidato local, começando pelo servidor compatível |
+
+Fontes: [Gemini 3.5 — Google](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite),
+[Gemini 3.5 — OpenRouter](https://openrouter.ai/google/gemini-3.5-flash-lite),
+[Qwen 0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B),
+[Qwen 2B](https://huggingface.co/Qwen/Qwen3.5-2B),
+[Qwen 4B](https://huggingface.co/Qwen/Qwen3.5-4B),
+[Gemma E2B](https://huggingface.co/google/gemma-4-E2B-it),
+[GGUF oficial](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf).
+
+**Custo da nuvem consultado em 16/09/2026:** valores padrão por milhão de tokens,
+entrada/saída: 3.1 Flash-Lite **US$ 0,25 / US$ 1,50**; 3.5 Flash-Lite
+**US$ 0,30 / US$ 2,50**. A versão nova pode custar mais; comparar custo por ditado
+com consumo real, sem assumir economia. [3.1](https://openrouter.ai/google/gemini-3.1-flash-lite),
+[3.5](https://openrouter.ai/google/gemini-3.5-flash-lite).
+
+**Compatibilidade:** o loader embarcado atual usa `AutoModelForCausalLM` e tokenizer.
+Os exemplos oficiais de Qwen3.5/Gemma 4 incluem interfaces multimodais; trocar somente
+o ID pode não funcionar. Preferir primeiro o provedor `local` existente com runtime
+compatível e quantização identificada. Depois avaliar integração embarcada, templates,
+modo sem raciocínio e memória compartilhada com Whisper. “E2B” não deve ser tratado
+como estimativa automática de RAM de um modelo denso de 2 bilhões de parâmetros.
+
+Existe família **Qwen3.8** mais recente, incluindo 27B e variantes muito maiores.
+Ela fica fora da primeira rodada por adequação ao hardware e à tarefa; Qwen3.5 foi
+selecionado pelos tamanhos compactos disponíveis, não por ser a família mais nova.
+[Releases oficiais Qwen](https://github.com/QwenLM/Qwen3.8).
+
+- [ ] Estender `bench/eval_polish.py` para corpus fixo e provedor `local`; hoje o
+  lineup descreve principalmente `embedded` e `openrouter`.
+- [ ] Rodar primeiro 3.1 × 3.5 na nuvem; depois Qwen3.5-0.8B/2B e Gemma E2B locais.
+- [ ] Verificar disponibilidade real dos IDs/rotas e suporte do runtime antes de baixar pesos.
+- [ ] Usar somente texto para polimento, sem raciocínio quando suportado e com saída limitada.
+- [ ] Medir carregamento frio, execução quente, memória, erros, fallback e contenção
+  com Whisper/prévias; throughput de servidor não equivale a latência deste app.
+- [ ] Reavaliar 4B somente se a rodada menor justificar o custo.
+- [ ] Registrar vencedor ou manutenção do padrão, com configuração e resultado reproduzíveis.
+
+### M3 — Candidato novo de transcrição
+
+O checkpoint atual continua sendo o controle especializado em PT-BR. Não foi
+confirmado um sucessor direto desse mesmo fine-tune nesta pesquisa; uma eventual
+nova revisão deve ser comparada com o cache antes de qualquer atualização.
+[Model card atual](https://huggingface.co/freds0/distil-whisper-large-v3-ptbr).
+
+**Candidato prioritário:** `Qwen/Qwen3-ASR-0.6B-hf`; considerar
+`Qwen/Qwen3-ASR-1.7B-hf` depois da triagem. A família declara português e inferência
+offline/streaming. A versão nativa HF exige **Transformers >=5.13.0**; o ambiente
+atual está em **5.4.0**. O caminho original via pacote `qwen-asr` é uma alternativa
+distinta, não uma atualização transparente do loader Whisper.
+[Integração HF oficial](https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf),
+[pacote original](https://huggingface.co/Qwen/Qwen3-ASR-0.6B).
+
+- [ ] Criar POC em `bench/`, em ambiente isolado, sem substituir o Python/torch do app.
+- [ ] Confirmar viabilidade real de Python 3.14 + Windows + XPU, e identificar
+  explicitamente fallback para CPU; suporte CUDA não comprova suporte Intel Arc.
+- [ ] Implementar adaptação de processor, carregamento, geração e decodificação na POC.
+  Não reutilizar cegamente parâmetros específicos do Whisper.
+- [ ] Comparar Whisper atual com e sem adapter pessoal; avaliar Qwen inicialmente sem adapter.
+- [ ] Medir WER/CER contra referências humanas, nomes, siglas, pontuação, comandos,
+  silêncio, ruído, frases curtas e falas de 30–120 s.
+- [ ] Medir latência final, primeira prévia, memória e custo de atualizar o runtime.
+- [ ] Se aprovado, propor backend ASR opcional com seleção explícita, mantendo Whisper
+  recuperável e carregando adapter somente se compatível com base e arquitetura.
+- [ ] Registrar decisão antes de implementar seleção de modelos no aplicativo.
+
+O Nemotron já possui POC local e veredito em `bench/nemotron-poc.md`; não repetir a
+mesma rodada sem uma versão/configuração nova que justifique. F2 LocalAgreement
+permanece condicionado a mais falas longas e melhoria demonstrável.
+
+## 6. Protocolo e critérios para promover um modelo
+
+### Corpus e execução
+
+- [ ] Separar pelo menos 50 casos PT-BR revisados: fala cotidiana, nomes/siglas,
+  números/datas, negação, autocorreções, hesitações, comandos e termos do dicionário.
+- [ ] Incluir casos sintéticos de fronteira e amostras longas; coletar mais longas
+  se as quatro atuais forem insuficientes.
+- [ ] Reservar referências humanas de ASR e resultados esperados de polimento
+  separadamente. Uma reescrita elegante não é referência literal de transcrição.
+- [ ] Usar juiz LLM como apoio à triagem; decisão de fidelidade inclui revisão humana.
+- [ ] Executar candidatos com a mesma entrada, prompt e política de timeout;
+  começar com triagem curta e ampliar apenas os finalistas.
+- [ ] Fazer pelo menos três repetições por caso para finalistas de nuvem; medir
+  execuções frias e quentes separadamente nos locais e publicar o tamanho da amostra.
+- [ ] Registrar ID, revisão/quantização, runtime, dispositivo, provedor, parâmetros,
+  tokens, custo e taxa de falhas. Não versionar áudios/textos pessoais nos relatórios públicos.
+
+### Gates propostos
+
+Metas abaixo são critérios de decisão a validar, não ganhos já obtidos.
+
+| Dimensão | Critério |
+|---|---|
+| Fidelidade | Nenhuma alteração crítica observada em negação, números, nomes ou intenção no corpus de aceitação; todo caso crítico revisado |
+| ASR | WER/CER sem piora material no conjunto e nos recortes; tolerância inicial de até 0,5 ponto percentual absoluto em WER, com revisão dos erros |
+| Comandos/snippets | Todos os casos de regressão passam; zero expansão indevida do gatilho no corpus |
+| Velocidade | Para substituir padrão por rapidez, buscar redução >=20% no P50 da etapa, sem piora >10% no P95, repetida em nova rodada |
+| Qualidade como ganho | Se mais lento, só manter como opção explícita quando a melhora qualitativa justificar; não promover como padrão de velocidade |
+| Memória | Coexistência com Whisper e prévias sem OOM, paginação severa ou fallback de dispositivo não identificado |
+| Resiliência | Taxa de timeout/erro/fallback não piora; limites e resultados truncados testados |
+| Custo | Publicar custo por mil ditados e diferença contra controle; aumento de custo exige benefício registrado |
+| Reversibilidade | Voltar ao modelo anterior sem perder histórico, preferências ou adapter |
+
+Modelos que não passarem permanecem experimentais. O relatório deve aceitar também
+o resultado “manter o padrão atual”.
+
+## 7. R1 — Validação, entrega e retomada
+
+- [ ] Rodar testes focados após cada mudança e suíte completa/lint/formatação ao
+  integrar o conjunto; não executar downloads de modelo no CI de lógica pura.
+- [ ] Fazer ensaio manual: push-to-talk, mãos-livres, editar enquanto dita, falha de
+  colagem, recuperação, snippets, parágrafos, alternância de polimento e reinício.
+- [ ] Testar funcionamento offline com pesos em cache e fallback dos provedores.
+- [ ] Repetir telemetria em corpus controlado, registrando overhead de persistência;
+  evitar comparar apenas médias de históricos com usos diferentes.
+- [ ] Atualizar versão/changelog na entrega e registrar quais candidatos foram
+  aprovados, recusados ou ficaram sem dados suficientes.
+- [ ] Confirmar leitura pelo app novo de registros antigos e preservação de
+  `transcription`, `ground_truth`, áudio e adapter no retorno à versão anterior.
+- [ ] Atualizar os checkboxes deste documento com evidência e commit de cada entrega.
+
+Comandos existentes para validação:
+
+```powershell
+python -m pytest
+python -m ruff check .
+python -m ruff format --check .
+python bench/latency_report.py
+```
+
+## 8. Limites deste ciclo e decisões adotadas
+
+- **Formato:** documento Markdown versionável no repositório; este arquivo é a fila
+  de trabalho detalhada, e `ROADMAP.md` mantém a visão de produto.
+- **Armazenamento imediato:** JSONL coordenado, preservando consumidores existentes;
+  migração SQLite recebe tarefa própria somente se necessária.
+- **UX rápida:** opção na bandeja primeiro; um novo atalho global fica para depois.
+- **Modelos:** manutenção urgente do gerador e benchmark do polimento primeiro;
+  ASR novo é POC separada e não bloqueia correções.
+- **Dependências:** testar versões exigidas pelos candidatos isoladamente; manter
+  o ambiente XPU funcional enquanto se valida a atualização.
+- **Distribuição:** `.exe`, instaladores, notarização e novos backends móveis ficam
+  após estabilização e demanda de distribuição, conforme o roadmap existente.
+- **Pesquisa concluída nesta etapa:** disponibilidade e documentação consultadas;
+  nenhuma inferência nova de benchmark, instalação de runtime, troca de modelo,
+  retreino, alteração de `.env` ou migração de dataset foi executada.
+
+## 9. Primeiro lote recomendado
+
+1. **A0 + M1:** registrar baseline e preparar migração do gerador antigo.
+2. **A1:** centralizar e coordenar armazenamento com testes de concorrência.
+3. **A2 + A3:** tornar resultados recuperáveis e o histórico fiel ao texto final.
+4. **A4 + A5:** alternância rápida, telemetria identificável, documentação e CI.
+5. **M2:** comparar 3.1 × 3.5 e candidatos locais; promover apenas aprovados.
+6. **R1:** validar e entregar o conjunto; seguir M3 como experimento independente.
+
+Próxima ação concreta: iniciar A0 e M1, mantendo este documento como checklist de execução.

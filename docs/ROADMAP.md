@@ -1,5 +1,8 @@
 # Roadmap
 
+> Plano de execução atualizado em 16/09/2026: [Próximos passos imediatos](PLANO_PROXIMOS_PASSOS.md)
+> — checklist de confiabilidade, histórico, velocidade, documentação/CI e avaliação de modelos.
+
 ## Feito
 
 - **Reorganização em pacote `src/wisprflow/`** instalável, com entry points.
