@@ -375,9 +375,9 @@ já usado pelo projeto no polimento, após um teste específico de geração. Pr
   sobrescrever silenciosamente o `.env` existente.
   *Evidência (`547edcd`):* `RETIRED_MODELS` + `retired_model_warning()`: o ID antigo explícito
   continua sendo usado, com aviso e a troca sugerida; o `.env` nunca é reescrito.
-  Instruções no `.env.example`, README e CLAUDE.md. **Ação manual pendente nesta
-  máquina:** o `.env` local ainda fixa `google/gemini-2.0-flash-001`, ausente do
-  catálogo do OpenRouter em 24/09/2026; apagar a linha ou trocar o valor.
+  Instruções no `.env.example`, README e CLAUDE.md. O `.env` desta máquina fixava
+  `google/gemini-2.0-flash-001`, ausente do catálogo; a linha foi apagada em 24/09/2026
+  com autorização (arquivo fora do git), e a geração passou ao padrão novo.
 - [x] Validar retorno não vazio, quantidade de frases, palavras-alvo e instruções
   de formato; evitar adicionar respostas inválidas à fila.
   *Evidência (`547edcd`):* `validate_sentences()` descarta linha sem palavra-alvo (normalizada como
@@ -406,7 +406,7 @@ já usado pelo projeto no polimento, após um teste específico de geração. Pr
 
 **Concluído quando:** nenhuma instalação nova depende do padrão Gemini 2.0 e a geração
 com o substituto funciona; escolhas explícitas do usuário são respeitadas.
-*✔ 24/09/2026 (`547edcd`)*, com a ressalva do `.env` desta máquina acima.
+*✔ 24/09/2026 (`547edcd`)*; o `.env` desta máquina foi corrigido no mesmo dia.
 
 ### M2 — Candidatos de polimento
 
@@ -464,6 +464,11 @@ selecionado pelos tamanhos compactos disponíveis, não por ser a família mais 
   com Whisper/prévias; throughput de servidor não equivale a latência deste app.
 - [ ] Reavaliar 4B somente se a rodada menor justificar o custo.
 - [ ] Registrar vencedor ou manutenção do padrão, com configuração e resultado reproduzíveis.
+- [ ] Definir como um padrão novo chega a quem já salvou preferências: `save_settings()`
+  grava **todas** as chaves, inclusive `openrouter_model`, então o valor da época fica
+  congelado (visto em 24/09/2026 no `settings.json` desta máquina, a mesma armadilha do
+  `.env`). Opções: gravar só o que o usuário escolheu, ou migrar valores iguais ao
+  padrão anterior. Coordenar com o ler–mesclar–gravar da A4.
 
 ### M3 — Candidato novo de transcrição
 
@@ -511,7 +516,8 @@ sem que nada no projeto avisasse.
   (24/09/2026): 10 IDs, **1 problema** — o `.env` desta máquina fixa o 2.0, ausente — e
   3 com versão mais nova: `gemini-3.1-flash-lite` (padrão do polimento e escolha no
   `settings.json`) → 3.5 Flash-Lite; `gemini-3-flash-preview` (sugestão da UI e bench)
-  → 3.5–3.8 Flash; e o próprio 2.0.
+  → 3.5–3.8 Flash; e o próprio 2.0. Com o `.env` corrigido, `--strict` passou: 0
+  problemas, 2 com versão mais nova (ambos da M2).
 - [ ] Rodar `bench/check_models.py` antes de cada benchmark e entrega (entra no R1).
 - [ ] Agendar no CI (semanal, sem chave) junto da A5, abrindo aviso em vez de quebrar o
   build por versão nova.
