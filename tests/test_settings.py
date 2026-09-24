@@ -146,3 +146,11 @@ def test_is_valid_hotkey():
     assert not hotkey.is_valid_hotkey("ctrl + a")  # combo só com modificadores ('a' não é)
     assert not hotkey.is_valid_hotkey("")
     assert not hotkey.is_valid_hotkey("ab")  # mais de um caractere e fora do mapa
+
+
+def test_status_extra_acrescenta_progresso_sem_sobrescrever_base(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    settings.write_status("carregando", extra={"phase": "download", "progress": 0.5, "state": "x"})
+    s = settings.read_status()
+    assert s["state"] == "carregando"  # campo base não é sobrescrito pelo extra
+    assert s["phase"] == "download" and s["progress"] == 0.5

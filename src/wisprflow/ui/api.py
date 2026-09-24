@@ -155,11 +155,24 @@ class Api:
         pid = s.get("pid")
         if pid and not settings.pid_alive(pid):
             return {"state": "offline", "hist_token": self._hist_token()}
-        return {
+        out = {
             "state": s.get("state", "offline"),
             "detail": s.get("detail", ""),
             "hist_token": self._hist_token(),
         }
+        # Progresso do preparo do modelo (só publicado durante "carregando").
+        for key in (
+            "phase",
+            "progress",
+            "stage",
+            "stage_label",
+            "stage_end",
+            "bytes_done",
+            "bytes_total",
+        ):
+            if key in s:
+                out[key] = s[key]
+        return out
 
     def hist_token(self) -> str:
         """Carimbo de frescor do histórico, exposto ao JS.

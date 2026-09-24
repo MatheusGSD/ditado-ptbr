@@ -550,3 +550,25 @@ def test_dictionary_suggestion_dismiss(api, tmp_path, monkeypatch):
     assert api.get_dictionary_suggestions() == [{"from": "matheus", "to": "Matheus", "count": 2}]
     assert api.dismiss_suggestion("matheus", "Matheus")["ok"] is True
     assert api.get_dictionary_suggestions() == []  # dispensada não volta
+
+
+def test_get_status_repassa_progresso_do_carregamento(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    settings.write_status(
+        "carregando",
+        extra={
+            "phase": "download",
+            "progress": 0.25,
+            "stage": "download",
+            "bytes_done": 10,
+            "bytes_total": 40,
+        },
+    )
+    s = api.get_status()
+    assert s["state"] == "carregando"
+    assert (s["phase"], s["progress"], s["bytes_done"], s["bytes_total"]) == (
+        "download",
+        0.25,
+        10,
+        40,
+    )

@@ -29,13 +29,17 @@ pip install -e .[training]    # + pipeline de treino adaptativo
 pip install -e .[training,dev]  # + ferramentas de desenvolvimento (ruff, pytest)
 ```
 
-Na primeira execução, o modelo (~1,5 GB) é baixado automaticamente e cacheado pelo
-Hugging Face. Para pré-baixar e evitar rate-limits:
+Na primeira execução, o modelo (~3 GB) é baixado automaticamente e cacheado pelo
+Hugging Face — a janela mostra o progresso do download e, nos inícios seguintes, o do
+carregamento. Para pré-baixar e evitar rate-limits:
 
 ```bash
 huggingface-cli login   # uma vez
-python -c "from huggingface_hub import snapshot_download; snapshot_download('freds0/distil-whisper-large-v3-ptbr')"
+python -c "from huggingface_hub import snapshot_download; snapshot_download('freds0/distil-whisper-large-v3-ptbr', allow_patterns=['*.json', '*.txt', 'model.safetensors'])"
 ```
+
+`allow_patterns` baixa só o necessário: o repositório também traz sobras do treino do
+autor (`model_1.safetensors` + `optimizer.bin`, ~7 GB) que o app não usa.
 
 ## Uso
 

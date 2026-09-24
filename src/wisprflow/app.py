@@ -37,7 +37,8 @@ import sounddevice as sd
 
 from . import __version__, commands, config, dictionary, partials, settings, snippets, vad
 from .icon import TILE_IDLE, TILE_RECORDING, mic_image
-from .model import load_model, transcribe, warmup
+from .load_progress import LoadProgress
+from .model import is_model_cached, load_model, transcribe, warmup
 from .platform import (
     HotkeyListener,
     IndicatorAdapter,
@@ -204,8 +205,15 @@ class WisprApp:
         # logon passa --sem-janela (ver autostart._launch_argv).
         if "--sem-janela" not in sys.argv:
             launch_window()
-        self._set_title("carregando modelo...")
-        self._notify("Carregando modelo... (pode levar alguns segundos)")
+        if is_model_cached():
+            self._set_title("carregando modelo...")
+            self._notify("Carregando modelo... (pode levar alguns segundos)")
+        else:
+            self._set_title("baixando modelo...")
+            self._notify(
+                "Baixando o modelo de transcrição (~3 GB, só na primeira vez). "
+                "Acompanhe o progresso na janela."
+            )
         try:
             self._load_model()
             self._start_worker()
@@ -242,11 +250,21 @@ class WisprApp:
 
     # --- Carregamento do modelo ---
 
+    def _publish_load_progress(self, payload: dict) -> None:
+        """Publica o avanço do preparo p/ a janela (status.json) e o tooltip da bandeja."""
+        settings.write_status("carregando", extra=payload)
+        verb = "baixando" if payload.get("phase") == "download" else "carregando"
+        self._set_title(f"{verb} modelo... {round(payload.get('progress', 0) * 100)}%")
+
     def _load_model(self) -> None:
         print("Carregando modelo...", flush=True)
-        settings.write_status("carregando")
-        self._processor, self._model, self._device = load_model(device=settings.effective_device())
+        progress = LoadProgress(self._publish_load_progress)
+        self._processor, self._model, self._device = load_model(
+            device=settings.effective_device(), progress=progress
+        )
+        progress.stage_progress("warmup")
         warmup(self._processor, self._model, self._device)
+        progress.stage_progress("warmup", 1.0)
         name = config.get_device_name(self._device)
         # Retrato do runtime para a janela (processo separado) exibir o device
         # real sem importar torch nem carregar o modelo.

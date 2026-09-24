@@ -371,6 +371,44 @@
   .banner.is-warn { border-color: #E6C9A8; background: #FBF3E8; }
   .banner.is-warn .b-ico { color: #9A6B1F; }
 
+  /* Progresso do preparo do modelo (download na 1ª vez / carregamento a cada início) */
+  .banner .b-body { flex: 1 1 auto; min-width: 0; }
+  .b-progress {
+    position: relative; overflow: hidden;
+    height: 6px; margin-top: 9px;
+    border-radius: 999px;
+    background: rgba(14, 124, 102, 0.14);
+  }
+  .b-progress[hidden], .b-meta[hidden] { display: none; }
+  .b-bar {
+    height: 100%; width: 0%;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width 0.45s ease-out;
+  }
+  /* Brilho que corre sobre a barra: mostra atividade mesmo nas etapas sem
+     progresso fino (enviar p/ GPU, aquecer) em que a largura fica parada. */
+  .b-progress::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.55) 50%, transparent 100%);
+    transform: translateX(-100%);
+    animation: b-shimmer 1.4s ease-in-out infinite;
+  }
+  @keyframes b-shimmer { to { transform: translateX(100%); } }
+  .b-meta {
+    display: block; margin-top: 6px;
+    font-size: 12px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .b-ico .spin { animation: b-spin 0.9s linear infinite; transform-origin: 50% 50%; }
+  @keyframes b-spin { to { transform: rotate(360deg); } }
+  .b-ico .drop { animation: b-drop 1.2s ease-in-out infinite; }
+  @keyframes b-drop { 0%, 100% { transform: translateY(-1.5px); } 50% { transform: translateY(1.5px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .b-progress::after, .b-ico .spin, .b-ico .drop { animation: none; }
+    .b-bar { transition: none; }
+  }
+
   /* ===================================================================
      Botões
      =================================================================== */
@@ -728,10 +766,12 @@
       <section id="screen-historico" class="screen is-active" aria-labelledby="hist-title">
         <!-- Banner de setup/onboarding — dirigido por Api.get_status() (oculto por padrão). -->
         <div id="setup-banner" class="banner" role="status" aria-live="polite" hidden>
-          <span class="b-ico" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="13"></line><line x1="12" y1="16.5" x2="12" y2="16.5"></line></svg>
-          </span>
-          <span class="b-text" id="setup-text"></span>
+          <span class="b-ico" id="setup-ico" aria-hidden="true"></span>
+          <div class="b-body">
+            <span class="b-text" id="setup-text"></span>
+            <div class="b-progress" id="setup-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden><div class="b-bar" id="setup-bar"></div></div>
+            <span class="b-meta" id="setup-meta" hidden></span>
+          </div>
         </div>
         <div class="page-head">
           <div>
@@ -2229,7 +2269,14 @@ function toast(msg) {
    Estado ao vivo: reflete o app de ditado (status.json via Api.get_status).
    ===================================================================== */
 // Banner de onboarding/setup no Histórico (kind: "busy" | "warn" | null=oculto).
-function setBanner(kind, text) {
+// opts: { icon: "info"|"download"|"spin", progress: 0–1 (mostra barra), meta: texto }.
+const BANNER_ICONS = {
+  info: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="13"></line><line x1="12" y1="16.5" x2="12" y2="16.5"></line></svg>',
+  download: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><g class="drop"><line x1="12" y1="4" x2="12" y2="14"></line><polyline points="7.5 9.5 12 14 16.5 9.5"></polyline></g><path d="M5 17.5v1.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1.5"></path></svg>',
+  spin: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" opacity="0.22"></circle><path class="spin" d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"></path></svg>',
+};
+let bannerIcon = null;
+function setBanner(kind, text, opts = {}) {
   const el = document.getElementById("setup-banner");
   const t = document.getElementById("setup-text");
   if (!el || !t) return;
@@ -2237,7 +2284,84 @@ function setBanner(kind, text) {
   el.classList.remove("is-busy", "is-warn");
   el.classList.add(kind === "warn" ? "is-warn" : "is-busy");
   t.textContent = text;
+  const icon = opts.icon || "info";
+  if (icon !== bannerIcon) {  // só troca o SVG quando muda (não reinicia a animação a cada poll)
+    document.getElementById("setup-ico").innerHTML = BANNER_ICONS[icon];
+    bannerIcon = icon;
+  }
+  const bar = document.getElementById("setup-progress");
+  const has = typeof opts.progress === "number";
+  bar.hidden = !has;
+  if (has) {
+    const pct = Math.round(Math.min(Math.max(opts.progress, 0), 1) * 1000) / 10;
+    document.getElementById("setup-bar").style.width = pct + "%";
+    bar.setAttribute("aria-valuenow", String(Math.round(pct)));
+  }
+  const meta = document.getElementById("setup-meta");
+  meta.hidden = !opts.meta;
+  meta.textContent = opts.meta || "";
   el.hidden = false;
+}
+
+// Tamanho em PT-BR (vírgula decimal), como o load_progress.format_bytes do Python.
+function fmtBytes(n) {
+  const units = ["B", "KB", "MB", "GB"];
+  let u = 0;
+  while (n >= 1024 && u < units.length - 1) { n /= 1024; u++; }
+  return u === 0 ? `${Math.round(n)} B` : `${n.toFixed(1).replace(".", ",")} ${units[u]}`;
+}
+function fmtEta(sec) {
+  if (!isFinite(sec) || sec <= 0) return "";
+  if (sec < 60) return `~${Math.max(1, Math.round(sec))} s restantes`;
+  return `~${Math.round(sec / 60)} min restantes`;
+}
+
+// Estado do preparo do modelo entre polls: barra monotônica por fase (o download
+// descobre o tamanho total aos poucos) + velocidade média móvel p/ o tempo restante.
+// No carregamento, etapas sem progresso fino (importar libs, enviar p/ GPU,
+// aquecer) avançam sozinhas dentro da própria faixa (até 90% dela, desacelerando)
+// — a barra nunca chega ao fim da etapa antes do app confirmar.
+const prep = { phase: null, shown: 0, lastBytes: 0, lastT: 0, speed: 0, stage: null, stageT: 0, stageBase: 0 };
+function renderModelPrep(s) {
+  const phase = s.phase || "load";
+  const now = performance.now() / 1000;
+  if (phase !== prep.phase) {
+    Object.assign(prep, { phase, shown: 0, lastBytes: 0, lastT: 0, speed: 0, stage: null });
+  }
+  let target = typeof s.progress === "number" ? s.progress : 0;
+  if (phase === "load") {
+    if (s.stage !== prep.stage) Object.assign(prep, { stage: s.stage, stageT: now, stageBase: target });
+    if (typeof s.stage_end === "number") {
+      const eased = 0.9 * (1 - Math.exp(-(now - prep.stageT) / 2.5));
+      target = Math.max(target, prep.stageBase + (s.stage_end - prep.stageBase) * eased);
+    }
+  }
+  prep.shown = Math.max(prep.shown, target);
+  const pct = Math.floor(prep.shown * 100);
+
+  if (phase === "download") {
+    const done = s.bytes_done || 0, total = s.bytes_total || 0;
+    if (prep.lastT && done > prep.lastBytes) {
+      const inst = (done - prep.lastBytes) / (now - prep.lastT);
+      prep.speed = prep.speed ? prep.speed * 0.7 + inst * 0.3 : inst;
+    }
+    if (done !== prep.lastBytes) { prep.lastBytes = done; prep.lastT = now; }
+    const parts = [];
+    if (total) parts.push(`${fmtBytes(done)} de ${fmtBytes(total)}`);
+    parts.push(`${pct}%`);
+    if (prep.speed > 0) {
+      parts.push(`${fmtBytes(prep.speed)}/s`);
+      if (total) parts.push(fmtEta((total - done) / prep.speed));
+    }
+    setBanner("busy",
+      "Baixando o modelo de transcrição — só na primeira vez. O ditado começa a funcionar quando terminar.",
+      { icon: "download", progress: prep.shown, meta: parts.filter(Boolean).join(" · ") });
+  } else {
+    const label = s.stage_label ? ` · ${s.stage_label}` : "";
+    setBanner("busy",
+      "Carregando o modelo de transcrição… o ditado fica pronto em alguns segundos.",
+      { icon: "spin", progress: prep.shown, meta: `${pct}%${label}` });
+  }
 }
 
 let lastHistToken = null;  // carimbo do metadata.jsonl visto no último poll
@@ -2257,7 +2381,7 @@ function applyStatus(s) {
 
   // Banner de onboarding guiado pelo estado real do app de ditado.
   if (st === "carregando") {
-    setBanner("busy", "Preparando o modelo… Na primeira vez, baixa ~1,5 GB e pode levar alguns minutos. O ditado começa a funcionar quando ficar pronto.");
+    renderModelPrep(s);
   } else if (st === "offline") {
     setBanner("warn", "O app de ditado não está ativo. Se o ditado não funcionar, confira a permissão do atalho — Windows: rodar como Administrador · macOS: Acessibilidade/Monitoramento de Entrada · Linux: usar X11.");
   } else if (st === "erro") {
@@ -2289,15 +2413,24 @@ async function init() {
   await loadHistory();
   await loadSettings();
   if (state.live && API && API.get_status) {
+    let fast = false;  // poll acelerado enquanto o modelo carrega (barra fluida)
     const poll = async () => {
-      try { applyStatus(await API.get_status()); } catch (e) {}
+      try {
+        const st = await API.get_status();
+        fast = !!(st && st.state === "carregando");
+        applyStatus(st);
+      } catch (e) {}
       // Instância única: a bandeja pode pedir p/ trocar de tela (em vez de abrir 2ª janela).
       if (API.poll_command) {
         try { const c = await API.poll_command(); if (c && c.screen) showScreen(c.screen); } catch (e) {}
       }
     };
-    poll();
-    setInterval(poll, 1200);  // estado ao vivo + comandos da bandeja
+    // Estado ao vivo + comandos da bandeja.
+    const loop = async () => {
+      await poll();
+      setTimeout(loop, fast ? 400 : 1200);
+    };
+    loop();
   }
 }
 init();

@@ -56,9 +56,12 @@ raw text on any failure** — never blocking dictation. `embedded`/`local` keep 
 mode truly offline; keep polish optional regardless. See memory for model choices
 (Qwen2.5-1.5B / Tucano2 / Gemma).
 
-First run downloads ~1.5 GB model, cached by Hugging Face. `wisprflow.model` sets
-`HF_HUB_OFFLINE=1` before importing transformers to avoid rate-limit (429) errors, with a
-fallback to online if the cache is missing.
+First run downloads ~3 GB (only `model.MODEL_FILES` — the repo also holds ~7 GB of the author's
+training leftovers), cached by Hugging Face. `wisprflow.model` sets `HF_HUB_OFFLINE=1` before
+importing transformers to avoid rate-limit (429) errors; `is_model_cached()` decides between
+`download_model()` (temporarily online — the hub reads the flag at import, so `_online()` also
+flips `huggingface_hub.constants`) and loading from cache. `load_progress.LoadProgress` turns
+download bytes + load stages into a `status.json` payload that the window renders as a progress bar.
 
 ## Architecture
 
@@ -67,6 +70,7 @@ src/wisprflow/
 ├─ config.py        # MODEL_ID, SAMPLE_RATE, HOTKEY, thresholds, data paths,
 │                   #   get_device()/get_dtype()/get_device_name(). torch imported lazily.
 ├─ model.py         # load_model(), transcribe(), warmup() — single shared source
+├─ load_progress.py # pure: LoadProgress (download bytes + load stages → status payload), tqdm shim
 ├─ app.py           # WisprApp (tray + hotkey + transcription worker) + main()
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
 ├─ polish.py        # LLM cleanup via OpenAI-compat HTTP (OpenRouter OR local server, stdlib urllib)

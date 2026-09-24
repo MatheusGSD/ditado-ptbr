@@ -7,7 +7,7 @@ Build (a partir da raiz do repositório, com o pacote instalado):
     pyinstaller packaging/WisprflowLocal.spec --clean --noconfirm
     # ou: python scripts/build.py
 
-O modelo (~1.5 GB) NÃO é embutido — é baixado no primeiro uso e cacheado pelo
+O modelo (~3 GB) NÃO é embutido — é baixado no primeiro uso e cacheado pelo
 Hugging Face. Mantém-se o modo onedir (COLLECT): startup mais rápido que onefile
 e evita re-extrair o torch a cada execução.
 

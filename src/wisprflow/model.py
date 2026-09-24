@@ -10,22 +10,124 @@ import os
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")  # evita rate-limit (429) usando o cache
 
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
 from . import config
+from .load_progress import LoadProgress, make_tqdm
+
+# Só o necessário para inferência. O repositório do modelo também traz sobras do
+# treino do autor (``model_1.safetensors`` = professor large-v3, ~6 GB, e
+# ``optimizer.bin``, ~1 GB) que o transformers nunca lê — baixar tudo triplicava
+# o download da 1ª execução.
+MODEL_FILES: list[str] = ["*.json", "*.txt", "model.safetensors"]
+_REQUIRED_FILES = (
+    "config.json",
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "model.safetensors",
+)
 
 
-def load_model(adapter_dir: str | Path | None = None, device: str | None = None):
-    """Carrega processor + modelo, com fallback online e adapter PEFT opcional.
+def is_model_cached(model_id: str | None = None) -> bool:
+    """True se os arquivos essenciais do modelo já estão no cache do Hugging Face."""
+    from huggingface_hub import try_to_load_from_cache
 
-    Tenta carregar do cache local (HF_HUB_OFFLINE=1); se não encontrar, baixa
-    o modelo (~1.5 GB). Se houver um adapter LoRA em `adapter_dir`, ele é
-    aplicado sobre o modelo base.
+    model_id = model_id or config.MODEL_ID
+    try:
+        return all(
+            isinstance(try_to_load_from_cache(model_id, name), str) for name in _REQUIRED_FILES
+        )
+    except Exception:
+        return False
+
+
+@contextmanager
+def _online():
+    """Liga o acesso à rede temporariamente (o módulo roda com HF_HUB_OFFLINE=1).
+
+    O ``huggingface_hub`` lê a variável uma única vez, ao ser importado — mudar só
+    ``os.environ`` depois não tem efeito. Por isso atualiza também a constante.
+    """
+    import huggingface_hub.constants as hf_constants
+
+    prev_env = os.environ.get("HF_HUB_OFFLINE")
+    prev_const = hf_constants.HF_HUB_OFFLINE
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    hf_constants.HF_HUB_OFFLINE = False
+    try:
+        yield
+    finally:
+        hf_constants.HF_HUB_OFFLINE = prev_const
+        if prev_env is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = prev_env
+
+
+def download_model(progress: LoadProgress | None = None, model_id: str | None = None) -> None:
+    """Baixa (ou completa) o modelo no cache, reportando bytes ao ``progress``."""
+    from huggingface_hub import snapshot_download
+
+    print("Cache não encontrado, baixando modelo (~3 GB)...", flush=True)
+    tqdm_class = make_tqdm(progress.download, unit="B") if progress else None
+    with _online():
+        snapshot_download(
+            model_id or config.MODEL_ID, allow_patterns=MODEL_FILES, tqdm_class=tqdm_class
+        )
+
+
+@contextmanager
+def _weights_progress(progress: LoadProgress | None):
+    """Liga o loop "Loading weights" do transformers à barra de progresso.
+
+    O transformers 5 itera os tensores com ``core_model_loading.tqdm`` sem expor
+    um parâmetro para trocá-lo; substituímos o nome só durante o carregamento. Se
+    a versão instalada não tiver esse ponto, a etapa apenas avança sem granulação.
+    """
+    try:
+        import transformers.core_model_loading as cml
+    except Exception:
+        cml = None
+    original = getattr(cml, "tqdm", None)
+    if progress is None or original is None:
+        yield
+        return
+
+    def on_update(done, total):
+        if total:
+            progress.stage_progress("weights", done / total)
+
+    cml.tqdm = make_tqdm(on_update)
+    try:
+        yield
+    finally:
+        cml.tqdm = original
+
+
+def load_model(
+    adapter_dir: str | Path | None = None,
+    device: str | None = None,
+    progress: LoadProgress | None = None,
+):
+    """Carrega processor + modelo, com download na 1ª vez e adapter PEFT opcional.
+
+    Carrega do cache local (HF_HUB_OFFLINE=1). Se o modelo ainda não estiver no
+    cache — ou o cache estiver incompleto/corrompido — baixa só os arquivos de
+    inferência (~3 GB) e tenta de novo. Se houver um adapter LoRA em
+    ``adapter_dir``, ele é aplicado sobre o modelo base. ``progress`` (opcional)
+    recebe o avanço do download e de cada etapa do carregamento.
 
     Retorna ``(processor, model, device)``.
     """
+
+    def stage(name: str, frac: float = 0.0) -> None:
+        if progress is not None:
+            progress.stage_progress(name, frac)
+
+    stage("libs")  # importar torch+transformers leva segundos no 1º uso
     import torch  # noqa: F401  (garante torch carregado antes do transformers)
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
@@ -35,21 +137,31 @@ def load_model(adapter_dir: str | Path | None = None, device: str | None = None)
     adapter_dir = Path(adapter_dir) if adapter_dir is not None else config.ADAPTER_DIR
 
     def _from_pretrained():
+        stage("processor")
         processor = AutoProcessor.from_pretrained(config.MODEL_ID)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(config.MODEL_ID, dtype=dtype)
+        stage("weights")
+        with _weights_progress(progress):
+            model = AutoModelForSpeechSeq2Seq.from_pretrained(config.MODEL_ID, dtype=dtype)
         return processor, model
 
+    downloaded = False
+    if not is_model_cached():
+        download_model(progress)
+        downloaded = True
     try:
         processor, model = _from_pretrained()
     except Exception:
-        os.environ["HF_HUB_OFFLINE"] = "0"
-        print("Cache não encontrado, baixando modelo (~1.5 GB)...", flush=True)
+        if downloaded:
+            raise
+        download_model(progress)  # cache incompleto: completa o que faltar
         processor, model = _from_pretrained()
 
+    stage("device")
     model.eval()
     model = model.to(device)
 
     if (adapter_dir / "adapter_config.json").exists():
+        stage("adapter")
         try:
             from peft import PeftModel
 

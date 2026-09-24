@@ -147,12 +147,17 @@ def read_runtime() -> dict:
 # janela distinguir "app rodando" de "app fechado" (status obsoleto).
 
 
-def write_status(state: str, detail: str = "") -> None:
-    """Publica o estado atual do app de ditado. Best-effort (não derruba o app)."""
+def write_status(state: str, detail: str = "", extra: dict | None = None) -> None:
+    """Publica o estado atual do app de ditado. Best-effort (não derruba o app).
+
+    ``extra`` acrescenta campos ao status — ex.: o progresso do preparo do modelo
+    (``phase``/``progress``/``stage``/``bytes_*``) enquanto o estado é "carregando".
+    """
+    data = {"state": state, "detail": detail, "pid": os.getpid(), "ts": time.time()}
+    if extra:
+        data.update({k: v for k, v in extra.items() if k not in data})
     try:
-        _write_json_atomic(
-            STATUS_FILE, {"state": state, "detail": detail, "pid": os.getpid(), "ts": time.time()}
-        )
+        _write_json_atomic(STATUS_FILE, data)
     except OSError:
         pass
 
