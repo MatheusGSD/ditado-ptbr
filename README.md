@@ -6,13 +6,15 @@ Funciona em **qualquer aplicativo**: segure uma tecla para gravar, solte para tr
 e o texto é colado onde o cursor estiver — um clone local do Wisprflow.
 
 Roda em **Windows, macOS e Linux**, em **GPU** (NVIDIA/CUDA, Intel Arc/XPU, Apple/MPS) ou
-**CPU** (mais lento). Inclui um pipeline de treino adaptativo que aprende com seus erros.
+**CPU** (mais lento). Tem uma janela de Histórico e Configurações, um widget flutuante,
+modo mãos-livres, comandos de voz, dicionário pessoal, snippets, polimento opcional por LLM e
+um pipeline de treino adaptativo que aprende com seus erros.
 
 ---
 
 ## Requisitos
 
-- Python 3.10+
+- Python 3.11+ (usado no dia a dia: 3.14 no Windows)
 - Microfone
 - GPU recomendada (funciona em CPU, porém mais lento)
 - Permissões por SO (ver [Plataformas](docs/PLATFORMS.md)):
@@ -44,20 +46,34 @@ autor (`model_1.safetensors` + `optimizer.bin`, ~7 GB) que o app não usa.
 ## Uso
 
 ```bash
-wisprflow        # inicia o app (bandeja do sistema)
+wisprflow        # inicia o app (bandeja + janela)
 # equivalente: python -m wisprflow
 ```
 
-1. Um ícone de **microfone** (azul) aparece na bandeja do sistema.
-2. **Segure `Right Ctrl`** → o ícone fica vermelho, uma barra **● ouvindo** aparece no rodapé
-   e o microfone ativa.
-3. Fale em português.
-4. **Solte `Right Ctrl`** → a barra some e o texto é transcrito e colado automaticamente.
+1. Um ícone de **microfone** aparece na bandeja e a janela abre no Histórico.
+2. **Segure `Right Ctrl`** e fale. O widget flutuante (orb) muda de cor e mostra uma prévia
+   do texto enquanto você fala.
+3. **Solte** → o texto é transcrito e colado onde o cursor estiver.
 
-Para sair: clique com o botão direito no ícone → **Sair**.
+Para sair: botão direito no ícone da bandeja → **Sair** (fecha a janela junto).
 
-Para trocar a tecla, defina a variável de ambiente `WISPRFLOW_HOTKEY` (ex.: `right shift`,
-`f9`, `ctrl`) — veja os nomes aceitos em `src/wisprflow/platform/hotkey.py`.
+- **Atalho:** troque em Configurações → Atalho; vale na hora, sem reiniciar. A variável
+  `WISPRFLOW_HOTKEY` (ex.: `right shift`, `f9`) define só o valor inicial.
+- **Mãos-livres:** clique no orb (ou "Modo mãos-livres" na bandeja). Fale e pause: cada frase
+  é colada sozinha. Clique de novo para parar.
+- **Comandos de voz:** "novo parágrafo" e "nova linha" no meio do ditado viram quebras;
+  "Parágrafo." dito sozinho insere uma quebra de parágrafo; "apaga isso" ou "desfazer" ditos
+  sozinhos enviam Ctrl+Z (Cmd+Z no macOS). Junto com outras palavras, "apaga isso" é texto
+  comum.
+- **Dicionário pessoal:** nomes e jargão com a grafia certa (substituição sempre ligada e
+  offline); o Histórico sugere termos a partir das suas correções.
+- **Snippets:** um gatilho falado cola um texto pronto (ex.: sua assinatura).
+- **Histórico:** mostra o texto que foi colado e, no botão de versões, o original, o polido e
+  o final. Se a colagem falhar, o ditado fica salvo com o selo "Não colado" e o botão
+  "Tentar colar novamente" — o app nunca recola sozinho. "Corrigir" edita a transcrição
+  original, que é o que treina o modelo.
+- **Bandeja:** Histórico, Configurações, **Modo de ditado** (Rápido ou Com polimento),
+  **Copiar último ditado**, Modo mãos-livres e, na instalação via pip, os itens de treino.
 
 ### Forçar CPU
 
@@ -65,6 +81,8 @@ Para trocar a tecla, defina a variável de ambiente `WISPRFLOW_HOTKEY` (ex.: `ri
 WISPRFLOW_FORCE_CPU=1 wisprflow     # macOS/Linux
 set WISPRFLOW_FORCE_CPU=1 && wisprflow   # Windows (cmd)
 ```
+
+Ou escolha o processamento em Configurações (vale ao reiniciar o app).
 
 ### Abrir por um ícone
 
@@ -88,21 +106,31 @@ wisprflow-autostart            # instala (schtasks/launchd/XDG conforme o SO)
 wisprflow-autostart --remove   # remove
 ```
 
+No autostart o app sobe só na bandeja, sem abrir a janela.
+
 ---
 
 ## Polimento por LLM (opcional)
 
 Uma etapa **opcional** limpa a transcrição antes de colar: remove cacoetes ("é…", "tipo",
-"né"), corrige pontuação e gramática, preservando o sentido e o registro. Ex.:
-*"ãã então manda pro joão que a reunião foi cancelada"* → *"Avise o João que a reunião foi
-cancelada."*
+"né"), corrige pontuação e gramática, preservando as palavras, o sentido e o registro. Ex.:
+*"ãã então tipo a gente precisa marcar a reunião né pra semana que vem"* → *"Então, a gente
+precisa marcar a reunião para a semana que vem."*
 
-- Ative em **Configurações → Polimento por LLM** (desligado por padrão → o ditado segue
-  **100% offline** sem ele).
-- Provedor atual: **OpenRouter**. Informe a chave (`OPENROUTER_API_KEY`, do `.env` ou no campo
-  da janela) e escolha um modelo leve — padrão `google/gemma-3-4b-it`.
-- Se o LLM falhar (sem chave, offline, timeout), o texto **cru** é colado mesmo assim — o
-  polimento nunca trava o ditado.
+- **Desligado por padrão**: sem ele, o ditado é 100% offline. Ligue em Configurações →
+  Polimento por LLM ou pela bandeja em **Modo de ditado**; vale no próximo ditado.
+- Três provedores:
+  - **OpenRouter** (nuvem, padrão `google/gemini-3.1-flash-lite`, escolhido por benchmark):
+    precisa da chave `OPENROUTER_API_KEY` (`.env` ou campo da janela). Na nuvem, o polimento
+    leva cerca de 1,5 s.
+  - **Servidor local** (offline): qualquer servidor compatível com a API da OpenAI na
+    máquina (Ollama, llama-server), sem chave.
+  - **Embarcado** (offline): um modelo do Hugging Face carregado dentro do app, como o
+    Whisper (padrão `Qwen/Qwen2.5-1.5B-Instruct`).
+- Se o LLM falhar, demorar além do prazo (4 s na nuvem, 30 s no local), responder algo
+  desproporcional ou engolir um comando de voz, o texto **sem polimento** é colado — o
+  polimento nunca trava o ditado. Cada ditado registra o modo, o modelo e o motivo de um
+  fallback; o rodapé do Histórico separa a latência por modo.
 - O texto polido é guardado junto do áudio (campo `polished`) para alimentar o treino futuro,
   sem virar "verdade" de treino automaticamente.
 - A chave fica em **texto plano** localmente (no `.env` ou em `settings.json` na pasta de dados).
@@ -113,7 +141,7 @@ cancelada."*
 
 ## Treino adaptativo
 
-O app salva cada transcrição em `dataset/` e pode aprender com seus erros recorrentes:
+O app salva cada ditado na pasta de dados e pode aprender com seus erros recorrentes:
 
 ```bash
 wisprflow-read-aloud   # sessão de leitura guiada (coleta áudio rotulado)
@@ -125,6 +153,8 @@ A geração de frases usa OpenRouter (padrão `google/gemini-3.5-flash-lite`). C
 `.env.example` para `.env` e defina `OPENROUTER_API_KEY`. Sem isso, apenas a geração
 falha — o ditado funciona normal. Se o seu `.env` antigo fixa
 `OPENROUTER_MODEL=google/gemini-2.0-flash-001`, apague essa linha: o modelo saiu do ar.
+Modelos de nuvem são lançados e aposentados o tempo todo: `python bench/check_models.py`
+confere todos os IDs em uso contra o catálogo do OpenRouter.
 
 Os comandos acima também estão acessíveis pelo menu da bandeja.
 
@@ -148,12 +178,18 @@ python scripts/build.py          # → dist/WisprflowLocal/
 ```
 src/wisprflow/
 ├─ config.py        # constantes, paths e seleção de dispositivo (CUDA/XPU/MPS/CPU)
+├─ settings.py      # preferências (settings.json) compartilhadas por bandeja e janela
 ├─ model.py         # carregamento + transcrição do Whisper (compartilhado)
-├─ app.py           # WisprApp: bandeja + atalho + worker de transcrição
-├─ icon.py          # glifo de microfone (bandeja + .ico do .exe + atalho)
-├─ autostart.py     # autostart por SO
-├─ launcher.py      # atalho clicável p/ abrir o app (elevado no Windows)
-├─ platform/        # integração com o SO: hotkey, clipboard, terminal, log
+├─ storage.py       # histórico (metadata.jsonl + áudios) com lock entre processos
+├─ app.py           # WisprApp: bandeja + atalho + worker (transcreve, salva, cola)
+├─ polish.py        # polimento por LLM via HTTP (OpenRouter ou servidor local)
+├─ polish_local.py  # polimento embarcado (modelo HF dentro do app)
+├─ commands.py      # comandos de voz  ·  snippets.py: gatilho → texto pronto
+├─ dictionary.py    # dicionário pessoal + sugestões a partir das correções
+├─ partials.py      # prévia ao vivo  ·  vad.py: segmentação do mãos-livres (Silero)
+├─ telemetry.py     # agrupa a latência por modo e por modelo
+├─ ui/              # janela (pywebview): Histórico, Configurações, Dicionário, Snippets
+├─ platform/        # integração com o SO: atalho, clipboard, orb, terminal, log
 └─ training/        # coleta, análise de erros, geração de frases, leitura, fine-tuning
 ```
 
@@ -169,4 +205,5 @@ ruff check . && ruff format --check .
 pytest
 ```
 
+Benchmarks e ferramentas de avaliação ficam em [`bench/`](bench/README.md), fora do produto.
 Veja [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).

@@ -866,7 +866,7 @@
             <div class="row">
               <div>
                 <div class="label">Microfone</div>
-                <div class="desc">Dispositivo de entrada usado na gravação.</div>
+                <div class="desc">Dispositivo de entrada usado na gravação. Vale na próxima gravação.</div>
               </div>
               <div class="control">
                 <!-- Populado por Api.list_microphones() (sounddevice). Os itens
@@ -894,7 +894,7 @@
             <div class="row">
               <div>
                 <div class="label">Processamento</div>
-                <div class="desc">Onde o modelo roda. <code>Automático</code> escolhe o melhor disponível.</div>
+                <div class="desc">Onde o modelo roda. <code>Automático</code> escolhe o melhor disponível. Vale ao reiniciar o app.</div>
               </div>
               <div class="control">
                 <!-- Reflete settings.device; "Automático" usa config.get_device(). -->
@@ -915,7 +915,7 @@
             <div class="row">
               <div>
                 <div class="label">Modelo</div>
-                <div class="desc">Adaptador LoRA: <strong id="lora-state">—</strong></div>
+                <div class="desc">Adaptador LoRA: <strong id="lora-state">—</strong> · carregado ao iniciar o app.</div>
               </div>
               <div class="control">
                 <!-- Adaptador LoRA real via Api.capabilities().lora (adapter_config.json) -->
@@ -1848,12 +1848,13 @@ async function refreshDataSize() {
   } catch (e) {}
 }
 
-// Salvar microfone / dispositivo (vale no próximo início do app de ditado).
+// Microfone: a bandeja relê o settings.json e usa o novo na próxima gravação.
+// Dispositivo: só no próximo início do app de ditado (o modelo já está carregado).
 const selMic = document.getElementById("sel-mic");
 if (selMic) selMic.addEventListener("change", () => {
   if (!(state.live && API)) return;
   API.save_settings({ microphone: selMic.value === "" ? null : Number(selMic.value) });
-  toast("Microfone salvo");
+  toast("Microfone salvo — vale na próxima gravação");
 });
 const selDev = document.getElementById("sel-device");
 if (selDev) selDev.addEventListener("change", () => {

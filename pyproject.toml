@@ -7,7 +7,7 @@ name = "wisprflow-ptbr"
 version = "0.2.0"
 description = "Ditado por voz multiplataforma em PT-BR com distil-whisper-large-v3-ptbr"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"  # o menor Python que o CI testa (3.10 nunca foi validado)
 license = { text = "MIT" }
 authors = [{ name = "MatheusGSD" }]
 keywords = ["speech-to-text", "whisper", "portuguese", "dictation", "asr"]

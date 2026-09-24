@@ -8,6 +8,9 @@ python -m venv .venv
 pip install -e .[training,dev]
 ```
 
+Python 3.11 ou mais novo (`requires-python`). O 3.10 nunca foi testado; para declará-lo de
+novo, inclua-o antes no CI.
+
 ## Qualidade
 
 ```bash
@@ -16,22 +19,53 @@ ruff format .           # formata (ou --check no CI)
 pytest                  # testes
 ```
 
-O CI (`.github/workflows/ci.yml`) roda lint + testes em Ubuntu, Windows e macOS, nos
-Pythons 3.11 e 3.12. Os testes cobrem apenas lógica pura (análise de erros, coleta de
-dados, fila de frases, seleção de dispositivo) — **não** baixam o modelo nem abrem áudio.
+O CI (`.github/workflows/ci.yml`) roda lint + testes em Ubuntu, Windows e macOS nos Pythons
+3.11 e 3.12, e no Windows também no 3.14, o Python do ambiente de uso. Os testes cobrem apenas
+lógica pura (histórico e concorrência entre processos, entrega do ditado, polimento com
+provedores falsos, comandos, dicionário, preferências, seleção de dispositivo) — **não**
+baixam o modelo nem abrem áudio, teclado ou clipboard de verdade. Um teste local em Windows
+não comprova suporte nos três SOs.
+
+`.github/workflows/modelos.yml` roda toda segunda o `bench/check_models.py --strict` contra o
+catálogo público do OpenRouter (sem chave). Ele falha só se um modelo em uso sumir ou estiver
+para expirar; versão mais nova aparece no resumo — rode o bench correspondente antes de trocar
+um padrão.
+
+## Reprodutibilidade
+
+`python bench/baseline_report.py` grava um retrato do ambiente (versões, commit, revisão e
+SHA-256 dos pesos do ASR, dispositivo, configuração de modelos, telemetria) em
+`bench/results/`. Rode antes de trocar modelo, dependência ou armazenamento.
+
+Combinação conhecida (24/09/2026, Windows 11 + Intel Arc 140V/XPU):
+
+| Componente | Versão |
+|---|---|
+| Python | 3.14.0 |
+| torch | 2.12.1+xpu |
+| transformers / huggingface-hub / peft | 5.4.0 / 1.8.0 / 0.19.1 |
+| pywebview / pythonnet | 6.2.1 / 3.1.0 |
+| silero-vad / portalocker | 6.2.1 / 4.4.0 |
+| ASR `freds0/distil-whisper-large-v3-ptbr` | revisão `3edf997e` |
+
+Atualize dependências por necessidade comprovada, primeiro num ambiente isolado (venv
+separado), e registre um baseline novo depois.
 
 ## Convenções
 
 - Strings voltadas ao usuário em **PT-BR**.
 - `torch` e libs pesadas (`pynput`) são importadas **lazy**, dentro das funções, para
   manter os imports baratos e o CI headless.
-- Sem pinagem de versão nas dependências.
+- Sem pinagem de versão nas dependências — exceto o `ruff`, fixado no extra `dev` para o
+  `ruff format --check` local e o do CI concordarem.
 - A fonte da verdade das dependências é o `pyproject.toml`; o `requirements.txt` só
   aponta para ele.
 - Código específico de SO mora em `wisprflow/platform/` — não espalhe `if sys.platform`
   pelo resto do código.
 - Constantes e paths em `wisprflow/config.py`; carregamento/inferência do modelo em
   `wisprflow/model.py`. Evite duplicar essas rotinas.
+- O histórico (`metadata.jsonl`) só é lido e gravado via `wisprflow.storage.HistoryStore`;
+  as preferências, via `wisprflow.settings`.
 
 ## Adicionando suporte a outra tecla de atalho
 

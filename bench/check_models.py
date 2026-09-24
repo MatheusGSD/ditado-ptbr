@@ -106,7 +106,14 @@ def used_models() -> dict[str, list[str]]:
     for model_id in polish.SUGGESTED_MODELS:
         add(model_id, "sugestão na UI")
     add(adaptive_generator.DEFAULT_MODEL, "padrão do gerador")
-    add(settings.load_settings().get("openrouter_model"), "settings.json (sua escolha)")
+    # Só o que está gravado no arquivo é escolha do usuário; load_settings() completaria com
+    # o padrão do código (desde a A4 o arquivo guarda só o que difere dele).
+    try:
+        stored = json.loads(settings.SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = {}
+    if isinstance(stored, dict) and stored.get("openrouter_model") != polish.DEFAULT_MODEL:
+        add(stored.get("openrouter_model"), "settings.json (sua escolha)")
     add(os.getenv("OPENROUTER_MODEL"), "OPENROUTER_MODEL (env/.env)")
     add(lineup.GOLD, "bench: gold")
     add(lineup.JUDGE, "bench: juiz")

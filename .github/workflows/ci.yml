@@ -14,6 +14,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.11", "3.12"]
+        include:
+          # Python do ambiente de uso (Windows, 3.14). Outros SOs entram depois de
+          # confirmar que as dependências têm wheels para eles.
+          - os: windows-latest
+            python: "3.14"
 
     steps:
       - uses: actions/checkout@v4

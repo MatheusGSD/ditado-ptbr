@@ -1,10 +1,21 @@
 # Roadmap
 
-> Plano de execução atualizado em 16/09/2026: [Próximos passos imediatos](PLANO_PROXIMOS_PASSOS.md)
+> Plano de execução de 16/09/2026: [Próximos passos imediatos](PLANO_PROXIMOS_PASSOS.md)
 > — checklist de confiabilidade, histórico, velocidade, documentação/CI e avaliação de modelos.
+> Em 24/09/2026, A0–A4, M1, M4 e a rodada 1 da M2 estavam entregues (ver o plano).
 
 ## Feito
 
+- **Confiabilidade do histórico e da entrega (plano, 24/09/2026)** — `storage.py` coordena
+  bandeja e janela com lock entre processos (nenhum ditado perdido em edição simultânea); o
+  ditado é salvo **antes** de colar e fica recuperável se a colagem falhar ("Tentar colar
+  novamente", nunca automático); o Histórico mostra o texto final com as versões original,
+  polida e final; a bandeja ganhou **Modo de ditado** (Rápido × Com polimento) e "Copiar
+  último ditado"; cada ditado registra modo, modelo e motivo de fallback, e a latência sai
+  separada por modo e modelo. Gerador de frases migrado do Gemini 2.0 (aposentado) com teste
+  de modelos; `bench/check_models.py` vigia o catálogo do OpenRouter. Bench de polimento no
+  corpus fixo: o `gemini-3.1-flash-lite` segue como padrão, e o prompt passou a preservar
+  comandos de voz, com guarda determinística contra saída implausível.
 - **Reorganização em pacote `src/wisprflow/`** instalável, com entry points.
 - **Runtime multiplataforma** (Windows/macOS/Linux) via `wisprflow.platform` (pynput).
 - **CPU + GPU** (CUDA/XPU/MPS/CPU) com fallback automático.
@@ -114,10 +125,11 @@
 ## Próximos passos
 
 > **→ Goal tempo-real (F0+F1+F3) + Snippets/Comandos de voz v1 ENTREGUES** (ver *Feito*).
-> Em aberto: **F2 LocalAgreement** (gateada pelos números da telemetria F0 — deixar o uso
-> acumular dados), o **veredito formal de latência local do polish** (agora respondível
-> pelo próprio Histórico, que separa a latência por provedor) e follow-ups menores
-> (parciais no mãos-livres, parâmetros do VAD na UI, "deixa formal"). O **empacotamento
+> A fila detalhada está no [plano](PLANO_PROXIMOS_PASSOS.md) (A5, M2 local, M3, R1). Em
+> aberto aqui: **F2 LocalAgreement** (gateada pela telemetria — em set/2026 são 5 falas
+> ≥30 s em 152 ditados; ver TEMPO_REAL.md), o **veredito de latência do polimento local**
+> (M2, candidatos locais; a telemetria já separa por modo e modelo) e follow-ups menores
+> (parâmetros do VAD na UI, "deixa formal"). O **empacotamento
 > `.exe` segue reprioritizado para o FIM** (ver *Empacotamento parkeado* logo abaixo):
 > para a audiência atual (1 pessoa) com o `.lnk` "cru" já abrindo o app, o `.exe` não
 > entrega valor novo — só volta com um conjunto de features estável + um usuário externo
@@ -174,7 +186,9 @@ Referência de mercado. A comparação abaixo orienta o que priorizar.
 - **Ditado por voz com injeção no cursor** — push-to-talk + colar via Ctrl/Cmd+V.
 - **Pontuação e capitalização automáticas** — o Whisper já gera texto pontuado.
 - **Multiplataforma desktop** (Windows/macOS/Linux).
-- **Indicador visual de gravação** ("● ouvindo").
+- **Indicador visual de gravação** (widget orb com prévia ao vivo; "● ouvindo" como alternativa).
+- **AI auto-edits** — polimento opcional por LLM (nuvem, servidor local ou embarcado), com
+  fallback ao texto cru e guardas contra saída implausível.
 - **Aprendizado adaptativo** — vamos *além* deles: pipeline de fine-tuning LoRA
   (coletar → analisar erros → gerar frases → ler em voz alta → treinar). A Wispr não
   expõe treino do modelo ao usuário.
@@ -185,7 +199,7 @@ Referência de mercado. A comparação abaixo orienta o que priorizar.
 
 | Recurso | Wispr Flow | Nós | Prioridade |
 |---|---|---|---|
-| **AI auto-edits** (limpar hesitações, reescrever fala em texto polido) | ✅ diferencial central | ❌ transcrição literal | **Alta** |
+| **AI auto-edits** (limpar hesitações, reescrever fala em texto polido) | ✅ diferencial central | ✅ opcional (3 provedores; padrão `gemini-3.1-flash-lite`, escolhido por bench) | Feito |
 | **Comandos de voz** ("novo parágrafo", "apaga isso", "deixa formal") | ✅ | ✅ v1 (novo parágrafo/nova linha inline + apaga isso→undo; "deixa formal" pendente) | Média |
 | **Snippets / atalhos de voz** (frases-modelo por palavra-chave) | ✅ | ✅ (gatilho = ditado inteiro → cola o modelo; tela própria) | Média |
 | **Dicionário pessoal** (nomes próprios, jargão) | ✅ aprende sozinho | ✅ manual + auto-sugestão do histórico (replace + vocabulário no polish) | Média |
@@ -199,13 +213,10 @@ Referência de mercado. A comparação abaixo orienta o que priorizar.
 
 O diferencial da Wispr **não é o reconhecimento de fala** — é o que vem **depois**: a
 transcrição crua passa por um LLM que remove hesitações ("é...", "tipo..."), corrige
-gramática e reformata. "ãã então manda pro joão que a reunião foi cancelada" vira
-"Avise o João que a reunião foi cancelada."
-
-Já temos a peça: `training/adaptive_generator.py` fala com OpenRouter. Dá para reaproveitar
-essa integração e inserir uma etapa opcional de **polimento** entre `model.transcribe()` e
-`platform.clipboard.paste_text()` em `app.py`. Provavelmente o recurso de maior impacto e
-menor esforço a adicionar. Deve ser opcional/desligável para preservar o modo 100% offline.
+gramática e pontuação. ✅ **Feito** como etapa opcional entre `transcribe()` e a colagem
+(ver *Feito*): "ãã então tipo a gente precisa marcar a reunião né pra semana que vem" vira
+"Então, a gente precisa marcar a reunião para a semana que vem." — sem trocar as palavras
+do falante. Desligável, para preservar o modo 100% offline.
 
 ### Achados: modelos para correção/polimento
 
@@ -267,13 +278,15 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
 
 ### Sequência de fases
 
-1. **Spike de polimento** — ✅ **FEITO** (ver *Feito*). Etapa de limpeza via OpenRouter entre
-   `transcribe()` e `paste_text()`, com toggle on/off; spike validou qualidade PT-BR. Default
-   `google/gemma-3-4b-it` (leve, pesos abertos → caminho p/ local). (Maior impacto, menor esforço.)
+1. **Spike de polimento** — ✅ **FEITO** (ver *Feito*). Etapa de limpeza entre `transcribe()`
+   e a colagem, com toggle on/off (janela e bandeja). O primeiro default,
+   `google/gemma-3-4b-it`, foi substituído por `google/gemini-3.1-flash-lite` após o bench; a
+   rodada 1 da M2 (set/2026, corpus de 56 casos) manteve o 3.1 contra o 3.5 Flash-Lite.
 2. **Spike de latência local** — ⚙️ **iniciado**: os provedores `embedded` (HF in-process) e
    `local` (servidor) já existem (ver *Feito*), e o `bench/` round 1 mediu o embarcado **lento no
-   Arc/XPU**. Falta o veredito formal "local vira padrão ou segue opcional" — por ora a nuvem
-   (`openrouter`) é o default e o offline é opt-in. Reavaliar com GGUF no servidor `local`.
+   Arc/XPU**. Falta o veredito formal "local vira padrão ou segue opcional" (M2, candidatos
+   locais) — por ora a nuvem (`openrouter`) é o default e o offline é opt-in. Reavaliar com GGUF
+   no servidor `local`.
 3. **Captura do par (áudio, texto polido)** — ⚙️ **iniciado**: `data_collector.save()` já grava o
    campo `polished` (par áudio→polido). Falta consumir esses pares no treino (decisão de fase 5).
 4. **Features de produtividade** — ✅ **Dicionário pessoal v1 FEITO** (ver *Feito*): replace
@@ -291,16 +304,17 @@ features — é o que a Wispr **não pode** oferecer sem destruir o próprio mod
 
 ### Interface gráfica (UI)
 
-Hoje o app é tray-only (`pystray`) e dispara os módulos de treino abrindo um terminal novo
-(`platform.terminal`). A Wispr Flow tem uma UI dedicada — vamos criar uma também, para
-configuração e gestão, sem depender de terminal. Inspiração visual: prints da Wispr Flow
+A janela (`pywebview`) já existe: Histórico, Configurações, Dicionário e Snippets (ver
+*Feito*). Os módulos de treino ainda abrem um terminal novo (`platform.terminal`). A Wispr
+Flow tem uma UI dedicada para configuração e gestão — o objetivo é chegar lá sem depender de
+terminal. Inspiração visual: prints da Wispr Flow
 (Home/Insights/Dictionary/Snippets/Style/Transforms/Settings) — **descartando toda a casca
 de SaaS** deles (Upgrade/"words remaining", time, Cloud Sync, mobile, billing e os Insights
 de vaidade); o miolo útil mapeia para as fases 1–5.
 
 **Stack (decidido): web via `pywebview`** — janela nativa + HTML/CSS/JS, backend Python.
 Escolhido pensando em produto: a visão de longo prazo admite virar web app / nuvem / mobile,
-então o frontend web é reaproveitável. Tk fica só para o overlay "● ouvindo"; Qt/PySide foi
+então o frontend web é reaproveitável. Tk fica só para o orb e o overlay "● ouvindo"; Qt/PySide foi
 descartado por amarrar a desktop nativo puro. A UI permanece **opcional** — o app continua
 funcional só pelo tray.
 

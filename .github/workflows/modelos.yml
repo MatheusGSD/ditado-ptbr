@@ -1,0 +1,34 @@
+name: Modelos
+
+# Vigilância semanal dos modelos de nuvem em uso (M4 do plano). Confronta os IDs do código,
+# das sugestões da UI e dos benches com o catálogo público do OpenRouter — GET sem chave.
+# Falha (e avisa por e-mail) só se um ID sumir ou expirar em até 30 dias; versão mais nova
+# da mesma família aparece no resumo, sem quebrar nada. Separado do CI de testes.
+
+on:
+  schedule:
+    - cron: "0 12 * * 1"  # segundas, 12:00 UTC
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Só o que o script importa (medido): nada de torch.
+      - name: Install
+        run: pip install portalocker python-dotenv
+
+      - name: Confere os modelos em uso
+        run: |
+          set +e
+          python bench/check_models.py --strict > relatorio.txt 2>&1
+          status=$?
+          cat relatorio.txt
+          { echo '```'; cat relatorio.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

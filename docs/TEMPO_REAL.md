@@ -6,6 +6,10 @@
 > transcrição). Decisões: `live_preview` default ON; parcial só no overlay/orb;
 > F3 = widget **orb sempre visível** (clique alterna o mãos-livres; design do Space
 > `hf-realtime-voice` — cor por estado, pulso pelo RMS), colagem **por frase** (VAD).
+> **Recorte de 24/09/2026** (`bench/latency_report.py`, 152 ditados com telemetria):
+> total P50 3,06 s / P95 5,87 s; transcrição P50 0,82 s; polimento P50 1,53 s. Agora há
+> **5 falas ≥30 s** (3%): transcrição P50 5,31 s e total P50 7,23 s (máx 11,4 s). Pela
+> duração dos `.wav` são 8, 3 delas anteriores à telemetria. A F2 segue parkeada (ver F2).
 > Origem: estudo do pipeline de voz em tempo real da Hugging Face + Cerebras
 > (jul/2026) e do paper de referência de Whisper em streaming.
 
@@ -113,6 +117,13 @@ texto final, então não há risco de regressão.
 > P50 1,11 s. O caminho long-form que a F2 aceleraria não é exercitado na prática.
 > Reabrir se o uso mudar (ditados longos frequentes no metadata.jsonl). O gargalo
 > real medido é o **polish** (P50 1,41 s, maior que a transcrição) — atacado à parte.
+>
+> Recorte de set/2026: 5 falas ≥30 s em 152 (3%). Quando acontece, a fala longa dói
+> (total P50 7,2 s contra 3,1 s no geral), mas ainda é rara, e a maior tem 49,5 s — nada de
+> 60–120 s, a faixa-alvo desta fase. **Continua parkeada.** Proposta de reabertura:
+> falas ≥30 s passarem de ~10% dos ditados, ou virarem queixa de uso; antes, gravar
+> casos de 60–120 s no corpus de avaliação (lacuna registrada em AVALIACAO.md) para
+> medir o ganho com A/B de WER.
 
 Hoje a fala >30 s decodifica **tudo** depois de soltar a tecla (caminho long-form
 sequencial). Com a política do paper, os parciais da F1 deixam de ser descartáveis:
@@ -182,11 +193,9 @@ anterior do ROADMAP) por dois motivos: a F0 responde de graça a pergunta de lat
 polish que já estava aberta, e a F1 é o gap mais visível contra a Wispr Flow real (que
 mostra streaming ao vivo).
 
-## Decisões em aberto (para a aprovação)
+## Decisões (resolvidas em jul/2026)
 
-1. `live_preview` default ON (proposta) ou OFF?
-2. Parcial só no overlay Tk (proposta) ou também na janela (via `status.json`)?
-3. F2 entra no goal desde já ou fica formalmente "condicionada aos números da F0"
-   (proposta)?
-4. Gesto de ativação do mãos-livres (duplo-toque vs bandeja+combo dedicado) — decidir
-   no design da F3.
+1. `live_preview`: **ligado por padrão** (é só exibição; dá para desligar em Configurações).
+2. Parcial: **só no indicador** (orb ou overlay), não na janela.
+3. F2: **condicionada aos números da F0** — segue parkeada (ver F2).
+4. Ativação do mãos-livres: **clique no orb** + item da bandeja (nada de duplo-toque).

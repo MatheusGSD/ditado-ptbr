@@ -2,7 +2,9 @@
 
 O ditado ao vivo depende de três capacidades específicas do SO: **hook global de teclado**
 (atalho push-to-talk), **injeção de texto** (clipboard + atalho de colar) e **ícone de
-bandeja**. Esta página resume o que cada SO exige.
+bandeja**. A janela (Histórico/Configurações) usa `pywebview` e o widget flutuante (orb)
+usa Tk; os dois são opcionais — sem eles, o ditado segue pela bandeja. Esta página resume
+o que cada SO exige.
 
 ## Windows
 
@@ -11,6 +13,8 @@ bandeja**. Esta página resume o que cada SO exige.
   confiável em qualquer janela (inclusive apps elevados).
 - GPU: NVIDIA (CUDA) ou Intel Arc (XPU). Sem GPU, cai para CPU automaticamente.
 - Autostart: tarefa agendada (`schtasks`) que roda no logon, elevada.
+- Janela: `pywebview` sobre o Edge WebView2 via `pythonnet` (validado no Python 3.14). O orb
+  usa `WS_EX_NOACTIVATE`: clicar nele não tira o foco do app onde o texto será colado.
 
 ## macOS
 
@@ -23,6 +27,7 @@ bandeja**. Esta página resume o que cada SO exige.
 - Colar usa **Cmd+V** automaticamente.
 - GPU: Apple Metal (**MPS**) com `float32`. Sem isso, CPU.
 - Autostart: LaunchAgent em `~/Library/LaunchAgents`.
+- Janela: `pywebview` usa o WebKit do sistema.
 
 ## Linux
 
@@ -37,6 +42,7 @@ bandeja**. Esta página resume o que cada SO exige.
 - Bandeja: o `pystray` usa AppIndicator/GTK; em alguns ambientes pode exigir
   `gir1.2-appindicator3` ou similar.
 - Autostart: entrada XDG em `~/.config/autostart`.
+- Janela: `pywebview` com backend GTK ou Qt; orb e overlay precisam do Tk (`python3-tk`).
 
 ## Matriz de dispositivos
 
