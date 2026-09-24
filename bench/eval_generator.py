@@ -28,7 +28,8 @@ sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 
 from wisprflow.training import adaptive_generator as ag  # noqa: E402  (carrega o .env)
 
-# Padrão atual + anterior como controle; acrescente os lançamentos novos do catálogo.
+# Padrão atual + anterior como controle; acrescente os lançamentos que o
+# bench/check_models.py apontar.
 # Rodada de 24/09/2026: 3.5 venceu o 3.1 em latência com a mesma validade; o
 # gemini-3.8-flash saiu (raciocínio ligado: 16 s por chamada).
 MODELS = [

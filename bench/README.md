@@ -24,6 +24,19 @@ python bench/eval_polish.py --list        # só mostra o lineup
   (`huggingface-cli login` + aceitar termos no HF).
 - Saída: `bench/results/run_<ts>.md` (leaderboard + saídas) e `.json`.
 
+## `check_models.py` — vigilância dos modelos de nuvem
+
+Modelos são lançados e aposentados o tempo todo. Confronta todos os IDs de nuvem em uso
+(padrões do código, sugestões da UI, `settings.json`, `OPENROUTER_MODEL`, benches) com o
+catálogo público do OpenRouter — GET sem chave, nada enviado. Aponta ID ausente,
+expiração em até 30 dias e versões mais novas da mesma família. Rode antes de cada
+benchmark ou entrega; versão nova pede o bench correspondente antes de virar padrão.
+
+```bash
+python bench/check_models.py            # relatório
+python bench/check_models.py --strict   # código 1 se houver ID ausente ou expirando
+```
+
 ## `eval_generator.py` — modelos do gerador de frases
 
 Mesmo pedido para vários modelos, pelo caminho da produção (`request_sentences`: prompt,

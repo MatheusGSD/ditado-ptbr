@@ -24,7 +24,7 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Eleito por bench/eval_generator.py em 24/09/2026: mesma validade e cobertura do
 # gemini-3.1-flash-lite, mais rápido (mediana 1,85 s × 2,27 s). O gemini-3.8-flash ficou
 # fora: raciocínio ligado, 6,5× mais lento, sem ganho nesta tarefa. Reavaliar com o
-# mesmo bench a cada lançamento.
+# mesmo bench a cada lançamento que o bench/check_models.py apontar.
 DEFAULT_MODEL = "google/gemini-3.5-flash-lite"
 # Padrões antigos que saíram do ar. Um OPENROUTER_MODEL explícito com um deles continua
 # sendo respeitado, mas gera aviso com a troca sugerida — o .env nunca é reescrito.

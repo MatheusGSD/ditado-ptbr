@@ -39,7 +39,9 @@ Responses are validated before entering the queue (target word, length, symbols,
 punctuation — read-aloud WER is computed with punctuation); failures raise `GenerationError`
 (not `ValueError`, which callers read as "missing key"). Without the key, only
 `wisprflow-generate` (and the tray "Gerar Frases Adaptativas") fails — transcription works
-regardless. Models keep being released: re-run the relevant bench before changing a default.
+regardless. Models keep being released and retired: `python bench/check_models.py` checks every
+cloud model ID in use (code defaults, UI suggestions, settings, `.env`, benches) against the public
+OpenRouter catalog; re-run the relevant bench before changing a default.
 
 The optional **LLM polish** is **off by default** and configured in the window
 (Configurações → Polimento por LLM): `settings.polish_enabled` + a `polish_provider`:

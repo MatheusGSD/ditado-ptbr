@@ -126,6 +126,7 @@ Esforço relativo: **P** = alteração concentrada; **M** = vários módulos e r
 | M1 | Retirar o padrão Gemini 2.0 da geração | P0 | P | A0 |
 | M2 | Benchmark Gemini 3.5 Flash-Lite e polimento local | P1 | M | A0; usar telemetria de A4 |
 | M3 | POC Qwen3-ASR com runtime isolado | P2 | G | A0 e corpus de avaliação |
+| M4 | Vigilância contínua de modelos (catálogo × IDs em uso) | P1 | P | — ; CI na A5 |
 | R1 | Validação conjunta, registro de decisões e entrega | P1 | M | A1–A5, M1; incorporar apenas modelos aprovados |
 
 M1 e a preparação dos benchmarks podem avançar independentemente das correções de
@@ -496,6 +497,27 @@ O Nemotron já possui POC local e veredito em `bench/nemotron-poc.md`; não repe
 mesma rodada sem uma versão/configuração nova que justifique. F2 LocalAgreement
 permanece condicionado a mais falas longas e melhoria demonstrável.
 
+### M4 — Vigilância contínua de modelos
+
+Incluído em 24/09/2026 a pedido: os modelos seguem sendo lançados e aposentados, e o
+padrão precisa ser o modelo certo, atual **e** testado. O Gemini 2.0 saiu do catálogo
+sem que nada no projeto avisasse.
+
+- [x] Script que confronta os IDs de nuvem em uso com o catálogo público.
+  *Evidência:* `bench/check_models.py` (novo; GET sem chave). Reúne padrões do código,
+  sugestões da UI, `settings.json`, `OPENROUTER_MODEL` e benches; aponta ID ausente,
+  expiração em até 30 dias (`--strict` sai com código 1) e versões mais novas da mesma
+  família (preview/data não mudam a família; `:batch` não conta). Primeira rodada
+  (24/09/2026): 10 IDs, **1 problema** — o `.env` desta máquina fixa o 2.0, ausente — e
+  3 com versão mais nova: `gemini-3.1-flash-lite` (padrão do polimento e escolha no
+  `settings.json`) → 3.5 Flash-Lite; `gemini-3-flash-preview` (sugestão da UI e bench)
+  → 3.5–3.8 Flash; e o próprio 2.0.
+- [ ] Rodar `bench/check_models.py` antes de cada benchmark e entrega (entra no R1).
+- [ ] Agendar no CI (semanal, sem chave) junto da A5, abrindo aviso em vez de quebrar o
+  build por versão nova.
+- [ ] Na M2, decidir as sugestões da UI (`polish.SUGGESTED_MODELS`) com base no mesmo
+  resultado; versão nova só vira padrão depois do bench correspondente.
+
 ## 6. Protocolo e critérios para promover um modelo
 
 ### Corpus e execução
@@ -537,6 +559,8 @@ o resultado “manter o padrão atual”.
 
 - [ ] Rodar testes focados após cada mudança e suíte completa/lint/formatação ao
   integrar o conjunto; não executar downloads de modelo no CI de lógica pura.
+- [ ] Rodar `python bench/check_models.py --strict` e, havendo versão nova de um modelo
+  padrão, o bench correspondente antes de fechar a entrega (M4).
 - [ ] Fazer ensaio manual: push-to-talk, mãos-livres, editar enquanto dita, falha de
   colagem, recuperação, snippets, parágrafos, alternância de polimento e reinício.
 - [ ] Testar funcionamento offline com pesos em cache e fallback dos provedores.
