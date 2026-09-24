@@ -32,9 +32,14 @@ grant Accessibility/Input Monitoring; **Linux** use X11.
 ## Setup notes
 
 Adaptive phrase generation calls OpenRouter. Copy `.env.example` to `.env` and set
-`OPENROUTER_API_KEY` and `OPENROUTER_MODEL` (default `google/gemini-2.0-flash-001`). Without
-it, only `wisprflow-generate` (and the tray "Gerar Frases Adaptativas") fails — transcription
-works regardless.
+`OPENROUTER_API_KEY`; `OPENROUTER_MODEL` is optional (default `adaptive_generator.DEFAULT_MODEL`
+= `google/gemini-3.5-flash-lite`, picked by `bench/eval_generator.py`; an explicit retired ID
+like `google/gemini-2.0-flash-001` is still honored but warns — the `.env` is never rewritten).
+Responses are validated before entering the queue (target word, length, symbols, terminal
+punctuation — read-aloud WER is computed with punctuation); failures raise `GenerationError`
+(not `ValueError`, which callers read as "missing key"). Without the key, only
+`wisprflow-generate` (and the tray "Gerar Frases Adaptativas") fails — transcription works
+regardless. Models keep being released: re-run the relevant bench before changing a default.
 
 The optional **LLM polish** is **off by default** and configured in the window
 (Configurações → Polimento por LLM): `settings.polish_enabled` + a `polish_provider`:

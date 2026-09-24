@@ -24,6 +24,20 @@ python bench/eval_polish.py --list        # só mostra o lineup
   (`huggingface-cli login` + aceitar termos no HF).
 - Saída: `bench/results/run_<ts>.md` (leaderboard + saídas) e `.json`.
 
+## `eval_generator.py` — modelos do gerador de frases
+
+Mesmo pedido para vários modelos, pelo caminho da produção (`request_sentences`: prompt,
+validação e cliente iguais), com palavras sintéticas fixas. Mede frases válidas,
+cobertura das palavras-alvo, linhas sem ponto final, latência, tokens de raciocínio e
+custo. Rodadas intercaladas entre modelos. **Chamadas reais** (frações de centavo).
+
+```bash
+python bench/eval_generator.py                                  # padrão atual × anterior
+python bench/eval_generator.py --models a/b c/d --rounds 3 --n 10
+```
+
+- Saída: `bench/results/generator_<ts>.md` (tabela + frases) e `.json`.
+
 ## `baseline_report.py` — retrato reproduzível do ambiente
 
 Versões das libs, commit, revisão e SHA-256 dos pesos do ASR, dispositivo, adapter,

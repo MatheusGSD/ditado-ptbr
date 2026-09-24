@@ -121,8 +121,10 @@ wisprflow-generate     # gera frases focadas nas palavras que você mais erra (O
 wisprflow-train        # fine-tuning de um adapter LoRA; recarregado no próximo start
 ```
 
-A geração de frases usa OpenRouter (Gemini Flash). Copie `.env.example` para `.env` e
-defina `OPENROUTER_API_KEY`. Sem isso, apenas a geração falha — o ditado funciona normal.
+A geração de frases usa OpenRouter (padrão `google/gemini-3.5-flash-lite`). Copie
+`.env.example` para `.env` e defina `OPENROUTER_API_KEY`. Sem isso, apenas a geração
+falha — o ditado funciona normal. Se o seu `.env` antigo fixa
+`OPENROUTER_MODEL=google/gemini-2.0-flash-001`, apague essa linha: o modelo saiu do ar.
 
 Os comandos acima também estão acessíveis pelo menu da bandeja.
 

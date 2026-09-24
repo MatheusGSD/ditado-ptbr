@@ -1,12 +1,16 @@
 """Configuração do bench de polish — EDITE à vontade (é dev-tooling, fora do produto).
 
-Tudo aqui foi verificado em 2026-06-20 (IDs OpenRouter + safetensors HF). Provider:
+IDs OpenRouter reconferidos no catálogo público em 2026-09-24 (todos ativos, sem data de
+expiração); safetensors HF verificados em 2026-06-20. Provider:
   "embedded"   = roda LOCAL in-process via transformers (precisa safetensors na HF)
   "openrouter" = roda na NUVEM via OpenRouter (precisa OPENROUTER_API_KEY no .env)
 """
 
 # Gold corrector: modelo forte que produz a "correção ideal" (gabarito) — via OpenRouter.
-GOLD = "google/gemini-3.1-pro-preview"  # reservas: anthropic/claude-opus-4.7 ; deepseek/deepseek-v3.2 (barato)
+# Mantido por continuidade com os rounds anteriores (trocar o gold muda a régua). É
+# "preview": confira o catálogo antes de cada round. deepseek/deepseek-v3.2 saiu da lista
+# de reservas: o OpenRouter marca a expiração dele para 2026-09-28.
+GOLD = "google/gemini-3.1-pro-preview"  # reserva: anthropic/claude-opus-4.7
 
 # Comparador: avalia "quão perto do gold" cada candidato chegou. Pode ser o mesmo do GOLD.
 JUDGE = "google/gemini-3.1-pro-preview"

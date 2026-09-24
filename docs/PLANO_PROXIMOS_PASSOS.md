@@ -345,17 +345,67 @@ Python do ambiente de uso. Um teste local em Windows não comprova suporte nos t
 já usado pelo projeto no polimento, após um teste específico de geração. Preservar
 `OPENROUTER_MODEL` como escolha explícita do usuário. O sucessor 3.5 participa de M2.
 
-- [ ] Atualizar o default em `training/adaptive_generator.py` e `.env.example`.
-- [ ] Documentar como reconhecer e substituir configuração explícita antiga, sem
+- [x] Atualizar o default em `training/adaptive_generator.py` e `.env.example`.
+  *Evidência:* `DEFAULT_MODEL = "google/gemini-3.5-flash-lite"`, lido na hora da chamada
+  (`resolve_model()`), não mais na importação. **Desvio da recomendação acima, decidido
+  por teste:** a pedido ("os modelos seguem evoluindo"), o 3.1 virou controle e os
+  lançamentos mais novos entraram na disputa. `bench/eval_generator.py` (novo) usa o
+  prompt, a validação e o cliente da produção, com 8 palavras sintéticas e 10 frases por
+  chamada. Regra fixada antes do reteste: o 3.5 só vira padrão se empatar em validade,
+  cobertura e ponto final e não piorar a latência mediana.
+
+  | Rodada (24/09/2026) | Modelo | Válidas | Cobertura | Sem ponto final | Mediana | Custo/chamada |
+  |---|---|---:|---:|---:|---:|---:|
+  | 1ª (2 chamadas cada) | 3.1 Flash-Lite | 100% | 100% | 0 | 2,55 s | US$ 0,00031 |
+  | 1ª | 3.5 Flash-Lite | 100% | 100% | 10 de 20 | 1,76 s | US$ 0,00042 |
+  | 1ª | 3.8 Flash | 100% | 100% | 0 | 16,45 s | US$ 0,00822 |
+  | Reteste (3 chamadas cada) | 3.1 Flash-Lite | 100% | 100% | 0 | 2,27 s | US$ 0,00029 |
+  | Reteste | **3.5 Flash-Lite** | 100% | 100% | 0 | **1,85 s** | US$ 0,00044 |
+
+  Entre as rodadas, o prompt passou a exigir pontuação final e a validação passou a
+  completá-la: a leitura guiada calcula o WER **com** pontuação (`read_aloud.py:117`) e
+  a frase vira `ground_truth`. O 3.8 Flash saiu: raciocínio ligado por padrão (3.938
+  tokens em 2 chamadas), 6,5× mais lento, sem ganho nesta tarefa. O custo maior do 3.5
+  (+50%) é irrisório em valor absoluto (< US$ 0,001 por geração de 20 frases). O
+  polimento continua no 3.1 até a M2. No `.env.example` a linha ficou **comentada**:
+  instalação nova segue o padrão do código, e um ID fixado ali não prende ninguém a um
+  modelo que depois sai do ar, como aconteceu com o 2.0.
+- [x] Documentar como reconhecer e substituir configuração explícita antiga, sem
   sobrescrever silenciosamente o `.env` existente.
-- [ ] Validar retorno não vazio, quantidade de frases, palavras-alvo e instruções
+  *Evidência:* `RETIRED_MODELS` + `retired_model_warning()`: o ID antigo explícito
+  continua sendo usado, com aviso e a troca sugerida; o `.env` nunca é reescrito.
+  Instruções no `.env.example`, README e CLAUDE.md. **Ação manual pendente nesta
+  máquina:** o `.env` local ainda fixa `google/gemini-2.0-flash-001`, ausente do
+  catálogo do OpenRouter em 24/09/2026; apagar a linha ou trocar o valor.
+- [x] Validar retorno não vazio, quantidade de frases, palavras-alvo e instruções
   de formato; evitar adicionar respostas inválidas à fila.
-- [ ] Cobrir modelo indisponível, timeout e resposta sem conteúdo em testes isolados.
-- [ ] Fazer uma chamada de validação com palavras sintéticas e registrar o resultado.
-- [ ] Revisar também os IDs de gold/juiz em `bench/lineup.py` antes do próximo benchmark.
+  *Evidência:* `validate_sentences()` descarta linha sem palavra-alvo (normalizada como
+  sai do `error_analyzer`), fora de 5–18 palavras (pedido 8–15, folga 3), com símbolo,
+  repetida ou além das `n`; tolera numeração, marcador e aspas e completa a pontuação
+  final. Zero válidas → `GenerationError` (não herda de `ValueError`, que os chamadores
+  leem como "falta a chave"). Chamada com timeout de 60 s e 1 nova tentativa (antes:
+  padrão do SDK, 600 s).
+- [x] Cobrir modelo indisponível, timeout e resposta sem conteúdo em testes isolados.
+  *Evidência:* `tests/test_adaptive_generator.py` (20 testes, cliente falso, sem rede):
+  404 e 400 "not a valid model ID" com exceções reais do SDK, `APITimeoutError`,
+  conteúdo `None`/vazio/sem `choices` e resposta sem frase válida — em todos a fila
+  continua igual.
+- [x] Fazer uma chamada de validação com palavras sintéticas e registrar o resultado.
+  *Evidência (24/09/2026, autorizada):* `request_sentences()` com 6 palavras sintéticas,
+  `n=5`, `google/gemini-3.1-flash-lite` → servido pelo mesmo ID, `finish_reason` `stop`,
+  2,13 s, 165 + 88 tokens, US$ 0,000173; **5/5 frases válidas**; fila e `.env`
+  intocados. Depois, as 12 chamadas da comparação acima (também autorizadas), todas
+  sem erro: o padrão novo passou nas 5 chamadas que fez. Total do dia: 13 chamadas,
+  ≈ US$ 0,02.
+- [x] Revisar também os IDs de gold/juiz em `bench/lineup.py` antes do próximo benchmark.
+  *Evidência:* catálogo público do OpenRouter em 24/09/2026 (consulta sem chave). Gold e
+  juiz `google/gemini-3.1-pro-preview` seguem ativos, sem data de expiração; mantidos
+  pela continuidade com os rounds anteriores. Todos os candidatos do lineup estão
+  ativos. A reserva `deepseek/deepseek-v3.2` saiu da lista (expira em 28/09/2026).
 
 **Concluído quando:** nenhuma instalação nova depende do padrão Gemini 2.0 e a geração
 com o substituto funciona; escolhas explícitas do usuário são respeitadas.
+*✔ 24/09/2026*, com a ressalva do `.env` desta máquina acima.
 
 ### M2 — Candidatos de polimento
 
@@ -378,6 +428,13 @@ Fontes: [Gemini 3.5 — Google](https://ai.google.dev/gemini-api/docs/models/gem
 [Qwen 4B](https://huggingface.co/Qwen/Qwen3.5-4B),
 [Gemma E2B](https://huggingface.co/google/gemma-4-E2B-it),
 [GGUF oficial](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf).
+
+**Atualização de 24/09/2026 (catálogo do OpenRouter e teste do gerador na M1):** preços
+de 3.1 e 3.5 Flash-Lite confirmados. Há lançamentos que a tabela acima não cobre:
+`google/gemini-3.6-flash`, `3.7-flash` e `3.8-flash` (jul–set/2026, US$ 0,75 / US$ 3,75).
+Eles vêm com raciocínio ligado; no gerador, o 3.8 levou ~16 s por chamada. Para o
+polimento, que tem teto de 4 s, só entram na triagem com raciocínio desligado ou mínimo,
+se a rota permitir — medir isso antes de descartar.
 
 **Custo da nuvem consultado em 16/09/2026:** valores padrão por milhão de tokens,
 entrada/saída: 3.1 Flash-Lite **US$ 0,25 / US$ 1,50**; 3.5 Flash-Lite

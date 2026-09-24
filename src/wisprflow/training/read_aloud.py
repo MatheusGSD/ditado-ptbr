@@ -168,9 +168,9 @@ def _post_session() -> None:
         print(f"Palavras mais problemáticas: {', '.join(top)}")
 
         try:
-            from .adaptive_generator import generate_sentences
+            from .adaptive_generator import generate_sentences, resolve_model
 
-            print("Gerando frases adaptativas via Gemini Flash...", flush=True)
+            print(f"Gerando frases adaptativas via OpenRouter ({resolve_model()})...", flush=True)
             sentences = generate_sentences(result["summary"])
             print(f"{len(sentences)} frases prontas para a próxima sessão.")
         except ValueError as exc:
