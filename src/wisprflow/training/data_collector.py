@@ -36,6 +36,7 @@ class DataCollector:
         final_text: str | None = None,  # o que foi para a colagem (A2), sem o espaço de emenda
         paste_payload: str | None = None,  # texto exato colado, quando difere do final
         delivery: dict | None = None,  # estado da colagem (storage.delivery_record)
+        model_info: dict | None = None,  # ASR/dispositivo/adapter + modo e desfecho do polish
         timeout: float | None = None,  # espera máxima pelo lock do histórico
     ) -> str:
         """Salva par (áudio, texto) e retorna o ID do registro."""
@@ -67,6 +68,8 @@ class DataCollector:
             meta["paste_payload"] = paste_payload
         if delivery is not None:
             meta["delivery"] = dict(delivery)
+        if model_info is not None:
+            meta["model_info"] = dict(model_info)
 
         self.store.append(meta, audio=audio, sample_rate=sample_rate, timeout=timeout)
         return entry_id

@@ -46,7 +46,7 @@ def test_embedded_compartilha_build_messages():
 def test_embedded_usa_as_mesmas_guardas_da_saida():
     from wisprflow import polish
 
-    assert polish_local.guard_output is polish.guard_output
+    assert polish_local.check_output is polish.check_output
 
 
 def test_embedded_aceita_terms_sem_quebrar(monkeypatch):

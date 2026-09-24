@@ -286,6 +286,13 @@ class WisprApp:
         warmup(self._processor, self._model, self._device)
         progress.stage_progress("warmup", 1.0)
         name = config.get_device_name(self._device)
+        # Identificação do ASR gravada em cada ditado (model_info): o adapter pessoal
+        # carregado vira um PeftModel por cima do Whisper.
+        self._asr_info = {
+            "asr": config.MODEL_ID,
+            "device": self._device,
+            "adapter": type(self._model).__name__.startswith("Peft"),
+        }
         # Retrato do runtime para a janela (processo separado) exibir o device
         # real sem importar torch nem carregar o modelo.
         settings.write_runtime(
@@ -420,13 +427,15 @@ class WisprApp:
                 snippet_text = snippets.match(text, snippets.load())  # fresco, como o dicionário
             except Exception as exc:  # snippets nunca travam o ditado
                 print(f"[snippets] match falhou ({exc}); seguindo como ditado normal", flush=True)
+        polish_info: dict = {"mode": "direto"}  # snippet/comando de texto: colado verbatim
         if snippet_text is not None:
             final, polished = snippet_text, None  # autoral: sem polish, sem dicionário
         else:
             # 3) Fluxo normal: polish → dicionário → comandos inline → colar.
             entries = dictionary.load()  # fresco: edição na janela vale ao vivo
+            polish_info = {}
             final, polished = self._maybe_polish(
-                text, terms=dictionary.vocabulary_terms(entries), lat=lat
+                text, terms=dictionary.vocabulary_terms(entries), lat=lat, info=polish_info
             )
             try:
                 final = dictionary.apply_replacements(final, entries)  # autoridade offline
@@ -445,7 +454,15 @@ class WisprApp:
         # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
         # — par para o flywheel de destilação. O replace do dicionário é determinístico e
         # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
-        record = {"text": text, "polished": polished, "final": final, "payload": payload}
+        record = {
+            "text": text,
+            "polished": polished,
+            "final": final,
+            "payload": payload,
+            # Quem produziu o texto (A3/A4): ASR, dispositivo, adapter e o polimento
+            # (modo, provedor, modelo, desfecho) — separa a latência por modo e modelo.
+            "model_info": {**(getattr(self, "_asr_info", None) or {}), "polish": polish_info},
+        }
         entry_id = self._save_pending(audio, record, lat)
         t_paste = time.perf_counter()
         error = None
@@ -488,6 +505,7 @@ class WisprApp:
                 latency=dict(lat),  # parcial; a entrada recebe a completa depois da colagem
                 final_text=record["final"],
                 paste_payload=record["payload"],
+                model_info=record["model_info"],
                 delivery=storage.delivery_record(storage.DELIVERY_PENDING, attempts=1),
                 timeout=PENDING_SAVE_TIMEOUT_S,
             )
@@ -518,6 +536,7 @@ class WisprApp:
                 latency=lat,
                 final_text=record["final"],
                 paste_payload=record["payload"],
+                model_info=record["model_info"],
                 delivery=delivery,
             )
             return True
@@ -550,23 +569,31 @@ class WisprApp:
         )
 
     def _maybe_polish(
-        self, text: str, terms: list[str] | None = None, lat: dict | None = None
+        self,
+        text: str,
+        terms: list[str] | None = None,
+        lat: dict | None = None,
+        info: dict | None = None,
     ) -> tuple[str, str | None]:
         """Aplica o polimento por LLM se ligado nas Configurações.
 
         Retorna ``(texto_a_colar, polido_para_salvar)``. ``polido`` é ``None`` quando
         o polimento está off, sem provedor utilizável, ou não alterou o texto (não
-        duplica dado). Lê settings a cada chamada → o toggle/provedor da janela vale
-        sem reiniciar o app. ``terms`` é o vocabulário do dicionário (nomes/jargão),
+        duplica dado). Lê settings a cada chamada → o toggle/provedor da janela ou da
+        bandeja vale no próximo ditado, sem reiniciar o app (uma chamada em andamento
+        segue com o que leu). ``terms`` é o vocabulário do dicionário (nomes/jargão),
         repassado ao provedor. O provedor "local" (Ollama/llama-server) dispensa chave;
-        "openrouter" exige. Qualquer falha cai no texto cru dentro de ``polish()``.
+        "openrouter" exige. Qualquer falha cai no texto cru dentro do provedor.
 
         ``lat`` (quando passado) é MUTADO com ``polish``/``polish_provider`` SÓ quando
-        um LLM foi de fato chamado — mantém o retorno em 2-tupla (compatibilidade) e a
-        telemetria de latência junta (ver ``_process_audio``).
+        um LLM foi de fato chamado. ``info`` (idem) recebe o modo, e com polimento o
+        provedor, o modelo e o desfecho: ``changed``/``unchanged`` ou ``fallback`` com o
+        motivo — texto inalterado de verdade não se confunde com falha ou prazo estourado.
         """
         cfg = settings.load_settings()
         if not cfg.get("polish_enabled"):
+            if info is not None:
+                info["mode"] = "rapido"
             return text, None
         provider = cfg.get("polish_provider") or "openrouter"
 
@@ -576,11 +603,8 @@ class WisprApp:
             settings.write_status("polindo")
             model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
             t = time.perf_counter()
-            out = polish_local.polish(text, model=model, terms=terms)
-            if lat is not None:
-                lat["polish"] = time.perf_counter() - t
-                lat["polish_provider"] = provider
-            return out, (out if out != text else None)
+            out, reason = polish_local.polish_with_reason(text, model=model, terms=terms)
+            return self._polish_outcome(text, out, reason, provider, model, t, lat, info)
 
         from . import polish as _polish  # lazy: core, só stdlib
 
@@ -593,16 +617,34 @@ class WisprApp:
             model = cfg.get("openrouter_model") or _polish.DEFAULT_MODEL
             api_key = _polish.resolve_api_key(cfg)
             if not api_key:  # nuvem sem chave → não chama o LLM
+                if info is not None:
+                    info.update(
+                        mode="polimento",
+                        provider=provider,
+                        model=model,
+                        outcome="fallback",
+                        reason="sem chave",
+                    )
                 return text, None
             timeout = _polish.DEFAULT_TIMEOUT
         settings.write_status("polindo")
         t = time.perf_counter()
-        out = _polish.polish(
+        out, reason = _polish.polish_with_reason(
             text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
         )
+        return self._polish_outcome(text, out, reason, provider, model, t, lat, info)
+
+    @staticmethod
+    def _polish_outcome(text, out, reason, provider, model, t, lat, info):
+        """Fecha a telemetria de uma chamada ao LLM e devolve ``(texto, polido)``."""
         if lat is not None:
             lat["polish"] = time.perf_counter() - t
             lat["polish_provider"] = provider
+        if info is not None:
+            outcome = "fallback" if reason else ("changed" if out != text else "unchanged")
+            info.update(mode="polimento", provider=provider, model=model, outcome=outcome)
+            if reason:
+                info["reason"] = reason
         return out, (out if out != text else None)
 
     # --- Atalho global ---
@@ -639,6 +681,7 @@ class WisprApp:
             last = settings.SETTINGS_FILE.stat().st_mtime_ns
         except OSError:
             last = None
+        polish_seen = self._polish_menu_state(settings.load_settings())
         while True:
             time.sleep(1.0)
             try:
@@ -649,12 +692,21 @@ class WisprApp:
                 continue
             cfg = settings.load_settings()
             self._mic = cfg.get("microphone")  # vale na próxima gravação
+            polish_now = self._polish_menu_state(cfg)
+            if polish_now != polish_seen:  # a janela trocou o modo: a marca da bandeja segue
+                polish_seen = polish_now
+                self._refresh_menu()
             hk = cfg.get("hotkey") or config.HOTKEY
             if hk != self._hotkey_name and is_valid_hotkey(hk):
                 if self._recording:
                     continue  # tenta de novo no próximo tick (não consome o mtime)
                 self._apply_hotkey(hk)
             last = mtime
+
+    @staticmethod
+    def _polish_menu_state(cfg: dict) -> tuple:
+        """O que o menu "Modo de ditado" mostra: ligado/desligado e provedor."""
+        return bool(cfg.get("polish_enabled")), cfg.get("polish_provider") or "openrouter"
 
     def _apply_hotkey(self, hk: str) -> None:
         """Re-registra o listener com o novo atalho (chamado pelo watcher, a quente).
@@ -783,6 +835,7 @@ class WisprApp:
                 self._start_handsfree()
         finally:
             self._handsfree_lock.release()
+            self._refresh_menu()  # a marca "Modo mãos-livres" segue o clique no orb
 
     def _start_handsfree(self) -> None:
         if self._recording or self._model is None:
@@ -975,12 +1028,28 @@ class WisprApp:
         items = [
             pystray.MenuItem("Histórico", self._open_history, default=True),
             pystray.MenuItem("Configurações", self._open_settings),
-            # Resultado do último ditado, da memória: funciona mesmo se o histórico falhou.
+            # Alternância rápida (A4), sincronizada com Configurações → Polimento. Vale no
+            # próximo ditado; os rótulos dizem em uma linha o que cada modo faz.
             pystray.MenuItem(
-                "Copiar último ditado",
-                self._menu_copy_last,
-                enabled=lambda item: self._last_result is not None,
+                "Modo de ditado",
+                pystray.Menu(
+                    pystray.MenuItem(
+                        "Rápido: transcrição, dicionário e comandos",
+                        self._menu_mode_fast,
+                        checked=lambda item: not self._polish_enabled(),
+                        radio=True,
+                    ),
+                    pystray.MenuItem(
+                        lambda item: f"Com polimento: + limpeza por {self._polish_label()}",
+                        self._menu_mode_polish,
+                        checked=lambda item: self._polish_enabled(),
+                        radio=True,
+                    ),
+                ),
             ),
+            # Resultado do último ditado, da memória: funciona mesmo se o histórico falhou.
+            # Sempre habilitado: no Windows o pystray só redesenha o menu em ações dele.
+            pystray.MenuItem("Copiar último ditado", self._menu_copy_last),
             # Paridade com o clique no orb (e única via quando não há Tk/display).
             pystray.MenuItem(
                 "Modo mãos-livres",
@@ -1011,8 +1080,62 @@ class WisprApp:
     def _menu_copy_last(self, icon, item) -> None:
         text = self._last_result
         if text is None:
+            self._notify("Nenhum ditado desde que o app abriu.")
             return
         self._notify("Último ditado copiado." if copy_text(text) else "Não foi possível copiar.")
+
+    # --- Modo de ditado (A4) ---
+
+    _PROVIDER_LABELS = {
+        "openrouter": "OpenRouter",
+        "local": "servidor local",
+        "embedded": "modelo embarcado",
+    }
+
+    @staticmethod
+    def _polish_enabled() -> bool:
+        return bool(settings.load_settings().get("polish_enabled"))
+
+    def _polish_label(self) -> str:
+        provider = settings.load_settings().get("polish_provider") or "openrouter"
+        return self._PROVIDER_LABELS.get(provider, provider)
+
+    def _menu_mode_fast(self, icon, item) -> None:
+        self._set_polish_mode(False)
+
+    def _menu_mode_polish(self, icon, item) -> None:
+        self._set_polish_mode(True)
+
+    def _set_polish_mode(self, enabled: bool) -> None:
+        """Grava o modo (a janela lê o mesmo settings.json); vale no próximo ditado."""
+        try:
+            cfg = settings.save_settings({"polish_enabled": enabled})
+        except Exception as exc:  # lock ocupado, disco...
+            print(f"[modo] não salvou: {exc}", flush=True)
+            self._notify("Não foi possível trocar o modo de ditado.")
+            return
+        if not enabled:
+            self._notify("Modo rápido: sem polimento a partir do próximo ditado.")
+            return
+        provider = cfg.get("polish_provider") or "openrouter"
+        if provider == "openrouter":
+            from . import polish as _polish  # lazy: core, só stdlib
+
+            if not _polish.resolve_api_key(cfg):
+                self._notify(
+                    "Polimento ligado, mas falta a chave do OpenRouter "
+                    "(Configurações → Polimento). Até lá, o texto sai sem polimento."
+                )
+                return
+        self._notify(f"Com polimento ({self._polish_label()}) a partir do próximo ditado.")
+
+    def _refresh_menu(self) -> None:
+        """Redesenha o menu da bandeja (no Windows, marcas só mudam assim)."""
+        try:
+            if self._icon:
+                self._icon.update_menu()
+        except Exception:
+            pass
 
     def _menu_toggle_handsfree(self, icon, item) -> None:
         threading.Thread(target=self._toggle_handsfree, daemon=True, name="HandsfreeToggle").start()

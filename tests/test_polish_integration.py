@@ -150,7 +150,9 @@ def test_e2e_embedded_roteia_para_polish_local(isolated, monkeypatch):
         visto["model"] = model
         return "Embarcado."
 
-    monkeypatch.setattr(polish_local, "polish", fake_embedded)
+    monkeypatch.setattr(
+        polish_local, "polish_with_reason", lambda text, **kw: (fake_embedded(text, **kw), None)
+    )
     Api().set_polish(
         {"polish_enabled": True, "polish_provider": "embedded", "embedded_model": "Org/Modelo"}
     )

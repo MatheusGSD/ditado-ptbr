@@ -321,3 +321,54 @@ def test_polish_aplica_a_guarda(monkeypatch):
     )
     raw = "Testando 1, 2, 3, apague isso."
     assert polish.polish(raw, api_key="KEY") == raw
+
+
+# --- A4: motivo do fallback e prazo total ---
+
+
+def _falha(exc):
+    def urlopen(req, timeout=None):
+        raise exc
+
+    return urlopen
+
+
+def test_motivos_distinguem_falha_de_texto_inalterado(monkeypatch):
+    import urllib.error
+
+    casos = [
+        (_falha(urllib.error.HTTPError("u", 401, "x", None, None)), "HTTP 401"),
+        (_falha(urllib.error.HTTPError("u", 500, "x", None, None)), "HTTP 500"),
+        (_falha(TimeoutError("timed out")), "tempo esgotado"),
+        (_falha(urllib.error.URLError(TimeoutError("timed out"))), "tempo esgotado"),
+        (_falha(urllib.error.URLError(ConnectionRefusedError("recusada"))), "sem conexão"),
+        (lambda req, timeout=None: _Resp(b"<html>"), "resposta inesperada"),
+        (lambda req, timeout=None: _Resp(_ok("")), "resposta vazia"),
+    ]
+    for urlopen, motivo in casos:
+        monkeypatch.setattr(polish.urllib.request, "urlopen", urlopen)
+        assert polish.polish_with_reason("oi cru", api_key="KEY") == ("oi cru", motivo)
+
+    monkeypatch.setattr(
+        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(_ok("oi cru"))
+    )
+    assert polish.polish_with_reason("oi cru", api_key="KEY") == ("oi cru", None)  # inalterado
+    assert polish.polish_with_reason("oi", api_key=None) == ("oi", "sem chave")
+
+
+def test_prazo_total_vale_mesmo_com_o_socket_parado(monkeypatch):
+    import threading
+    import time
+
+    solta = threading.Event()
+
+    def lento(req, timeout=None):  # resolução de nome/servidor travado: o socket não expira
+        solta.wait(5)
+        return _Resp(_ok("Tarde demais."))
+
+    monkeypatch.setattr(polish.urllib.request, "urlopen", lento)
+    t0 = time.monotonic()
+    out = polish.polish_with_reason("oi cru", api_key="KEY", timeout=0.2)
+    assert out == ("oi cru", "prazo total")
+    assert time.monotonic() - t0 < 1.5  # o ditado não esperou a chamada
+    solta.set()  # a thread abandonada termina sozinha

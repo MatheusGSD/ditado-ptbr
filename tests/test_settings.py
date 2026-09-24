@@ -4,8 +4,13 @@ Seguem a convenção do repo: nada de modelo, áudio ou GUI. O ``settings.json``
 redirecionado para um tmp_path via monkeypatch nos atributos do módulo.
 """
 
+import json
+import multiprocessing as mp
 import os
 
+import pytest
+
+import _storage_workers as workers
 from wisprflow import settings
 from wisprflow.platform import hotkey
 
@@ -154,3 +159,68 @@ def test_status_extra_acrescenta_progresso_sem_sobrescrever_base(tmp_path, monke
     s = settings.read_status()
     assert s["state"] == "carregando"  # campo base não é sobrescrito pelo extra
     assert s["phase"] == "download" and s["progress"] == 0.5
+
+
+# --- A4: só o que difere do padrão fica no arquivo; lock entre bandeja e janela ---
+
+
+def test_arquivo_guarda_so_o_que_difere_do_padrao(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    out = settings.save_settings({"polish_enabled": True, "device": "auto"})
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8")) == {
+        "polish_enabled": True
+    }
+    assert out == {**settings.DEFAULTS, "polish_enabled": True}  # devolve o efetivo
+
+
+def test_valor_da_epoca_nao_congela_o_padrao(tmp_path, monkeypatch):
+    # Arquivo antigo gravava todas as chaves: um padrão novo nunca chegava ao usuário.
+    _redirect(tmp_path, monkeypatch)
+    antigo = dict(settings.DEFAULTS, hotkey="f9")
+    (tmp_path / "settings.json").write_text(json.dumps(antigo), encoding="utf-8")
+    settings.save_settings({"orb_x": 10})  # qualquer gravação limpa os valores padrão
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8")) == {
+        "hotkey": "f9",
+        "orb_x": 10,
+    }
+    monkeypatch.setitem(settings.DEFAULTS, "openrouter_model", "vendor/modelo-novo")
+    assert settings.load_settings()["openrouter_model"] == "vendor/modelo-novo"
+
+
+def test_voltar_ao_padrao_tira_a_chave_do_arquivo(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    settings.save_settings({"live_preview": False})
+    settings.save_settings({"live_preview": True})
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8")) == {}
+
+
+def test_arquivo_preso_nao_apaga_as_outras_escolhas(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    settings.save_settings({"hotkey": "f9"})
+
+    def preso(*a, **k):
+        raise PermissionError("em uso por outro programa")
+
+    monkeypatch.setattr(settings, "_read_for_update", preso)
+    with pytest.raises(PermissionError):
+        settings.save_settings({"orb_x": 10})
+    monkeypatch.undo()
+    _redirect(tmp_path, monkeypatch)
+    assert settings.load_settings()["hotkey"] == "f9"
+
+
+def test_dois_processos_gravando_nao_perdem_mudancas(tmp_path, monkeypatch):
+    _redirect(tmp_path, monkeypatch)
+    monkeypatch.setattr(settings, "SETTINGS_LOCK", tmp_path / "settings.lock")
+    ctx = mp.get_context("spawn")
+    procs = [
+        ctx.Process(target=workers.save_settings_many, args=(str(tmp_path), key, 60))
+        for key in ("orb_x", "orb_y")
+    ]
+    for proc in procs:
+        proc.start()
+    for proc in procs:
+        proc.join(120)
+    assert [proc.exitcode for proc in procs] == [0, 0]
+    cfg = settings.load_settings()
+    assert (cfg["orb_x"], cfg["orb_y"]) == (60, 60)  # nenhuma gravação apagou a outra

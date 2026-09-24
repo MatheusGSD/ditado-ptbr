@@ -29,3 +29,15 @@ def append_many(data_dir, n, prefix, started=None, progress=None, fixed_time=Non
             started.set()
         if i == 9 and progress is not None:
             progress.set()
+
+
+def save_settings_many(data_dir, key, n):
+    """Grava ``key`` = 1..n no settings.json de ``data_dir`` (a bandeja e a janela, na A4)."""
+    from pathlib import Path
+
+    from wisprflow import settings
+
+    settings.SETTINGS_FILE = Path(data_dir) / "settings.json"
+    settings.SETTINGS_LOCK = Path(data_dir) / "settings.lock"
+    for i in range(n):
+        settings.save_settings({key: i + 1})

@@ -981,7 +981,7 @@
             <div class="row">
               <div>
                 <div class="label">Refinar texto com um LLM</div>
-                <div class="desc">Remove cacoetes e corrige pontuação após a transcrição. Use OpenRouter (nuvem) ou um servidor local (offline). Desligado = sem LLM.</div>
+                <div class="desc"><strong>Desligado (modo rápido):</strong> o texto sai direto da transcrição, com o seu dicionário e os comandos de voz. <strong>Ligado (com polimento):</strong> antes de colar, um LLM tira cacoetes e corrige a pontuação — na nuvem, cerca de 1,5 s a mais. Se ele falhar ou demorar, cola o texto sem polimento. Também dá para trocar pela bandeja, em “Modo de ditado”.</div>
               </div>
               <div class="control">
                 <!-- Estado real via Api.get_polish(); alterna por Api.set_polish(). -->
@@ -1394,6 +1394,12 @@ async function loadLatencyStats() {
     const provs = Object.keys(st.polish_providers || {});
     txt += ` · polimento ${fmtS(st.polish.p50)}${provs.length ? ` (${provs.join(", ")})` : ""}`;
   }
+  // A4: total por modo, sem misturar o rápido com o polido.
+  const modes = st.modes || {};
+  const modeTxt = [["rapido", "rápido"], ["polimento", "com polimento"]]
+    .filter(([k]) => modes[k] && modes[k].total)
+    .map(([k, label]) => `${label} ${fmtS(modes[k].total.p50)}`);
+  if (modeTxt.length === 2) txt += ` · total P50 por modo: ${modeTxt.join(" / ")}`;
   el.textContent = txt;
   el.hidden = false;
 }
@@ -2512,6 +2518,16 @@ function renderModelPrep(s) {
 }
 
 let lastHistToken = null;  // carimbo do metadata.jsonl visto no último poll
+let lastSettingsToken = null;  // idem para o settings.json (modo trocado pela bandeja)
+
+// A4: a bandeja pode trocar o modo de ditado. Só a chave e o sub-bloco acompanham —
+// campos que o usuário esteja editando não são sobrescritos.
+function syncPolishSwitch(p) {
+  const sw = document.getElementById("sw-polish");
+  if (sw) sw.setAttribute("aria-checked", p.enabled ? "true" : "false");
+  const sub = document.getElementById("polish-sub");
+  if (sub) sub.hidden = !p.enabled;
+}
 function applyStatus(s) {
   const word = document.getElementById("stat-word");
   const dot = document.querySelector(".status .dot");
@@ -2548,6 +2564,16 @@ function applyStatus(s) {
   if (token !== null && token !== lastHistToken && !state.editing && !currentPlay) {
     lastHistToken = token;
     loadHistory();
+  }
+
+  // Preferências mudaram fora da janela (ex.: "Modo de ditado" na bandeja).
+  const stok = (s && s.settings_token != null) ? s.settings_token : null;
+  if (stok !== null && stok !== lastSettingsToken) {
+    const first = lastSettingsToken === null;  // 1º poll só fixa o baseline
+    lastSettingsToken = stok;
+    if (!first && API && API.get_polish) {
+      API.get_polish().then(p => { if (p) syncPolishSwitch(p); }).catch(() => {});
+    }
   }
 }
 

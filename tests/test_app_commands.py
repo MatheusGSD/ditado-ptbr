@@ -128,7 +128,7 @@ def test_inline_roda_apos_polish_e_dicionario(monkeypatch):
     monkeypatch.setattr(
         WisprApp,
         "_maybe_polish",
-        lambda self, text, terms=None, lat=None: ("resumo novo parágrafo sexta", None),
+        lambda self, text, terms=None, lat=None, info=None: ("resumo novo parágrafo sexta", None),
     )
     app._process_audio(object())
     # replace do dicionário aplicado E o comando inline virou quebra dupla

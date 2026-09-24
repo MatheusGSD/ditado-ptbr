@@ -193,7 +193,7 @@ def test_final_reflete_polish_dicionario_e_comandos_inline(pipe, monkeypatch):
     monkeypatch.setattr(
         WisprApp,
         "_maybe_polish",
-        lambda self, text, terms=None, lat=None: (
+        lambda self, text, terms=None, lat=None, info=None: (
             ("Fiz git rab novo parágrafo amanhã tem mais.",) * 2
         ),
     )
@@ -221,10 +221,11 @@ def test_partida_marca_colagens_interrompidas(pipe):
 
 def test_copiar_ultimo_ditado_da_bandeja(pipe):
     app = pipe.make([])
-    app._menu_copy_last(None, None)  # nada ditado ainda: não faz nada
-    assert pipe.copied == [] and pipe.notes == []
+    app._menu_copy_last(None, None)  # nada ditado ainda: só avisa
+    assert pipe.copied == []
+    assert pipe.notes == ["Nenhum ditado desde que o app abriu."]
 
     app._last_result = "último texto"
     app._menu_copy_last(None, None)
     assert pipe.copied == ["último texto"]
-    assert pipe.notes == ["Último ditado copiado."]
+    assert pipe.notes[-1] == "Último ditado copiado."

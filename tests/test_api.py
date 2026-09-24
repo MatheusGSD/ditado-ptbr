@@ -770,3 +770,57 @@ def test_latency_stats_inclui_o_salvamento(api, tmp_path):
         ],
     )
     assert api.latency_stats()["persist"] == {"p50": 0.02, "p95": 0.02}
+
+
+# --- A4: modo de ditado e desfecho do polimento ---
+
+
+def test_status_traz_carimbo_das_preferencias(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(settings, "SETTINGS_LOCK", tmp_path / "settings.lock")
+    antes = api.get_status()["settings_token"]
+    settings.save_settings({"polish_enabled": True})  # ex.: a bandeja trocou o modo
+    assert api.get_status()["settings_token"] != antes
+
+
+def test_latencia_por_modo_e_por_modelo_sem_misturar(api, tmp_path):
+    def entrada(i, total, polish=None, **info):
+        lat = {"total": total}
+        if polish is not None:
+            lat.update(polish=polish, polish_provider=info.get("provider", "openrouter"))
+        e = {"id": str(i), "transcription": "x", "timestamp": float(i), "latency": lat}
+        if info:
+            e["model_info"] = {"polish": info}
+        return e
+
+    _seed(
+        tmp_path,
+        [
+            entrada(1, 1.0, mode="rapido"),
+            entrada(
+                2, 3.0, 1.5, mode="polimento", provider="openrouter", model="a", outcome="changed"
+            ),
+            entrada(
+                3, 2.0, 0.5, mode="polimento", provider="openrouter", model="b", outcome="unchanged"
+            ),
+            entrada(
+                4,
+                5.0,
+                4.0,
+                mode="polimento",
+                provider="openrouter",
+                model="a",
+                outcome="fallback",
+                reason="prazo total",
+            ),
+            entrada(5, 2.5, 1.2),  # registro antigo: modelo não registrado
+        ],
+    )
+    st = api.latency_stats()
+    assert st["modes"]["rapido"]["count"] == 1
+    assert st["modes"]["polimento"]["count"] == 4
+    assert st["polish_models"]["openrouter · a"]["count"] == 2
+    assert st["polish_models"]["openrouter · b"]["count"] == 1
+    assert st["polish_models"]["openrouter · modelo não registrado"]["count"] == 1
+    assert st["polish_outcomes"] == {"changed": 1, "unchanged": 1, "fallback: prazo total": 1}

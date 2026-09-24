@@ -200,16 +200,17 @@ class Api:
         e novas transcrições não apareciam ao vivo). Calculado aqui, no processo da
         janela, que enxerga o mesmo arquivo que a bandeja grava (mesmo DATA_DIR).
         """
+        tokens = {"hist_token": self._hist_token(), "settings_token": self._settings_token()}
         s = settings.read_status()
         if not s:
-            return {"state": "offline", "hist_token": self._hist_token()}
+            return {"state": "offline", **tokens}
         pid = s.get("pid")
         if pid and not settings.pid_alive(pid):
-            return {"state": "offline", "hist_token": self._hist_token()}
+            return {"state": "offline", **tokens}
         out = {
             "state": s.get("state", "offline"),
             "detail": s.get("detail", ""),
-            "hist_token": self._hist_token(),
+            **tokens,
         }
         # Progresso do preparo do modelo (só publicado durante "carregando").
         for key in (
@@ -238,6 +239,15 @@ class Api:
         """Carimbo de frescor do metadata.jsonl (mtime_ns+tamanho); "0" se ausente."""
         try:
             st = config.METADATA_FILE.stat()
+            return f"{st.st_mtime_ns}-{st.st_size}"
+        except OSError:
+            return "0"
+
+    @staticmethod
+    def _settings_token() -> str:
+        """Carimbo do settings.json: a janela reflete o modo trocado pela bandeja (A4)."""
+        try:
+            st = settings.SETTINGS_FILE.stat()
             return f"{st.st_mtime_ns}-{st.st_size}"
         except OSError:
             return "0"
@@ -307,9 +317,14 @@ class Api:
         Considera só entradas com o campo ``latency`` (as antigas não têm).
         ``{"count": 0}`` quando não há dados — a UI esconde a linha. O corte por
         estágio + o split por provedor de polish respondem a pergunta aberta do
-        ROADMAP (latência do polish local vs nuvem).
+        ROADMAP (latência do polish local vs nuvem). A4: total por modo (rápido ×
+        com polimento), polimento por provedor · modelo (candidatos não se misturam) e
+        desfechos (polido, inalterado, fallback com o motivo).
         """
-        entries = [e["latency"] for e in _read_metadata() if isinstance(e.get("latency"), dict)]
+        from .. import telemetry
+
+        full = [e for e in _read_metadata() if isinstance(e.get("latency"), dict)]
+        entries = [e["latency"] for e in full]
         if not entries:
             return {"count": 0}
 
@@ -333,6 +348,22 @@ class Api:
         out["polish_providers"] = {
             prov: {"count": len(vals), **stats(vals)} for prov, vals in providers.items()
         }
+        modes: dict = {}
+        models: dict = {}
+        outcomes: dict = {}
+        for e in full:
+            total = e["latency"].get("total")
+            if isinstance(total, (int, float)):
+                modes.setdefault(telemetry.dictation_mode(e), []).append(total)
+            key = telemetry.polish_key(e)
+            if key and isinstance(e["latency"].get("polish"), (int, float)):
+                models.setdefault(key, []).append(e["latency"]["polish"])
+            outcome = telemetry.polish_outcome(e)
+            if outcome:
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        out["modes"] = {m: {"count": len(v), "total": stats(v)} for m, v in modes.items()}
+        out["polish_models"] = {k: {"count": len(v), **stats(v)} for k, v in models.items()}
+        out["polish_outcomes"] = outcomes
         return out
 
     def update_entry(self, entry_id: str, texto: str) -> dict:

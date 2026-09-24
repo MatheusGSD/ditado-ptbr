@@ -363,47 +363,47 @@ que foi dito no áudio. A janela avisa ao abrir o editor. `model_info` fica para
 junto do registro de modelo/provedor do polimento.
 
 - [x] Salvar `final_text` em todos os caminhos de texto, incluindo snippets e quebras de linha.
-  *Evidência:* feito na A2 (`7204c08`), inclusive nos snippets e em "Parágrafo." dito
+  *Evidência (`2626fe0`):* feito na A2 (`7204c08`), inclusive nos snippets e em "Parágrafo." dito
   sozinho (`"\n\n"`). Testes novos: `test_paragrafo_sozinho_salva_a_quebra_como_final`
   e `test_final_reflete_polish_dicionario_e_comandos_inline`.
 - [x] Exibir por padrão correção humana, depois `final_text`, depois `polished`,
   depois `transcription`; para campos de texto, verificar presença/`None`, sem
   descartar quebras de linha significativas por uma normalização genérica.
-  *Evidência:* `ui/api._display_version`: campo presente e não vazio, sem `strip`. Um
+  *Evidência (`2626fe0`):* `ui/api._display_version`: campo presente e não vazio, sem `strip`. Um
   final `"\n\n"` aparece como "¶ Novo parágrafo", e as quebras dentro do texto
   aparecem (`white-space: pre-wrap`).
 - [x] Em registros antigos, identificar a versão exibida e não afirmar que é o
   texto exato colado quando esse dado não existe.
-  *Evidência:* `list_history` informa `versao` (dica no texto) e `final_registrado`. O
+  *Evidência (`2626fe0`):* `list_history` informa `versao` (dica no texto) e `final_registrado`. O
   painel das antigas diz: "Entrada antiga: o texto exato que foi colado não ficou
   registrado."
 - [x] Oferecer detalhes “Original”, “Polido” e “Final”, somente quando disponíveis;
   mostrar falha/pendência de colagem sem apresentar texto pendente como entregue.
-  *Evidência:* botão "Versões do texto", que só aparece com 2 ou mais versões
+  *Evidência (`2626fe0`):* botão "Versões do texto", que só aparece com 2 ou mais versões
   distintas. Iguais em sequência se juntam ("Polido · Final"); a exibida fica
   destacada. Com a colagem falha ou incerta, o "Final" ganha o estado ("não colado").
 - [x] Fazer busca, cópia e reutilização seguirem a versão selecionada de forma consistente.
-  *Evidência:* busca, "Copiar" e "Reusar" da linha usam a versão exibida; cada versão
+  *Evidência (`2626fe0`):* busca, "Copiar" e "Reusar" da linha usam a versão exibida; cada versão
   do painel tem o próprio "Copiar". "Tentar colar novamente" usa o `final_text`.
 - [x] Manter a ação de correção explícita: exibir/copiar/recuperar não cria `ground_truth`.
-  *Evidência:* só `update_entry` grava `ground_truth` (testes
+  *Evidência (`2626fe0`):* só `update_entry` grava `ground_truth` (testes
   `test_listar_nao_escreve_nada` e `test_retry_paste_nao_cria_correcao`).
 - [x] Preservar a seleção de treino em `training/selection.py`; `final_text` e
   `paste_payload` não passam a ser rótulos humanos automaticamente.
-  *Evidência:* `selection.py` intocado; `test_resultado_entregue_nunca_vira_rotulo`.
+  *Evidência (`2626fe0`):* `selection.py` intocado; `test_resultado_entregue_nunca_vira_rotulo`.
 - [x] Manter comandos de ação, como “desfazer”, fora do histórico de conteúdo.
-  *Evidência:* o desfazer continua saindo antes de salvar
+  *Evidência (`2626fe0`):* o desfazer continua saindo antes de salvar
   (`test_comando_inteiro_envia_undo_sem_colar_nem_salvar`).
 - [x] Testar dados legados, final sem polish, snippet, parágrafo, correção humana,
   espaço entre segmentos e invariância do sinal de treino.
-  *Evidência:* testes novos em `test_api.py` (ordem de exibição, quebra pura, versões,
+  *Evidência (`2626fe0`):* testes novos em `test_api.py` (ordem de exibição, quebra pura, versões,
   base da edição), `test_app_delivery.py` e `test_training_selection.py`; 383 testes.
   Na janela em modo maquete, conferidos no Chrome: selo, painel de versões, cópia por
   versão e edição a partir do original, com Esc devolvendo o texto exibido.
 
 **Concluído quando:** o usuário recupera o resultado final sem perder acesso à fala
 original; registros antigos continuam utilizáveis e o treino mantém sua semântica.
-*✔ 24/09/2026.* Leitura, sem gravação, do histórico real (223 ditados, metadata com o
+*✔ 24/09/2026 (`2626fe0`).* Leitura, sem gravação, do histórico real (223 ditados, metadata com o
 mesmo hash antes e depois): 121 passam a exibir o texto polido, com o botão de versões,
 e 102 seguem no original. Nenhum registra ainda o texto colado, porque são anteriores
 à A2.
@@ -413,24 +413,68 @@ e 102 seguem no original. Nenhum registra ainda o texto colado, porque são ante
 Reutilizar `settings.polish_enabled`, leitura de configuração em `_maybe_polish()`,
 menu da bandeja e estatísticas existentes.
 
-- [ ] Adicionar item marcado “Polimento” na bandeja, sincronizado com Configurações.
-- [ ] Apresentar a diferença em linguagem simples: “Rápido” usa ASR, dicionário e
+- [x] Adicionar item marcado “Polimento” na bandeja, sincronizado com Configurações.
+  *Evidência:* submenu "Modo de ditado" com dois itens de rádio, que gravam
+  `polish_enabled` no mesmo `settings.json` da janela. A sincronia vale nos dois
+  sentidos: a janela recebe um `settings_token` no status e a chave do Polimento
+  acompanha, sem sobrescrever campos em edição; a bandeja redesenha o menu quando o
+  observador do arquivo vê o modo mudar. No Windows, o pystray só redesenha o menu
+  depois de uma ação dele. Por isso, "Copiar último ditado" (A2) ficou sempre ativo e
+  avisa quando ainda não há ditado, e a marca de "Modo mãos-livres" passou a seguir o
+  clique no orb.
+- [x] Apresentar a diferença em linguagem simples: “Rápido” usa ASR, dicionário e
   comandos; “Com polimento” acrescenta a limpeza pelo provedor escolhido.
-- [ ] Tornar a preferência efetiva no próximo item processado, sem reiniciar o app;
+  *Evidência:* na bandeja, os itens "Rápido: transcrição, dicionário e comandos" e
+  "Com polimento: + limpeza por <provedor>"; a janela explica os dois modos, o custo de
+  tempo e o fallback. Ao ligar o polimento sem a chave do OpenRouter, a bandeja avisa.
+- [x] Tornar a preferência efetiva no próximo item processado, sem reiniciar o app;
   não alterar uma requisição já em andamento.
-- [ ] Evitar que a alteração pela bandeja sobrescreva outra preferência salva pela
+  *Evidência:* `_maybe_polish` lê as preferências no começo de cada item; a chamada em
+  andamento segue com o que leu (`test_troca_de_modo_vale_no_proximo_item_da_fila`).
+- [x] Evitar que a alteração pela bandeja sobrescreva outra preferência salva pela
   janela: coordenar também o ler–mesclar–gravar de `settings.json` entre processos.
-- [ ] Registrar modelo/provedor, modo escolhido e motivo de fallback; distinguir
+  *Evidência:* `save_settings` relê o arquivo sob um lock entre processos
+  (`settings.lock`) e grava por temporário único, com novas tentativas. Se o arquivo
+  estiver preso, a gravação falha em vez de apagar as outras escolhas. Checagem de
+  mutação com dois processos e 60 gravações cada, 5 rodadas: o código antigo perdeu
+  gravações em 2 rodadas e teve de 44 a 62 falhas de E/S por rodada; o novo, nenhuma
+  (`test_dois_processos_gravando_nao_perdem_mudancas`).
+- [x] Registrar modelo/provedor, modo escolhido e motivo de fallback; distinguir
   texto legitimamente inalterado de falha/timeout na resposta do polimento.
-- [ ] Separar P50/P95 por modo e modelo. Não misturar candidatos no mesmo baseline.
-- [ ] Conferir o orçamento de espera: atualmente nuvem usa 4 s e local/embarcado 30 s.
+  *Evidência:* cada ditado grava `model_info` com o ASR, o dispositivo, se o adapter
+  estava carregado e o polimento: `mode` (`rapido`/`polimento`/`direto`), `provider`,
+  `model` e `outcome`. O `outcome` é `changed`, `unchanged` ou `fallback`, este com
+  `reason`: `sem chave`, `prazo total`, `tempo esgotado`, `HTTP 5xx`, `sem conexão`,
+  `resposta inesperada`, `resposta vazia`, `comando de voz perdido` ou `saída
+  desproporcional` (`polish.polish_with_reason`/`polish_local.polish_with_reason`).
+- [x] Separar P50/P95 por modo e modelo. Não misturar candidatos no mesmo baseline.
+  *Evidência:* `wisprflow.telemetry` (novo, puro) classifica cada ditado e é usado pelo
+  `latency_stats` da janela e pelo `latency_report.py`. Saem o total por modo, o
+  polimento por "provedor · modelo" e os desfechos. Os 150 ditados antigos aparecem
+  como "openrouter · modelo não registrado", sem inventar o modelo.
+- [x] Conferir o orçamento de espera: atualmente nuvem usa 4 s e local/embarcado 30 s.
   Antes de expor limites menores, validar deadline total; timeout de socket e
   interrupção de geração não garantem, sozinhos, um teto para carregamento + inferência.
-- [ ] Testar alternância com item na fila, offline, erro de provedor e fallback cru.
+  *Evidência:* nos provedores HTTP (nuvem 4 s, servidor local 30 s), o prazo agora é
+  total. A chamada roda numa thread e, passado o prazo, o ditado segue com o cru
+  (`prazo total`). Antes, o timeout valia por operação de socket e a resolução de nome
+  ficava de fora (`test_prazo_total_vale_mesmo_com_o_socket_parado`).
+  - [ ] Embarcado: a geração tem teto (30 s), mas o **carregamento** do modelo não. O
+    1º ditado depois de ligá-lo, ou de trocar o modelo, espera o carregamento inteiro.
+    Proposta: pré-carregar fora do caminho do ditado. Até lá, nada de expor limites
+    menores para o embarcado.
+- [x] Testar alternância com item na fila, offline, erro de provedor e fallback cru.
+  *Evidência:* `tests/test_app_mode.py` (servidor local fora do ar → `sem conexão`;
+  HTTP 503; fila com troca de modo; bandeja), `tests/test_telemetry.py`, testes novos
+  em `test_polish.py`, `test_settings.py` e `test_api.py`; 410 testes no total.
 
 **Concluído quando:** alternar pela bandeja funciona sem reinício e as medições
 permitem atribuir lentidão ao modelo/modo correto. Atalho global adicional fica para
 uma segunda etapa, se a opção da bandeja não atender ao uso.
+*✔ 24/09/2026 na lógica.* O menu da bandeja só pode ser conferido com o app aberto:
+fica para o ensaio manual do R1. No `settings.json` real, as 5 escolhas de fato ficam, e
+13 valores iguais ao padrão saem na próxima gravação, inclusive o `openrouter_model`
+congelado.
 
 ### A5 — Documentação e CI alinhados ao produto
 
@@ -669,12 +713,18 @@ onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrã
   estabilidade entre repetições e disparos da guarda, grava a impressão digital do
   prompt (`prompt_id`) e aceita `--no-judge` para checagens baratas. Testes novos em
   `tests/test_eval_polish_corpus.py`.
-- [ ] Definir como um padrão novo chega a quem já salvou preferências: `save_settings()`
+- [x] Definir como um padrão novo chega a quem já salvou preferências: `save_settings()`
   grava **todas** as chaves, inclusive `openrouter_model`, então o valor da época fica
   congelado (visto em 24/09/2026 no `settings.json` desta máquina, a mesma armadilha do
   `.env`). Opções: gravar só o que o usuário escolheu, ou migrar valores iguais ao
   padrão anterior. Coordenar com o ler–mesclar–gravar da A4. Sem urgência enquanto o
   padrão do polimento não mudar.
+  *Evidência:* resolvido na A4. O arquivo guarda só o que difere do padrão; valores
+  iguais ao padrão, inclusive os gravados por versões antigas, saem na gravação
+  seguinte. Assim, um padrão novo chega a quem nunca escolheu outro valor
+  (`test_valor_da_epoca_nao_congela_o_padrao`). Quem escolheu explicitamente o mesmo
+  valor do padrão também passa a seguir o padrão; é o comportamento esperado para
+  escolha de modelo.
 
 ### M3 — Candidato novo de transcrição
 

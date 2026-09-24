@@ -44,7 +44,9 @@ cloud model ID in use (code defaults, UI suggestions, settings, `.env`, benches)
 OpenRouter catalog; re-run the relevant bench before changing a default.
 
 The optional **LLM polish** is **off by default** and configured in the window
-(Configurações → Polimento por LLM): `settings.polish_enabled` + a `polish_provider`:
+(Configurações → Polimento por LLM) or from the tray ("Modo de ditado": Rápido / Com
+polimento — same `settings.json`, effective on the next dictation): `settings.polish_enabled`
++ a `polish_provider`:
 - `"embedded"` (offline, in-process) — a Hugging Face causal LM loaded **inside the app like
   Whisper** (transformers + torch, reusing `config.get_device()`); `embedded_model` (default
   `Qwen/Qwen2.5-1.5B-Instruct`), **no server, no key**. Implemented in `polish_local.py`.
@@ -60,9 +62,14 @@ The HTTP providers (`local`/`openrouter`) call the REST API via stdlib `urllib` 
 (no `openai`/`requests` in core, so it ships in the frozen `.exe`); `embedded` runs
 `model.generate()` in-process. All run between `transcribe()` and paste and **fall back to the
 raw text on any failure** — never blocking dictation. Every provider's output also passes
-`polish.guard_output()` (deterministic, model-independent): empty output, a lost voice command
+`polish.check_output()` (deterministic, model-independent): empty output, a lost voice command
 (`commands.lost_command`) or an output far longer than the dictation (an assistant-style
-answer) → raw text. `embedded`/`local` keep the 100%-offline
+answer) → raw text. `polish_with_reason()` (both modules) returns `(text, reason)`; the HTTP
+timeout is a **total** deadline (the request runs in a thread; socket timeouts alone are
+per-operation), while the embedded model *load* is still unbounded. Each dictation records
+`model_info` (ASR, device, adapter, and `polish` = mode/provider/model/outcome/reason);
+`wisprflow.telemetry` groups them by mode and provider · model for the window and
+`bench/latency_report.py`. `embedded`/`local` keep the 100%-offline
 mode truly offline; keep polish optional regardless. See memory for model choices
 (Qwen2.5-1.5B / Tucano2 / Gemma).
 
@@ -81,6 +88,7 @@ src/wisprflow/
 │                   #   get_device()/get_dtype()/get_device_name(). torch imported lazily.
 ├─ model.py         # load_model(), transcribe(), warmup() — single shared source
 ├─ storage.py       # HistoryStore: metadata.jsonl + audio/ under a cross-process lock (portalocker)
+├─ telemetry.py     # pure: dictation mode / polish provider·model / outcome (legacy entries too)
 ├─ load_progress.py # pure: LoadProgress (download bytes + load stages → status payload), tqdm shim
 ├─ app.py           # WisprApp (tray + hotkey + transcription worker) + main()
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
@@ -169,8 +177,18 @@ dictation. Both read fresh per dictation (window edits apply live); UI = Snippet
 | `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles hands-free (Tk-thread callbacks only spawn/flag) |
 
 Text injection: `platform.clipboard.paste_text()` saves the clipboard, copies, sends
-Ctrl+V (Cmd+V on macOS) via pynput, restores. Tray icons are in-memory PIL images. Tray
-menu launches training modules in a new terminal via `platform.terminal.open_terminal`.
+Ctrl+V (Cmd+V on macOS) via pynput, restores (also on failure, and only if the clipboard still
+holds our text — a copy the user made meanwhile is kept); it raises on failure so the caller
+records it. Tray icons are in-memory PIL images. Tray menu launches training modules in a new
+terminal via `platform.terminal.open_terminal`. On Windows pystray only redraws the menu after
+its own actions or `icon.update_menu()`: dynamic check marks refresh via `WisprApp._refresh_menu`
+(settings watcher, hands-free toggle); avoid `enabled=` callables that depend on other state.
+
+**Settings (`settings.json`):** `save_settings()` is a read-merge-write under a cross-process
+lock (`settings.lock`, tray × window), unique temp + retry, and stores **only values that differ
+from `DEFAULTS`** (a new default reaches users who never chose otherwise; old files lose their
+frozen defaults on the next save). A locked/unreadable file makes the save fail rather than
+wipe other choices.
 
 ## Data paths
 

@@ -20,7 +20,7 @@ import time
 os.environ.setdefault("HF_HUB_OFFLINE", "1")  # usa o cache; evita rate-limit (429)
 
 from . import config
-from .polish import build_messages, clean_output, guard_output
+from .polish import build_messages, check_output, clean_output
 
 DEFAULT_EMBEDDED_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 DEFAULT_MAX_NEW_TOKENS = 512
@@ -84,16 +84,31 @@ def polish(
     timeout_s: float = DEFAULT_EMBEDDED_TIMEOUT_S,
     terms: list[str] | None = None,
 ) -> str:
-    """Devolve ``text`` limpo por um LLM embarcado da HF; em qualquer falha, o cru.
+    """Devolve ``text`` limpo por um LLM embarcado da HF; em qualquer falha, o cru."""
+    return polish_with_reason(
+        text, model=model, max_new_tokens=max_new_tokens, timeout_s=timeout_s, terms=terms
+    )[0]
+
+
+def polish_with_reason(
+    text: str,
+    *,
+    model: str = DEFAULT_EMBEDDED_MODEL,
+    max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+    timeout_s: float = DEFAULT_EMBEDDED_TIMEOUT_S,
+    terms: list[str] | None = None,
+) -> tuple[str, str | None]:
+    """``(texto, motivo)``: o polido e ``None``, ou o cru e o motivo do fallback.
 
     O ``generate()`` roda na ÚNICA thread do worker; num device lento (CPU/Arc) ele
     poderia travar o paste. Por isso é limitado em DUAS frentes: um teto de tokens ~ ao
     tamanho do texto cru (polish não expande) e um ``timeout_s`` de parede — se estourar,
-    devolve o cru em vez de colar um polish truncado.
+    devolve o cru em vez de colar um polish truncado. O CARREGAMENTO do modelo (1ª vez,
+    ou ao trocar de modelo) não tem teto: pode segurar esse ditado por bem mais tempo.
     """
     text = (text or "").strip()
     if not text:
-        return text
+        return text, None
     try:
         import torch
         from transformers import StoppingCriteria, StoppingCriteriaList
@@ -138,10 +153,14 @@ def polish(
             print(
                 f"[polish-embedded] passou de {timeout_s:.0f}s; usando transcrição crua", flush=True
             )
-            return text
+            return text, "tempo esgotado"
         new_tokens = generated[0][inputs["input_ids"].shape[-1] :]
         result = clean_output(tokenizer.decode(new_tokens, skip_special_tokens=True).strip())
-        return guard_output(text, result)  # mesmas guardas do provedor HTTP
+        reason = check_output(text, result)  # mesmas guardas do provedor HTTP
+        if reason:
+            print(f"[polish-embedded] {reason}; usando transcrição crua", flush=True)
+            return text, reason
+        return result, None
     except Exception as exc:  # cache miss/OOM/template/qualquer coisa → degrada p/ cru
         print(f"[polish-embedded] falhou ({exc}); usando transcrição crua", flush=True)
-        return text
+        return text, f"erro: {type(exc).__name__}"

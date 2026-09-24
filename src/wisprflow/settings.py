@@ -13,19 +13,31 @@ modelo (ela roda noutro processo, sem o modelo). É um retrato do último start 
 não estado ao vivo.
 
 Só depende de ``config`` (barato); nada de torch/áudio aqui.
+
+``save_settings`` faz o ler–mesclar–gravar sob um lock entre processos
+(``settings.lock``): a bandeja (posição do orb, modo de ditado) e a janela gravam o
+mesmo arquivo, e sem o lock uma apagava a mudança da outra. O arquivo guarda só o que
+difere do padrão — um padrão novo do app chega a quem nunca escolheu outra coisa (antes
+todos os valores eram gravados e o da época ficava congelado).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
+
+import portalocker
 
 from . import config
 
 SETTINGS_FILE: Path = config.DATA_DIR / "settings.json"
+SETTINGS_LOCK: Path = config.DATA_DIR / "settings.lock"
 RUNTIME_FILE: Path = config.DATA_DIR / "runtime.json"
 STATUS_FILE: Path = config.DATA_DIR / "status.json"
 WINDOW_LOCK: Path = config.DATA_DIR / "window.lock"
@@ -80,12 +92,59 @@ def _read_json(path: Path) -> dict:
 
 
 def _write_json_atomic(path: Path, data: dict) -> None:
-    """Grava JSON de forma atômica (tmp + os.replace) para não corromper o arquivo."""
+    """Grava JSON de forma atômica (tmp + os.replace) para não corromper o arquivo.
+
+    Temporário de nome único (dois processos gravando não disputam o mesmo) e novas
+    tentativas curtas quando alguém está lendo o arquivo no Windows (``PermissionError``).
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        for attempt in range(_REPLACE_ATTEMPTS):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == _REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(_REPLACE_BACKOFF_S)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
+_REPLACE_ATTEMPTS = 10
+_REPLACE_BACKOFF_S = 0.05
+_LOCK_TIMEOUT_S = 2.0
+_thread_lock = threading.Lock()  # threads deste processo esperam sem polling
+
+
+@contextlib.contextmanager
+def _locked(timeout: float = _LOCK_TIMEOUT_S):
+    """Lock exclusivo do ``settings.json`` entre threads e processos."""
+    if not _thread_lock.acquire(timeout=timeout):
+        raise TimeoutError("preferências ocupadas por outro processo")
+    try:
+        SETTINGS_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        lock = portalocker.Lock(
+            SETTINGS_LOCK,
+            mode="a",
+            timeout=timeout,
+            check_interval=0.01,
+            flags=portalocker.LOCK_EX | portalocker.LOCK_NB,
+        )
+        try:
+            lock.acquire()
+        except portalocker.LockException as exc:
+            raise TimeoutError("preferências ocupadas por outro processo") from exc
+        try:
+            yield
+        finally:
+            lock.release()
+    finally:
+        _thread_lock.release()
 
 
 # ---------------------------------------------------------------------------
@@ -101,12 +160,31 @@ def load_settings() -> dict:
     return data
 
 
+def _read_for_update() -> dict:
+    """Escolhas gravadas, para mesclar. Arquivo ausente ou corrompido = nenhuma escolha
+    (o mesmo que ``load_settings`` enxerga); arquivo preso por outro programa levanta —
+    melhor falhar esta gravação do que apagar as outras escolhas."""
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def save_settings(partial: dict) -> dict:
-    """Mescla ``partial`` (só chaves conhecidas) sobre o atual, grava e retorna o resultado."""
-    current = load_settings()
-    current.update({k: v for k, v in partial.items() if k in DEFAULTS})
-    _write_json_atomic(SETTINGS_FILE, current)
-    return current
+    """Mescla ``partial`` (só chaves conhecidas) no arquivo e devolve os settings efetivos.
+
+    Relê o arquivo dentro do lock: uma mudança gravada pelo outro processo nesse meio
+    tempo não se perde. Valores iguais ao padrão saem do arquivo — inclusive os que as
+    versões antigas gravavam sem o usuário escolher.
+    """
+    with _locked():
+        stored = {k: v for k, v in _read_for_update().items() if k in DEFAULTS}
+        stored.update({k: v for k, v in (partial or {}).items() if k in DEFAULTS})
+        stored = {k: v for k, v in stored.items() if v != DEFAULTS[k]}
+        _write_json_atomic(SETTINGS_FILE, stored)
+    return {**DEFAULTS, **stored}
 
 
 def effective_device() -> str | None:

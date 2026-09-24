@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 
-from wisprflow import config  # noqa: E402
+from wisprflow import config, telemetry  # noqa: E402
 from wisprflow.storage import HistoryStore  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
@@ -58,15 +58,31 @@ def main() -> int:
                 f"{s:<12}{len(vals):>4}{pct(vals, 50):>8.2f}{pct(vals, 95):>8.2f}{max(vals):>8.2f}"
             )
 
-    providers: dict[str, list[float]] = {}
-    for e in entries:
-        p = e.get("polish_provider")
-        if p and isinstance(e.get("polish"), (int, float)):
-            providers.setdefault(p, []).append(e["polish"])
-    if providers:
-        print("\npolish por provider:")
-        for p, vals in sorted(providers.items()):
-            print(f"  {p}: n={len(vals)} P50={pct(vals, 50):.2f}s P95={pct(vals, 95):.2f}s")
+    # A4: modos e modelos em separado — candidatos não se misturam no mesmo baseline.
+    by_mode: dict[str, list[float]] = {}
+    by_model: dict[str, list[float]] = {}
+    outcomes: Counter = Counter()
+    for e in snapshot:
+        lat = e.get("latency")
+        if not isinstance(lat, dict):
+            continue
+        if isinstance(lat.get("total"), (int, float)):
+            by_mode.setdefault(telemetry.dictation_mode(e), []).append(lat["total"])
+        key = telemetry.polish_key(e)
+        if key and isinstance(lat.get("polish"), (int, float)):
+            by_model.setdefault(key, []).append(lat["polish"])
+        outcome = telemetry.polish_outcome(e)
+        if outcome:
+            outcomes[outcome] += 1
+    print("\ntotal por modo:")
+    for mode, vals in sorted(by_mode.items()):
+        print(f"  {mode}: n={len(vals)} P50={pct(vals, 50):.2f}s P95={pct(vals, 95):.2f}s")
+    if by_model:
+        print("\npolimento por provedor · modelo:")
+        for key, vals in sorted(by_model.items()):
+            print(f"  {key}: n={len(vals)} P50={pct(vals, 50):.2f}s P95={pct(vals, 95):.2f}s")
+    if outcomes:
+        print("desfecho: " + ", ".join(f"{k} {n}" for k, n in sorted(outcomes.items())))
 
     print("\npor duração do áudio (transcribe / total):")
     for lo, hi in BUCKETS:

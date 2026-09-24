@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -156,8 +158,8 @@ def clean_output(text: str) -> str:
     return text
 
 
-def guard_output(raw: str, polished: str) -> str:
-    """``polished`` quando é uma edição plausível de ``raw``; senão, o próprio ``raw``.
+def check_output(raw: str, polished: str) -> str | None:
+    """Motivo para descartar ``polished`` como edição de ``raw``; ``None`` se é plausível.
 
     Guardas determinísticas, que valem para qualquer modelo e provedor (o embarcado
     também passa por aqui): saída vazia; comando de voz perdido (o LLM comeu "novo
@@ -165,14 +167,34 @@ def guard_output(raw: str, polished: str) -> str:
     ditado (resposta de assistente). Cair no cru é o mesmo que o polimento desligado.
     """
     if not polished:
-        return raw
+        return "resposta vazia"
     if commands.lost_command(raw, polished):
-        print("[polish] a saída perdeu um comando de voz; usando transcrição crua", flush=True)
-        return raw
+        return "comando de voz perdido"
     if len(polished) > _MAX_GROWTH * len(raw) + _MAX_GROWTH_SLACK:
-        print("[polish] saída desproporcional ao ditado; usando transcrição crua", flush=True)
+        return "saída desproporcional"
+    return None
+
+
+def guard_output(raw: str, polished: str) -> str:
+    """``polished`` quando é uma edição plausível de ``raw``; senão, o próprio ``raw``."""
+    reason = check_output(raw, polished)
+    if reason:
+        print(f"[polish] {reason}; usando transcrição crua", flush=True)
         return raw
     return polished
+
+
+def failure_reason(exc: BaseException) -> str:
+    """Motivo curto (PT-BR) de uma falha na chamada, para a telemetria do polimento."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, TimeoutError):  # socket.timeout é TimeoutError desde o 3.10
+        return "tempo esgotado"
+    if isinstance(exc, urllib.error.URLError):
+        return "tempo esgotado" if isinstance(exc.reason, TimeoutError) else "sem conexão"
+    if isinstance(exc, (KeyError, IndexError, TypeError, ValueError)):
+        return "resposta inesperada"  # JSON quebrado ou fora do formato OpenAI
+    return type(exc).__name__
 
 
 def _read_env_file_key(name: str) -> str | None:
@@ -225,6 +247,75 @@ def _is_local_endpoint(endpoint: str) -> bool:
     return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 
+def _request(text, *, model, api_key, endpoint, timeout, terms) -> str:
+    """Uma chamada chat/completions; devolve a resposta limpa (levanta em falha)."""
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": build_messages(text, terms),  # system (+vocabulário) + few-shot + cru
+            "temperature": 0.2,
+        }
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if api_key:  # servidor local não usa Authorization
+        headers["Authorization"] = f"Bearer {api_key}"
+        headers["X-Title"] = "Wisprflow"  # identifica o app no dashboard do OpenRouter
+    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return clean_output((data["choices"][0]["message"]["content"] or "").strip())
+
+
+def polish_with_reason(
+    text: str,
+    *,
+    model: str = DEFAULT_MODEL,
+    api_key: str | None = None,
+    endpoint: str = OPENROUTER_ENDPOINT,
+    timeout: float = DEFAULT_TIMEOUT,
+    terms: list[str] | None = None,
+) -> tuple[str, str | None]:
+    """``(texto, motivo)``: o polido e ``None``, ou o cru e o motivo do fallback.
+
+    ``timeout`` é um prazo TOTAL. O timeout do socket vale por operação (conexão,
+    cada leitura) e a resolução de nome nem entra nele; por isso a chamada roda numa
+    thread e, passado o prazo, o ditado segue com o cru ("prazo total") enquanto ela
+    termina sozinha. Nunca levanta.
+    """
+    text = (text or "").strip()
+    if not text:
+        return text, None
+    # A nuvem exige chave; o servidor local não. Sem nenhum dos dois → texto cru.
+    if not api_key and not _is_local_endpoint(endpoint):
+        return text, "sem chave"
+
+    outcome: dict = {}
+
+    def _run() -> None:
+        try:
+            outcome["text"] = _request(
+                text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
+            )
+        except BaseException as exc:  # rede/timeout/JSON/forma → vira motivo, nunca sobe
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_run, daemon=True, name="PolishRequest")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        print(f"[polish] passou do prazo de {timeout:.1f} s; usando transcrição crua", flush=True)
+        return text, "prazo total"
+    if "error" in outcome:
+        exc = outcome["error"]
+        print(f"[polish] falhou ({exc}); usando transcrição crua", flush=True)
+        return text, failure_reason(exc)
+    reason = check_output(text, outcome["text"])
+    if reason:
+        print(f"[polish] {reason}; usando transcrição crua", flush=True)
+        return text, reason
+    return outcome["text"], None
+
+
 def polish(
     text: str,
     *,
@@ -239,33 +330,8 @@ def polish(
     ``endpoint`` aceita qualquer servidor OpenAI-compatível: a nuvem (OpenRouter,
     exige ``api_key``) ou um servidor local (Ollama/llama-server, dispensa chave).
     ``terms`` é o vocabulário do dicionário do usuário, injetado no system prompt.
+    O motivo de um fallback sai em :func:`polish_with_reason`.
     """
-    text = (text or "").strip()
-    if not text:
-        return text
-    # A nuvem exige chave; o servidor local não. Sem nenhum dos dois → texto cru.
-    if not api_key and not _is_local_endpoint(endpoint):
-        return text
-
-    # Tudo após o guard fica dentro do try: a garantia de "nunca levanta" é
-    # estrutural, não dependente de quais argumentos chegam.
-    try:
-        payload = json.dumps(
-            {
-                "model": model,
-                "messages": build_messages(text, terms),  # system (+vocabulário) + few-shot + cru
-                "temperature": 0.2,
-            }
-        ).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
-        if api_key:  # servidor local não usa Authorization
-            headers["Authorization"] = f"Bearer {api_key}"
-            headers["X-Title"] = "Wisprflow"  # identifica o app no dashboard do OpenRouter
-        req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        polished = clean_output((data["choices"][0]["message"]["content"] or "").strip())
-        return guard_output(text, polished)
-    except Exception as exc:  # rede/timeout/JSON/forma/serialização → degrada p/ cru
-        print(f"[polish] falhou ({exc}); usando transcrição crua", flush=True)
-        return text
+    return polish_with_reason(
+        text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
+    )[0]
