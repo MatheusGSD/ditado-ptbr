@@ -463,7 +463,7 @@ menu da bandeja e estatísticas existentes.
     1º ditado depois de ligá-lo, ou de trocar o modelo, espera o carregamento inteiro.
     Proposta: pré-carregar fora do caminho do ditado. Até lá, nada de expor limites
     menores para o embarcado.
-    *Evidência:* `polish_local.preload()` carrega o modelo numa thread na partida da
+    *Evidência (`a811b03`):* `polish_local.preload()` carrega o modelo numa thread na partida da
     bandeja e quando o polimento embarcado é ligado. O app chama o provedor com
     `wait_load=False`: enquanto o modelo sobe, ele cola o cru com o motivo "carregando
     modelo". Um carregamento que falhou (ex.: download sem rede) só é retentado depois
@@ -829,7 +829,7 @@ sem que nada no projeto avisasse.
   falta de push.
 - [x] Na M2, decidir as sugestões da UI (`polish.SUGGESTED_MODELS`) com base no mesmo
   resultado; versão nova só vira padrão depois do bench correspondente.
-  *Evidência:* com a rodada 1, o `gemini-3.5-flash-lite` entrou nas sugestões como
+  *Evidência (`01e255c`):* com a rodada 1, o `gemini-3.5-flash-lite` entrou nas sugestões como
   alternativa testada: mais rápido e mais literal, mas limpa menos. O padrão segue o 3.1.
   As demais sugestões ficam até serem medidas. O `gemini-3-flash-preview` não entrou na
   rodada, e os sucessores da família (3.5–3.8 Flash) vêm com raciocínio ligado: na rodada,
