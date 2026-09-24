@@ -157,37 +157,37 @@ Reutilizar `bench/latency_report.py`, a suíte existente e o isolamento de datas
 
 - [x] Registrar versões, revisão Git, revisão dos pesos, dispositivo, presença do
   adapter e configurações relevantes em um relatório local sem chaves de API.
-  *Evidência:* `bench/baseline_report.py` (novo) → `bench/results/baseline_20260924-095854`
+  *Evidência (`6a4a553`):* `bench/baseline_report.py` (novo) → `bench/results/baseline_20260924-095854`
   (`.md`/`.json`, locais). Base `7a0a444`; Python 3.14.0, torch 2.12.1+xpu,
   transformers 5.4.0, huggingface-hub 1.8.0, peft 0.19.1; ASR `3edf997e` = HEAD remoto;
   SHA-256 de `model.safetensors` `41417bda…` = objeto LFS publicado; XPU Intel Arc 140V;
   adapter ausente. Conferido que o valor da chave não aparece nos relatórios.
 - [x] Antes da primeira alteração de armazenamento, criar backup consistente do
   metadata e dos arquivos referenciados, com o app sem escrever durante a cópia.
-  *Evidência:* `scripts/backup_dataset.py` (novo; recusa com o app aberto, manifesto
+  *Evidência (`6a4a553`):* `scripts/backup_dataset.py` (novo; recusa com o app aberto, manifesto
   SHA-256, descarta a cópia se o metadata mudar durante ela) →
   `backups/dataset-20260924-095521` (local, fora do git): 223 entradas, 224 arquivos,
   67,3 MB, sem faltantes, órfãos ou linhas inválidas. Bandeja e janela fechadas antes.
 - [x] Guardar o relatório agregado da telemetria e uma cópia da configuração de modelos.
-  *Evidência:* incluídos no baseline acima — saída do `latency_report.py` (152 ditados;
+  *Evidência (`6a4a553`):* incluídos no baseline acima — saída do `latency_report.py` (152 ditados;
   total P50 3,06 s / P95 5,87 s) e configuração de modelos (settings sem chave, padrões
   do código, valores explícitos do `.env`, gold/juiz/candidatos do bench).
 - [x] Definir um corpus fixo de avaliação e separar dados de treino e de avaliação.
-  *Evidência:* desenho em [AVALIACAO.md](AVALIACAO.md); seleção v1 proposta com 56 casos
+  *Evidência (`6a4a553`):* desenho em [AVALIACAO.md](AVALIACAO.md); seleção v1 proposta com 56 casos
   (12,6 min, 4 faixas de duração, 9 categorias), mantida local. A separação está
   desenhada; falta aplicá-la:
   - [ ] Revisar a seleção e rotular as referências (`ref_asr`, `critical`, `ref_polish`).
   - [ ] Excluir os IDs do corpus nos leitores de treino (proposto junto da A1).
 - [x] Confirmar que os testes continuam usando pasta temporária, inclusive quando
   `WISPRFLOW_DATA_DIR` já existir no ambiente que executa a suíte.
-  *Evidência:* não usavam — `setdefault` mantinha a pasta externa. `conftest.py` agora
+  *Evidência (`6a4a553`):* não usavam — `setdefault` mantinha a pasta externa. `conftest.py` agora
   sobrescreve a variável; `tests/test_isolation.py` cobre o caso (reprovaria o conftest
   antigo). O risco era latente: com uma pasta-sentinela populada, a suíte antiga passou
   sem escrever nela nem depender do conteúdo.
 
 **Concluído quando:** baseline reproduzível registrado e restauração da cópia de
 teste demonstrada sem modificar o dataset de uso.
-*✔ 24/09/2026:* backup restaurado em pasta de teste e conferido por hash; o
+*✔ 24/09/2026 (`6a4a553`):* backup restaurado em pasta de teste e conferido por hash; o
 `DataCollector` leu as 223 entradas e o `latency_report.py` saiu idêntico ao do dataset
 real; a impressão digital do dataset real (hash, tamanhos, mtimes) ficou igual antes e
 depois.
@@ -347,7 +347,7 @@ já usado pelo projeto no polimento, após um teste específico de geração. Pr
 `OPENROUTER_MODEL` como escolha explícita do usuário. O sucessor 3.5 participa de M2.
 
 - [x] Atualizar o default em `training/adaptive_generator.py` e `.env.example`.
-  *Evidência:* `DEFAULT_MODEL = "google/gemini-3.5-flash-lite"`, lido na hora da chamada
+  *Evidência (`547edcd`):* `DEFAULT_MODEL = "google/gemini-3.5-flash-lite"`, lido na hora da chamada
   (`resolve_model()`), não mais na importação. **Desvio da recomendação acima, decidido
   por teste:** a pedido ("os modelos seguem evoluindo"), o 3.1 virou controle e os
   lançamentos mais novos entraram na disputa. `bench/eval_generator.py` (novo) usa o
@@ -373,40 +373,40 @@ já usado pelo projeto no polimento, após um teste específico de geração. Pr
   modelo que depois sai do ar, como aconteceu com o 2.0.
 - [x] Documentar como reconhecer e substituir configuração explícita antiga, sem
   sobrescrever silenciosamente o `.env` existente.
-  *Evidência:* `RETIRED_MODELS` + `retired_model_warning()`: o ID antigo explícito
+  *Evidência (`547edcd`):* `RETIRED_MODELS` + `retired_model_warning()`: o ID antigo explícito
   continua sendo usado, com aviso e a troca sugerida; o `.env` nunca é reescrito.
   Instruções no `.env.example`, README e CLAUDE.md. **Ação manual pendente nesta
   máquina:** o `.env` local ainda fixa `google/gemini-2.0-flash-001`, ausente do
   catálogo do OpenRouter em 24/09/2026; apagar a linha ou trocar o valor.
 - [x] Validar retorno não vazio, quantidade de frases, palavras-alvo e instruções
   de formato; evitar adicionar respostas inválidas à fila.
-  *Evidência:* `validate_sentences()` descarta linha sem palavra-alvo (normalizada como
+  *Evidência (`547edcd`):* `validate_sentences()` descarta linha sem palavra-alvo (normalizada como
   sai do `error_analyzer`), fora de 5–18 palavras (pedido 8–15, folga 3), com símbolo,
   repetida ou além das `n`; tolera numeração, marcador e aspas e completa a pontuação
   final. Zero válidas → `GenerationError` (não herda de `ValueError`, que os chamadores
   leem como "falta a chave"). Chamada com timeout de 60 s e 1 nova tentativa (antes:
   padrão do SDK, 600 s).
 - [x] Cobrir modelo indisponível, timeout e resposta sem conteúdo em testes isolados.
-  *Evidência:* `tests/test_adaptive_generator.py` (20 testes, cliente falso, sem rede):
+  *Evidência (`547edcd`):* `tests/test_adaptive_generator.py` (20 testes, cliente falso, sem rede):
   404 e 400 "not a valid model ID" com exceções reais do SDK, `APITimeoutError`,
   conteúdo `None`/vazio/sem `choices` e resposta sem frase válida — em todos a fila
   continua igual.
 - [x] Fazer uma chamada de validação com palavras sintéticas e registrar o resultado.
-  *Evidência (24/09/2026, autorizada):* `request_sentences()` com 6 palavras sintéticas,
+  *Evidência (`547edcd`; 24/09/2026, autorizada):* `request_sentences()` com 6 palavras sintéticas,
   `n=5`, `google/gemini-3.1-flash-lite` → servido pelo mesmo ID, `finish_reason` `stop`,
   2,13 s, 165 + 88 tokens, US$ 0,000173; **5/5 frases válidas**; fila e `.env`
   intocados. Depois, as 12 chamadas da comparação acima (também autorizadas), todas
   sem erro: o padrão novo passou nas 5 chamadas que fez. Total do dia: 13 chamadas,
   ≈ US$ 0,02.
 - [x] Revisar também os IDs de gold/juiz em `bench/lineup.py` antes do próximo benchmark.
-  *Evidência:* catálogo público do OpenRouter em 24/09/2026 (consulta sem chave). Gold e
+  *Evidência (`547edcd`):* catálogo público do OpenRouter em 24/09/2026 (consulta sem chave). Gold e
   juiz `google/gemini-3.1-pro-preview` seguem ativos, sem data de expiração; mantidos
   pela continuidade com os rounds anteriores. Todos os candidatos do lineup estão
   ativos. A reserva `deepseek/deepseek-v3.2` saiu da lista (expira em 28/09/2026).
 
 **Concluído quando:** nenhuma instalação nova depende do padrão Gemini 2.0 e a geração
 com o substituto funciona; escolhas explícitas do usuário são respeitadas.
-*✔ 24/09/2026*, com a ressalva do `.env` desta máquina acima.
+*✔ 24/09/2026 (`547edcd`)*, com a ressalva do `.env` desta máquina acima.
 
 ### M2 — Candidatos de polimento
 
@@ -504,7 +504,7 @@ padrão precisa ser o modelo certo, atual **e** testado. O Gemini 2.0 saiu do ca
 sem que nada no projeto avisasse.
 
 - [x] Script que confronta os IDs de nuvem em uso com o catálogo público.
-  *Evidência:* `bench/check_models.py` (novo; GET sem chave). Reúne padrões do código,
+  *Evidência (`7064d4c`):* `bench/check_models.py` (novo; GET sem chave). Reúne padrões do código,
   sugestões da UI, `settings.json`, `OPENROUTER_MODEL` e benches; aponta ID ausente,
   expiração em até 30 dias (`--strict` sai com código 1) e versões mais novas da mesma
   família (preview/data não mudam a família; `:batch` não conta). Primeira rodada
