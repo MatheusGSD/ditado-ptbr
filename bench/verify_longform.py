@@ -6,7 +6,6 @@ truncado em 30s pelo código antigo). Roda o modelo de verdade no device do app.
 """
 
 import glob
-import json
 import sys
 from pathlib import Path
 
@@ -21,18 +20,16 @@ for _s in (sys.stdout, sys.stderr):
 
 import soundfile as sf  # noqa: E402
 
-from wisprflow import config, settings  # noqa: E402
+from wisprflow import settings  # noqa: E402
 from wisprflow.model import load_model, transcribe  # noqa: E402
+from wisprflow.storage import HistoryStore  # noqa: E402
+
+# Transcrições salvas, lidas uma vez sob o lock (o app pode estar gravando).
+_STORED = {str(e.get("id")): e.get("transcription", "") for e in HistoryStore().snapshot().entries}
 
 
 def stored(eid: str) -> str | None:
-    if not config.METADATA_FILE.exists():
-        return None
-    for line in config.METADATA_FILE.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and str(json.loads(line).get("id")) == str(eid):
-            return json.loads(line).get("transcription", "")
-    return None
+    return _STORED.get(str(eid))
 
 
 proc, model, device = load_model(device=settings.effective_device())

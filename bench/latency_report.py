@@ -10,7 +10,6 @@ Uso:  python bench/latency_report.py
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -18,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 
 from wisprflow import config  # noqa: E402
+from wisprflow.storage import HistoryStore  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -42,13 +42,8 @@ def main() -> int:
     path = config.METADATA_FILE
     if not path.exists():
         sys.exit(f"Sem metadata em {path} — dite pelo app primeiro.")
-    entries = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        lat = json.loads(line).get("latency")
-        if lat:
-            entries.append(lat)
+    # Retrato sob o lock: roda com o app aberto sem ler uma linha pela metade.
+    entries = [e["latency"] for e in HistoryStore().snapshot().entries if e.get("latency")]
     print(f"ditados com telemetria: {len(entries)} (de {path})")
     if not entries:
         return 0

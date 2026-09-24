@@ -83,23 +83,22 @@ sintéticas de fronteira.
   juiz LLM só como apoio à triagem.
 - **Comandos:** regressão exata do texto final ou da ação esperada.
 
-## Armazenamento e separação (a implementar)
+## Armazenamento e separação
 
 - `DATA_DIR/eval/corpus_v1.jsonl`, um caso por linha: `id`, `audio`, `duration_s`,
   `bucket`, `tags`, `ref_asr`, `ref_polish`, `critical`, `ref_method`, `reviewed_at`.
 - Áudio copiado para `DATA_DIR/eval/audio/` no congelamento: apagar um ditado no
   Histórico não desfalca o corpus. **Decisão pendente:** "Apagar tudo" precisa tratar
   `eval/` de forma explícita. Recomendação: apagar junto e dizer isso na confirmação.
-- Exclusão dos IDs do corpus em `finetune._load_dataset`, `polish_dataset.build_dataset`
-  e `error_analyzer.analyze_errors`, com teste. Proposta: implementar junto da A1, que
-  centraliza esses leitores. Até lá o LoRA do Whisper não treina (exige `ground_truth`,
-  que não existe), mas `wisprflow-export-polish --include-teacher` exportaria casos do
-  corpus pelo campo `polished` — não usar essa exportação para treino antes da exclusão.
+- Exclusão dos IDs do corpus no treino: **feita na A1**. `finetune`, `error_analyzer` e
+  a exportação do polimento leem `HistoryStore.training_entries()`, que descarta os IDs
+  de `DATA_DIR/eval/corpus_v*.jsonl` (sem efeito enquanto o corpus não existir). O
+  histórico e a janela continuam vendo tudo.
 
 ## Próximos passos
 
 - [x] Desenho e seleção v1 proposta (56 casos).
 - [ ] Revisão da seleção pelo usuário.
 - [ ] Rotulagem (`ref_asr`, `critical`; `ref_polish` no subconjunto) e congelamento v1.
-- [ ] Exclusão no treino, com a A1.
+- [x] Exclusão no treino, com a A1 (`HistoryStore.training_entries()`).
 - [ ] Coleta de casos novos (fase 2).

@@ -76,6 +76,8 @@ hiddenimports = [
     "wisprflow.platform.terminal",
     "wisprflow.platform.logfile",
     "wisprflow.training.data_collector",
+    "wisprflow.storage",  # histórico com lock entre bandeja e janela
+    "portalocker",  # lock de arquivo do histórico (wheel puro; sem pywin32, só lock exclusivo)
     # Janela do app (Histórico/Configurações) — núcleo de ditado, vai no build.
     "wisprflow.ui",
     "wisprflow.ui.window",

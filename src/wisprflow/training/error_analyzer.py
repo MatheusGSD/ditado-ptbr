@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import difflib
-import json
 from collections import defaultdict
 from pathlib import Path
 
 from .. import config
+from ..storage import HistoryStore
 
 
 def _word_level_errors(reference: str, hypothesis: str) -> list:
@@ -30,34 +30,29 @@ def analyze_errors(dataset_dir: str | Path | None = None) -> dict:
     (correção do usuário vs. saída original). As palavras que diferem são os erros.
     """
     dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATA_DIR
-    metadata_file = dataset_dir / "metadata.jsonl"
-    if not metadata_file.exists():
+    if not (dataset_dir / "metadata.jsonl").exists():
         return {"words": {}, "summary": [], "entries_analyzed": 0}
 
     word_stats = defaultdict(lambda: {"errors": 0, "total": 0})
     entries_analyzed = 0
 
-    with open(metadata_file, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            entry = json.loads(line)
-            ground_truth = entry.get("ground_truth", "")
-            transcription = entry.get("transcription", "")
-            # Precisa de ambos: o alvo verificado (ground_truth) e a saída do
-            # modelo (transcription). Vale p/ read_aloud e correções de ditado livre.
-            if not ground_truth or not transcription:
-                continue
+    # Retrato sob o lock, sem o corpus de avaliação (as palavras daqui viram frases de treino).
+    for entry in HistoryStore(dataset_dir).training_entries():
+        ground_truth = entry.get("ground_truth", "")
+        transcription = entry.get("transcription", "")
+        # Precisa de ambos: o alvo verificado (ground_truth) e a saída do
+        # modelo (transcription). Vale p/ read_aloud e correções de ditado livre.
+        if not ground_truth or not transcription:
+            continue
 
-            ref_words = ground_truth.lower().split()
-            for word in ref_words:
-                word_stats[word]["total"] += 1
+        ref_words = ground_truth.lower().split()
+        for word in ref_words:
+            word_stats[word]["total"] += 1
 
-            for word in _word_level_errors(ground_truth, transcription):
-                word_stats[word]["errors"] += 1
+        for word in _word_level_errors(ground_truth, transcription):
+            word_stats[word]["errors"] += 1
 
-            entries_analyzed += 1
+        entries_analyzed += 1
 
     # Calcula taxa de erro, filtra palavras com ocorrências suficientes
     words_analysis = {}

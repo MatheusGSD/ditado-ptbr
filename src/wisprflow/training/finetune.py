@@ -15,7 +15,6 @@ import os
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 import argparse
-import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +32,7 @@ from transformers import (
 )
 
 from .. import config
+from ..storage import HistoryStore
 from .selection import training_text
 
 MIN_ENTRIES = 10
@@ -74,24 +74,20 @@ def _load_dataset(hard_only: bool = True) -> Dataset:
         raise FileNotFoundError(f"metadata.jsonl não encontrado em {config.DATA_DIR}")
 
     records = []
-    with open(metadata_file, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            entry = json.loads(line)
-            # Pares verificados por humano: leitura guiada OU ditado livre
-            # corrigido no Histórico (ambos têm ground_truth).
-            text = training_text(entry, hard_only=hard_only)
-            if not text:
-                continue
-            rel = entry.get("audio")
-            if not rel:
-                continue
-            audio_path = config.DATA_DIR / rel
-            if not audio_path.exists():
-                continue
-            records.append({"audio_path": str(audio_path), "text": text})
+    # Retrato sob o lock (a bandeja pode estar gravando), sem o corpus de avaliação.
+    for entry in HistoryStore().training_entries():
+        # Pares verificados por humano: leitura guiada OU ditado livre
+        # corrigido no Histórico (ambos têm ground_truth).
+        text = training_text(entry, hard_only=hard_only)
+        if not text:
+            continue
+        rel = entry.get("audio")
+        if not rel:
+            continue
+        audio_path = config.DATA_DIR / rel
+        if not audio_path.exists():
+            continue
+        records.append({"audio_path": str(audio_path), "text": text})
 
     if len(records) < MIN_ENTRIES:
         raise ValueError(

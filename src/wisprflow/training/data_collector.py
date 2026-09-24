@@ -1,22 +1,25 @@
-"""Coleta e armazena pares (áudio, transcrição) para fine-tuning adaptativo."""
+"""Coleta e armazena pares (áudio, transcrição) para fine-tuning adaptativo.
+
+Grava pelo ``wisprflow.storage``: lock entre a bandeja e a janela, WAV e linha do
+mesmo ditado juntos, IDs sem colisão entre processos.
+"""
 
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 
-from .. import config
+from .. import config, storage
 
 
 class DataCollector:
     def __init__(self, dataset_dir: str | Path | None = None):
-        self.dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATA_DIR
-        self.audio_dir = self.dataset_dir / "audio"
-        self.metadata_file = self.dataset_dir / "metadata.jsonl"
+        self.store = storage.HistoryStore(dataset_dir)
+        self.dataset_dir = self.store.data_dir
+        self.audio_dir = self.store.audio_dir
+        self.metadata_file = self.store.metadata_file
         self.audio_dir.mkdir(parents=True, exist_ok=True)
 
     def save(
@@ -31,11 +34,7 @@ class DataCollector:
         sample_rate: int = config.SAMPLE_RATE,
     ) -> str:
         """Salva par (áudio, texto) e retorna o ID do registro."""
-        entry_id = f"{int(time.time() * 1000)}"
-        audio_path = self.audio_dir / f"{entry_id}.wav"
-
-        sf.write(str(audio_path), audio.astype(np.float32), sample_rate)
-
+        entry_id = storage.new_entry_id()
         meta = {
             "id": entry_id,
             "audio": f"audio/{entry_id}.wav",
@@ -56,21 +55,11 @@ class DataCollector:
         if latency is not None:
             meta["latency"] = dict(latency)
 
-        with open(self.metadata_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps(meta, ensure_ascii=False) + "\n")
-
+        self.store.append(meta, audio=audio, sample_rate=sample_rate)
         return entry_id
 
     def load_all(self) -> list:
-        if not self.metadata_file.exists():
-            return []
-        entries = []
-        with open(self.metadata_file, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    entries.append(json.loads(line))
-        return entries
+        return self.store.snapshot().entries
 
     def count(self) -> dict:
         all_entries = self.load_all()

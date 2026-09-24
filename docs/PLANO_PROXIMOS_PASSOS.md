@@ -177,7 +177,9 @@ Reutilizar `bench/latency_report.py`, a suíte existente e o isolamento de datas
   (12,6 min, 4 faixas de duração, 9 categorias), mantida local. A separação está
   desenhada; falta aplicá-la:
   - [ ] Revisar a seleção e rotular as referências (`ref_asr`, `critical`, `ref_polish`).
-  - [ ] Excluir os IDs do corpus nos leitores de treino (proposto junto da A1).
+  - [x] Excluir os IDs do corpus nos leitores de treino (feito na A1:
+    `HistoryStore.training_entries()` lê `DATA_DIR/eval/corpus_v*.jsonl`; sem efeito
+    até o corpus existir).
 - [x] Confirmar que os testes continuam usando pasta temporária, inclusive quando
   `WISPRFLOW_DATA_DIR` já existir no ambiente que executa a suíte.
   *Evidência (`6a4a553`):* não usavam — `setdefault` mantinha a pasta externa. `conftest.py` agora
@@ -204,26 +206,60 @@ arquivo separado e estável, por exemplo `metadata.lock`, usando
 ler–alterar–gravar deve ocorrer sob o mesmo bloqueio. Usar apenas `threading.Lock`
 seria insuficiente, pois bandeja e janela rodam em processos diferentes.
 
-- [ ] Centralizar leitura, append, atualização por ID e exclusão na camada compartilhada.
-- [ ] Abrir o metadata somente depois de obter o bloqueio; reler o estado atual
+**Decisões de 24/09/2026**, a partir de um protótipo (portalocker 4.4.0, Python 3.14,
+Windows): sem pywin32 só existe lock **exclusivo** (`LOCK_SH` falha), então leitura e
+escrita usam o mesmo lock; `os.replace` com outro processo lendo o arquivo falha com
+`PermissionError`, então os leitores também passam pelo lock. Aprovadas com o usuário:
+linha ilegível é preservada e avisada; "Apagar tudo" leva linhas ilegíveis e áudios
+órfãos; IDs `<ms>-<8 hex>`; sem fsync no append (medido); exclusão do corpus de
+avaliação já na A1.
+
+- [x] Centralizar leitura, append, atualização por ID e exclusão na camada compartilhada.
+  *Evidência:* `src/wisprflow/storage.py` (`HistoryStore`: `snapshot`, `append`, `update`,
+  `delete`, `delete_all`, `training_entries`); `DataCollector` mantém a interface e
+  delega; `ui/api.py` não abre mais o arquivo.
+- [x] Abrir o metadata somente depois de obter o bloqueio; reler o estado atual
   dentro dele, evitando regravar um snapshot obsoleto da UI.
-- [ ] Usar arquivo temporário com nome único, flush e substituição atômica nas regravações.
-- [ ] Adotar IDs novos resistentes a colisões, como UUID, preservando os IDs legados.
-- [ ] Fazer leituras consistentes também no treino, análise de erros e exportação;
+  *Evidência:* `update`/`delete` releem sob o lock; teste `test_edicao_nao_regrava_retrato_antigo`.
+- [x] Usar arquivo temporário com nome único, flush e substituição atômica nas regravações.
+  *Evidência:* `metadata.jsonl.<pid>.<hex>.tmp` + flush + fsync + `os.replace` com novas
+  tentativas curtas em `PermissionError`; falha → original intacto e temporário removido
+  (testes de falha de disco e de arquivo preso por instantes).
+- [x] Adotar IDs novos resistentes a colisões, como UUID, preservando os IDs legados.
+  *Evidência:* `<ms>-<8 hex>`; o WAV é criado em modo exclusivo e nunca sobrescreve outro.
+  Dois processos com o relógio fixo no mesmo milissegundo: 40 IDs e 40 WAVs distintos.
+- [x] Fazer leituras consistentes também no treino, análise de erros e exportação;
   adaptar os leitores de `bench/` ao mesmo contrato de snapshot.
-- [ ] Definir comportamento para linha inválida: preservar o arquivo e informar erro;
+  *Evidência:* `finetune`, `error_analyzer` e `polish_dataset` leem `training_entries()`
+  (snapshot sem o corpus de avaliação); `latency_report`, `eval_polish`,
+  `verify_longform` e `baseline_report` leem pelo snapshot.
+- [x] Definir comportamento para linha inválida: preservar o arquivo e informar erro;
   não permitir que uma leitura parcial seguida de edição apague o restante silenciosamente.
-- [ ] Coordenar `delete_entry` e `delete_all` com metadados e áudios. Um ditado salvo
+  *Evidência:* a leitura pula a linha e segue (a antiga parava nela e a edição truncava o
+  resto); regravações a mantêm verbatim; `Snapshot.invalid` vai para o log e para a seção
+  de privacidade da janela. Append depois de linha parcial insere a quebra antes.
+- [x] Coordenar `delete_entry` e `delete_all` com metadados e áudios. Um ditado salvo
   após a exclusão deve permanecer; a limpeza não pode apagar o áudio de uma entrada nova.
-- [ ] Delimitar a região crítica: inferência e chamadas de rede ficam fora do bloqueio.
-- [ ] Testar dois processos com ordem controlada: append + editar, append + excluir,
+  *Evidência:* WAV e linha gravados sob o mesmo lock; `delete` apaga só o WAV da entrada
+  (nunca fora do dataset); `delete_all` sob o lock. Teste com um processo gravando 60
+  ditados enquanto outro apaga tudo: nenhum WAV sem linha, e os seguintes ficam.
+- [x] Delimitar a região crítica: inferência e chamadas de rede ficam fora do bloqueio.
+  *Evidência:* só I/O de arquivo sob o lock. Na cópia do dataset real (223 entradas):
+  leitura 6,9 ms, edição 4,5 ms, append com WAV de 6 s 15 ms (mediana aquecida).
+- [x] Testar dois processos com ordem controlada: append + editar, append + excluir,
   append + apagar tudo, falha de escrita e colisão de horário.
+  *Evidência:* `tests/test_storage.py` (20 testes; 5 com processos reais via `spawn`,
+  ordem por eventos). Checagem de mutação: o mesmo cenário de append + edição com o
+  código antigo perdeu **49 de 51** entradas; com a camada nova, nenhuma.
 
 **Arquivos:** `training/data_collector.py`, `ui/api.py`, leitores de `training/`,
 `bench/`, `pyproject.toml`; novo módulo de armazenamento e testes de concorrência.
 
 **Concluído quando:** nenhum registro não selecionado é perdido nos cenários
 concorrentes; o arquivo continua legível após falhas simuladas e preserva dados antigos.
+*✔ 24/09/2026:* 333 testes passando; validado numa cópia restaurada do dataset real (só a
+linha editada muda, CRLF preservado nas 223 linhas). O build `.exe` não foi refeito
+(empacotamento parkeado); `portalocker` e `wisprflow.storage` entraram no `.spec`.
 
 **Evolução posterior:** SQLite com transações permanece uma opção se volume, consultas
 ou complexidade justificarem a migração. Exige plano próprio para importação, exportação

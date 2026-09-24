@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 import latency_report  # noqa: E402  (bench/, mesmo diretório)
 import lineup  # noqa: E402
 
-from wisprflow import __version__, config, polish, polish_local, settings  # noqa: E402
+from wisprflow import __version__, config, polish, polish_local, settings, storage  # noqa: E402
 from wisprflow.model import MODEL_FILES  # noqa: E402  (liga HF_HUB_OFFLINE: só lê o cache)
 
 PACKAGES = [
@@ -269,14 +269,9 @@ def dataset_info() -> dict:
     out: dict = {"data_dir": str(config.DATA_DIR), "metadata_exists": meta.exists()}
     if not meta.exists():
         return out
-    raw = meta.read_bytes()
-    entries, invalid = [], []
-    for number, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
-        if line.strip():
-            try:
-                entries.append(json.loads(line))
-            except json.JSONDecodeError:
-                invalid.append(number)
+    raw = storage.HistoryStore().read_bytes()  # sob o lock: hash e contagens do mesmo retrato
+    snap = storage.parse(raw)
+    entries, invalid = snap.entries, [line.lineno for line in snap.invalid]
     import soundfile as sf
 
     refs = {e["audio"] for e in entries if isinstance(e.get("audio"), str) and e["audio"]}

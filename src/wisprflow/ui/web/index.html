@@ -1689,9 +1689,15 @@ async function refreshDataSize() {
   if (!el || !(state.live && API && API.data_stats)) return;
   try {
     const st = await API.data_stats();
-    el.textContent = st && st.entry_count
+    // Linhas ilegíveis do histórico ficam preservadas no arquivo (nada é apagado em
+    // silêncio); o aviso diz que existem, e "Apagar tudo" também as remove.
+    const bad = (st && st.invalid_lines) || 0;
+    const warn = bad
+      ? ` ${bad} linha${bad === 1 ? " ilegível preservada" : "s ilegíveis preservadas"} no histórico.`
+      : "";
+    el.textContent = (st && st.entry_count
       ? `Ocupando ${st.human} (${st.audio_count} áudio${st.audio_count === 1 ? "" : "s"}).`
-      : "Nenhum dado salvo ainda.";
+      : "Nenhum dado salvo ainda.") + warn;
   } catch (e) {}
 }
 

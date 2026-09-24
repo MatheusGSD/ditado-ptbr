@@ -105,9 +105,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from .data_collector import DataCollector  # lazy: puxa numpy/soundfile
+    from ..storage import HistoryStore
 
-    entries = DataCollector().load_all()
+    # Retrato sob o lock, sem o corpus de avaliação (docs/AVALIACAO.md).
+    entries = HistoryStore().training_entries()
     system_prompt = "" if args.no_system else polish.SYSTEM_PROMPT
     records = build_dataset(
         entries, include_teacher=args.include_teacher, fmt=args.format, system_prompt=system_prompt

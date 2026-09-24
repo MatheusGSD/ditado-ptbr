@@ -77,6 +77,7 @@ src/wisprflow/
 ├─ config.py        # MODEL_ID, SAMPLE_RATE, HOTKEY, thresholds, data paths,
 │                   #   get_device()/get_dtype()/get_device_name(). torch imported lazily.
 ├─ model.py         # load_model(), transcribe(), warmup() — single shared source
+├─ storage.py       # HistoryStore: metadata.jsonl + audio/ under a cross-process lock (portalocker)
 ├─ load_progress.py # pure: LoadProgress (download bytes + load stages → status payload), tqdm shim
 ├─ app.py           # WisprApp (tray + hotkey + transcription worker) + main()
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
@@ -177,6 +178,16 @@ and window (separate processes, launched from the elevated shortcut/autostart wi
 agree on one directory. Audio + metadata + LoRA adapter + sentence queue + personal dictionary (`dictionary.json`) + snippets (`snippets.json`) all live under it. If
 `dataset/adapter/adapter_config.json` exists at startup, a PEFT adapter is loaded on top of the
 base model.
+
+**History storage:** every read/write of `metadata.jsonl` goes through `storage.HistoryStore`
+(tray, window, training readers, bench) — never open the file directly. One exclusive lock
+(`DATA_DIR/metadata.lock`; portalocker has no shared lock on Windows without pywin32) for reads
+and writes; each operation re-reads inside the lock. Rewrites: unique temp + fsync +
+`os.replace` with retry (OneDrive/antivirus hold files open); untouched lines stay byte-identical
+(the real file is CRLF). Unreadable lines are skipped, reported (`Snapshot.invalid`) and kept
+verbatim. WAV + line are written under the same lock (`delete_all` never races a save). New IDs
+are `<ms>-<8 hex>` (legacy numeric IDs remain valid; IDs are always compared as strings).
+`training_entries()` excludes the eval corpus (`DATA_DIR/eval/corpus_v*.jsonl`, docs/AVALIACAO.md).
 
 ## Packaging
 

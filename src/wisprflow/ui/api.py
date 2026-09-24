@@ -17,13 +17,11 @@ métodos, seguindo a convenção do projeto — importar este módulo segue bara
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sys
-from pathlib import Path
 
-from .. import config, dictionary, settings
+from .. import config, dictionary, settings, storage
 
 try:
     from .. import __version__ as VERSION
@@ -33,32 +31,23 @@ except Exception:  # pragma: no cover - defensivo
 logger = logging.getLogger(__name__)
 
 
-def _read_metadata() -> list[dict]:
-    """Lê todas as entradas de ``metadata.jsonl`` (lista vazia se não existir)."""
-    path = config.METADATA_FILE
-    if not path.exists():
-        return []
-    entries: list[dict] = []
+def _store() -> storage.HistoryStore:
+    """Histórico em ``config.DATA_DIR`` lido na hora (os testes redirecionam o caminho)."""
+    return storage.HistoryStore()
+
+
+def _snapshot() -> storage.Snapshot:
+    """Retrato do histórico sob o lock; vazio (com o erro no log) se a leitura falhar."""
     try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    entries.append(json.loads(line))
-    except (OSError, json.JSONDecodeError):
+        return _store().snapshot()
+    except (storage.StorageError, OSError):
         logger.exception("Falha ao ler metadata.jsonl")
-    return entries
+        return storage.Snapshot()
 
 
-def _write_metadata(entries: list[dict]) -> None:
-    """Regrava ``metadata.jsonl`` inteiro de forma atômica (tmp + os.replace)."""
-    path = config.METADATA_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        for e in entries:
-            f.write(json.dumps(e, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
+def _read_metadata() -> list[dict]:
+    """Entradas legíveis de ``metadata.jsonl`` (lista vazia se não existir)."""
+    return _snapshot().entries
 
 
 def _display_text(entry: dict) -> str:
@@ -287,45 +276,31 @@ class Api:
         texto = (texto or "").strip()
         if not texto:
             return {"ok": False, "error": "Texto vazio."}
-        entries = _read_metadata()
-        found = False
-        for e in entries:
-            if str(e.get("id")) == entry_id:
-                # Não sobrescrever a referência de treino de uma leitura guiada.
-                if e.get("source") == "read_aloud":
-                    return {"ok": False, "error": "Entradas de leitura guiada não são editáveis."}
-                e["ground_truth"] = texto
-                found = True
-                break
-        if not found:
+        current = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
+        if current is None:
             return {"ok": False, "error": "Entrada não encontrada."}
+        # Não sobrescrever a referência de treino de uma leitura guiada.
+        if current.get("source") == "read_aloud":
+            return {"ok": False, "error": "Entradas de leitura guiada não são editáveis."}
         try:
-            _write_metadata(entries)
-        except OSError as exc:
+            # Relê sob o lock: um ditado salvo pela bandeja enquanto isso não se perde.
+            _store().update(entry_id, {"ground_truth": texto})
+        except storage.EntryNotFound:
+            return {"ok": False, "error": "Entrada não encontrada."}
+        except storage.StorageError as exc:
             logger.exception("Falha ao gravar correção")
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "texto": texto}
 
     def delete_entry(self, entry_id: str) -> dict:
         """Remove a entrada do metadata.jsonl e apaga o .wav correspondente."""
-        entry_id = str(entry_id)
-        entries = _read_metadata()
-        kept = [e for e in entries if str(e.get("id")) != entry_id]
-        removed = next((e for e in entries if str(e.get("id")) == entry_id), None)
-        if removed is None:
-            return {"ok": False, "error": "Entrada não encontrada."}
         try:
-            _write_metadata(kept)
-        except OSError as exc:
+            _store().delete(str(entry_id))
+        except storage.EntryNotFound:
+            return {"ok": False, "error": "Entrada não encontrada."}
+        except storage.StorageError as exc:
             logger.exception("Falha ao remover entrada")
             return {"ok": False, "error": str(exc)}
-        # Apaga o áudio associado (best-effort).
-        rel = removed.get("audio")
-        wav = (config.DATA_DIR / rel) if rel else (config.AUDIO_DIR / f"{entry_id}.wav")
-        try:
-            Path(wav).unlink(missing_ok=True)
-        except OSError:
-            logger.warning("Áudio não removido: %s", wav)
         return {"ok": True}
 
     # ----------------------------------------------------------------------- áudio
@@ -333,9 +308,8 @@ class Api:
         """Toca o .wav da entrada (não bloqueante). Interrompe qualquer reprodução anterior."""
         entry_id = str(entry_id)
         entry = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
-        rel = entry.get("audio") if entry else None
-        wav = (config.DATA_DIR / rel) if rel else (config.AUDIO_DIR / f"{entry_id}.wav")
-        if not Path(wav).exists():
+        wav = _store().audio_path(entry or {"id": entry_id})
+        if wav is None or not wav.exists():
             return {"ok": False, "error": "Áudio não encontrado."}
         try:
             import sounddevice as sd
@@ -454,37 +428,29 @@ class Api:
                             audio_count += 1
         except OSError:
             pass
+        snap = _snapshot()
         return {
             "bytes": total_bytes,
             "human": _human_size(total_bytes),
             "audio_count": audio_count,
-            "entry_count": len(_read_metadata()),
+            "entry_count": len(snap.entries),
+            # Linhas ilegíveis ficam preservadas no arquivo; a UI avisa em vez de sumir com elas.
+            "invalid_lines": len(snap.invalid),
         }
 
     def delete_all(self) -> dict:
         """Apaga TODAS as transcrições e áudios (metadata.jsonl + audio/*.wav).
 
-        Preserva o adaptador LoRA (modelo treinado) e a fila de frases — só
-        remove as gravações/transcrições do usuário.
+        Preserva o adaptador LoRA (modelo treinado) e a fila de frases — só remove as
+        gravações/transcrições do usuário, inclusive linhas ilegíveis e áudios órfãos.
+        Coordenado com a bandeja: um ditado salvo depois da exclusão fica com o áudio.
         """
-        removed = 0
         try:
-            if config.AUDIO_DIR.exists():
-                for f in list(config.AUDIO_DIR.iterdir()):
-                    if f.is_file() and f.suffix == ".wav":
-                        try:
-                            f.unlink()
-                            removed += 1
-                        except OSError:
-                            continue
-        except OSError:
-            pass
-        try:
-            config.METADATA_FILE.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.exception("Falha ao apagar metadata")
+            result = _store().delete_all()
+        except storage.StorageError as exc:
+            logger.exception("Falha ao apagar o histórico")
             return {"ok": False, "error": str(exc)}
-        return {"ok": True, "removed_audio": removed}
+        return {"ok": True, "removed_audio": result["audio"]}
 
     # ------------------------------------------------------------------- atalho
     def set_hotkey(self, name: str) -> dict:

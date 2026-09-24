@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # importa lineup.py
 import lineup  # noqa: E402
 
 from wisprflow import config, polish  # noqa: E402
+from wisprflow.storage import HistoryStore  # noqa: E402
 
 # Console Windows é cp1252 por padrão e estoura ao imprimir acentos/setas — força UTF-8.
 for _stream in (sys.stdout, sys.stderr):
@@ -71,15 +72,11 @@ def get_raw(args) -> str:
     path = config.METADATA_FILE
     if not path.exists():
         sys.exit(f"Sem metadata em {path}. Leia um texto pelo app ou use --input.")
-    frees = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            e = json.loads(line)
-            if e.get("source") == "free" and (e.get("transcription") or "").strip():
-                frees.append(e)
+    frees = [
+        e
+        for e in HistoryStore().snapshot().entries  # sob o lock (o app pode estar gravando)
+        if e.get("source") == "free" and (e.get("transcription") or "").strip()
+    ]
     if not frees:
         sys.exit("Sem ditado livre no metadata.jsonl — leia um texto pelo app primeiro.")
     frees.sort(key=lambda e: e.get("timestamp", 0))

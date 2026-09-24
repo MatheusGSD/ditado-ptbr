@@ -26,6 +26,7 @@ dependencies = [
     "platformdirs",
     "pywebview",
     "silero-vad",  # VAD do modo mãos-livres (~2 MB, MIT, modelo no wheel; import lazy)
+    "portalocker",  # lock do histórico entre bandeja e janela (wheel puro, sem pywin32)
     "pythonnet; sys_platform == 'win32'",
 ]
 
