@@ -1,6 +1,7 @@
 # Próximos passos imediatos — Wisprflow PT-BR
 
-Data: **16/09/2026** · Base analisada: **`bce9d92`** · Status: **planejado; implementação pendente**.
+Data: **16/09/2026** · Base analisada: **`bce9d92`** · Status: **em execução** — reverificado
+em 24/09/2026 sobre `7a0a444` (seção 2); entregas marcadas nos checkboxes.
 
 Este documento reúne a fila executável das melhorias de confiabilidade, histórico,
 velocidade, manutenção e modelos. Os checkboxes de implementação começam desmarcados.
@@ -83,6 +84,32 @@ Reaproveitar esses resultados para selecionar candidatos e ampliar a avaliação
    encerramento em **01/06/2026**. A disponibilidade de uma página no OpenRouter não
    comprova que a rota continuará aceitando chamadas. [Fonte oficial de descontinuações](https://ai.google.dev/gemini-api/docs/deprecations).
 
+### Reverificação em 24/09/2026 (HEAD `7a0a444`)
+
+O HEAD avançou com `b3eb4d4` (este plano) e `7a0a444` (progresso de download/carregamento
+do modelo; o primeiro download passa a baixar só `MODEL_FILES`, ~3 GB). Nenhum dos dois
+mexeu em histórico, colagem ou gerador de frases.
+
+- As constatações 1–5 continuam válidas: `ui/api.py` regrava o arquivo inteiro sem
+  bloqueio, com temporário de nome fixo (`metadata.jsonl.tmp`), enquanto
+  `DataCollector.save()` faz append; `app.py:407` cola antes do `save()` (`app.py:420`) e
+  atualiza `_handsfree_tail` antes da colagem (`app.py:406`); `_display_text()` ignora
+  `polished`; o CI segue em 3.11/3.12 com `requires-python >=3.10`; o Gemini 2.0 segue
+  como padrão em `adaptive_generator.py:17` e `.env.example:12`.
+- Agravante da constatação 1: `_read_metadata()` para na primeira linha inválida e
+  devolve só o prefixo; `update_entry`/`delete_entry` regravariam esse prefixo e
+  apagariam o restante.
+- O `.env` local fixa `OPENROUTER_MODEL=google/gemini-2.0-flash-001`: trocar só o
+  padrão do código não muda a geração nesta máquina (tratado em M1).
+- `tests/conftest.py` usava `setdefault`: com `WISPRFLOW_DATA_DIR` já definido — a janela
+  exporta essa variável para o próprio processo —, a suíte apontava para a pasta externa.
+  Corrigido em A0.
+- Números novos: 277 testes no HEAD (eram 260); 223 ditados, 152 com telemetria (150 com
+  polimento); total P50/P95 **3,06 s / 5,87 s**; 5 falas ≥30 s na telemetria (8 pela
+  duração dos `.wav`, 3 delas anteriores à telemetria); nenhuma correção humana
+  (`ground_truth`) no histórico. A revisão do ASR em cache é o HEAD remoto e o SHA-256
+  dos pesos confere com o objeto publicado — antes não confirmado.
+
 ## 3. Ordem de execução e dependências
 
 Esforço relativo: **P** = alteração concentrada; **M** = vários módulos e regressões;
@@ -127,17 +154,42 @@ flowchart LR
 Reutilizar `bench/latency_report.py`, a suíte existente e o isolamento de dataset em
 `tests/conftest.py`.
 
-- [ ] Registrar versões, revisão Git, revisão dos pesos, dispositivo, presença do
+- [x] Registrar versões, revisão Git, revisão dos pesos, dispositivo, presença do
   adapter e configurações relevantes em um relatório local sem chaves de API.
-- [ ] Antes da primeira alteração de armazenamento, criar backup consistente do
+  *Evidência:* `bench/baseline_report.py` (novo) → `bench/results/baseline_20260924-095854`
+  (`.md`/`.json`, locais). Base `7a0a444`; Python 3.14.0, torch 2.12.1+xpu,
+  transformers 5.4.0, huggingface-hub 1.8.0, peft 0.19.1; ASR `3edf997e` = HEAD remoto;
+  SHA-256 de `model.safetensors` `41417bda…` = objeto LFS publicado; XPU Intel Arc 140V;
+  adapter ausente. Conferido que o valor da chave não aparece nos relatórios.
+- [x] Antes da primeira alteração de armazenamento, criar backup consistente do
   metadata e dos arquivos referenciados, com o app sem escrever durante a cópia.
-- [ ] Guardar o relatório agregado da telemetria e uma cópia da configuração de modelos.
-- [ ] Definir um corpus fixo de avaliação e separar dados de treino e de avaliação.
-- [ ] Confirmar que os testes continuam usando pasta temporária, inclusive quando
+  *Evidência:* `scripts/backup_dataset.py` (novo; recusa com o app aberto, manifesto
+  SHA-256, descarta a cópia se o metadata mudar durante ela) →
+  `backups/dataset-20260924-095521` (local, fora do git): 223 entradas, 224 arquivos,
+  67,3 MB, sem faltantes, órfãos ou linhas inválidas. Bandeja e janela fechadas antes.
+- [x] Guardar o relatório agregado da telemetria e uma cópia da configuração de modelos.
+  *Evidência:* incluídos no baseline acima — saída do `latency_report.py` (152 ditados;
+  total P50 3,06 s / P95 5,87 s) e configuração de modelos (settings sem chave, padrões
+  do código, valores explícitos do `.env`, gold/juiz/candidatos do bench).
+- [x] Definir um corpus fixo de avaliação e separar dados de treino e de avaliação.
+  *Evidência:* desenho em [AVALIACAO.md](AVALIACAO.md); seleção v1 proposta com 56 casos
+  (12,6 min, 4 faixas de duração, 9 categorias), mantida local. A separação está
+  desenhada; falta aplicá-la:
+  - [ ] Revisar a seleção e rotular as referências (`ref_asr`, `critical`, `ref_polish`).
+  - [ ] Excluir os IDs do corpus nos leitores de treino (proposto junto da A1).
+- [x] Confirmar que os testes continuam usando pasta temporária, inclusive quando
   `WISPRFLOW_DATA_DIR` já existir no ambiente que executa a suíte.
+  *Evidência:* não usavam — `setdefault` mantinha a pasta externa. `conftest.py` agora
+  sobrescreve a variável; `tests/test_isolation.py` cobre o caso (reprovaria o conftest
+  antigo). O risco era latente: com uma pasta-sentinela populada, a suíte antiga passou
+  sem escrever nela nem depender do conteúdo.
 
 **Concluído quando:** baseline reproduzível registrado e restauração da cópia de
 teste demonstrada sem modificar o dataset de uso.
+*✔ 24/09/2026:* backup restaurado em pasta de teste e conferido por hash; o
+`DataCollector` leu as 223 entradas e o `latency_report.py` saiu idêntico ao do dataset
+real; a impressão digital do dataset real (hash, tamanhos, mtimes) ficou igual antes e
+depois.
 
 ### A1 — Histórico consistente entre processos
 

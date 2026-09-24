@@ -3,6 +3,8 @@
 
 # Personal data: voice recordings, transcriptions and trained adapter
 dataset/
+# Backups of the personal dataset (scripts/backup_dataset.py)
+backups/
 
 # Bench run artifacts + personal test inputs (real dictation transcriptions)
 bench/results/

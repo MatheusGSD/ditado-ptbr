@@ -24,6 +24,18 @@ python bench/eval_polish.py --list        # só mostra o lineup
   (`huggingface-cli login` + aceitar termos no HF).
 - Saída: `bench/results/run_<ts>.md` (leaderboard + saídas) e `.json`.
 
+## `baseline_report.py` — retrato reproduzível do ambiente
+
+Versões das libs, commit, revisão e SHA-256 dos pesos do ASR, dispositivo, adapter,
+configuração de modelos (sem chaves), retrato do dataset (só contagens e hashes) e a
+telemetria do `latency_report.py`. Rode antes de trocar modelo, dependência ou armazenamento.
+
+```bash
+python bench/baseline_report.py --remote --hash-weights   # confere cache × Hub (lê ~3 GB)
+```
+
+- Saída: `bench/results/baseline_<ts>.md` e `.json`. Backup do dataset: `scripts/backup_dataset.py`.
+
 ## `nemotron_poc.py` — POC do Nemotron 3.5 ASR streaming
 
 Mede **latência/RTF** + o **streaming** (texto incremental) do
