@@ -24,6 +24,25 @@ python bench/eval_polish.py --list        # só mostra o lineup
   (`huggingface-cli login` + aceitar termos no HF).
 - Saída: `bench/results/run_<ts>.md` (leaderboard + saídas) e `.json`.
 
+## `eval_polish_corpus.py` — polimento no corpus de avaliação (M2)
+
+Roda os casos do corpus (`bench/inputs/eval_corpus_v1_proposta.jsonl`; o texto cru vem do
+histórico) por cada modelo, com o prompt de produção e repetições intercaladas. Mede
+latência, a fração acima do teto de 4 s do app (onde o ditado cai no cru), custo e
+tokens de raciocínio. Qualidade: gold do `lineup.py` + juiz que compara os candidatos
+lado a lado e às cegas + checagens de fidelidade (negações, números, tamanho) que
+marcam casos para **revisão humana**. **Chamadas reais com textos reais de ditado.**
+
+```bash
+python bench/eval_polish_corpus.py --limit 2                    # piloto
+python bench/eval_polish_corpus.py --budget 1.5                 # para ao atingir o custo
+python bench/eval_polish_corpus.py --models a/b c/d --minimal-reasoning c/d
+```
+
+- Saída: `bench/results/polish_corpus_<ts>.md` (resumo + casos marcados) e `.json`.
+- Gemini 3.x Flash recusa `reasoning.enabled=false` (400); `--minimal-reasoning` usa
+  `effort: minimal`. O app ainda não envia esse parâmetro.
+
 ## `check_models.py` — vigilância dos modelos de nuvem
 
 Modelos são lançados e aposentados o tempo todo. Confronta todos os IDs de nuvem em uso

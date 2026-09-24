@@ -215,40 +215,40 @@ linha ilegível é preservada e avisada; "Apagar tudo" leva linhas ilegíveis e 
 avaliação já na A1.
 
 - [x] Centralizar leitura, append, atualização por ID e exclusão na camada compartilhada.
-  *Evidência:* `src/wisprflow/storage.py` (`HistoryStore`: `snapshot`, `append`, `update`,
+  *Evidência (`f2bc0e9`):* `src/wisprflow/storage.py` (`HistoryStore`: `snapshot`, `append`, `update`,
   `delete`, `delete_all`, `training_entries`); `DataCollector` mantém a interface e
   delega; `ui/api.py` não abre mais o arquivo.
 - [x] Abrir o metadata somente depois de obter o bloqueio; reler o estado atual
   dentro dele, evitando regravar um snapshot obsoleto da UI.
-  *Evidência:* `update`/`delete` releem sob o lock; teste `test_edicao_nao_regrava_retrato_antigo`.
+  *Evidência (`f2bc0e9`):* `update`/`delete` releem sob o lock; teste `test_edicao_nao_regrava_retrato_antigo`.
 - [x] Usar arquivo temporário com nome único, flush e substituição atômica nas regravações.
-  *Evidência:* `metadata.jsonl.<pid>.<hex>.tmp` + flush + fsync + `os.replace` com novas
+  *Evidência (`f2bc0e9`):* `metadata.jsonl.<pid>.<hex>.tmp` + flush + fsync + `os.replace` com novas
   tentativas curtas em `PermissionError`; falha → original intacto e temporário removido
   (testes de falha de disco e de arquivo preso por instantes).
 - [x] Adotar IDs novos resistentes a colisões, como UUID, preservando os IDs legados.
-  *Evidência:* `<ms>-<8 hex>`; o WAV é criado em modo exclusivo e nunca sobrescreve outro.
+  *Evidência (`f2bc0e9`):* `<ms>-<8 hex>`; o WAV é criado em modo exclusivo e nunca sobrescreve outro.
   Dois processos com o relógio fixo no mesmo milissegundo: 40 IDs e 40 WAVs distintos.
 - [x] Fazer leituras consistentes também no treino, análise de erros e exportação;
   adaptar os leitores de `bench/` ao mesmo contrato de snapshot.
-  *Evidência:* `finetune`, `error_analyzer` e `polish_dataset` leem `training_entries()`
+  *Evidência (`f2bc0e9`):* `finetune`, `error_analyzer` e `polish_dataset` leem `training_entries()`
   (snapshot sem o corpus de avaliação); `latency_report`, `eval_polish`,
   `verify_longform` e `baseline_report` leem pelo snapshot.
 - [x] Definir comportamento para linha inválida: preservar o arquivo e informar erro;
   não permitir que uma leitura parcial seguida de edição apague o restante silenciosamente.
-  *Evidência:* a leitura pula a linha e segue (a antiga parava nela e a edição truncava o
+  *Evidência (`f2bc0e9`):* a leitura pula a linha e segue (a antiga parava nela e a edição truncava o
   resto); regravações a mantêm verbatim; `Snapshot.invalid` vai para o log e para a seção
   de privacidade da janela. Append depois de linha parcial insere a quebra antes.
 - [x] Coordenar `delete_entry` e `delete_all` com metadados e áudios. Um ditado salvo
   após a exclusão deve permanecer; a limpeza não pode apagar o áudio de uma entrada nova.
-  *Evidência:* WAV e linha gravados sob o mesmo lock; `delete` apaga só o WAV da entrada
+  *Evidência (`f2bc0e9`):* WAV e linha gravados sob o mesmo lock; `delete` apaga só o WAV da entrada
   (nunca fora do dataset); `delete_all` sob o lock. Teste com um processo gravando 60
   ditados enquanto outro apaga tudo: nenhum WAV sem linha, e os seguintes ficam.
 - [x] Delimitar a região crítica: inferência e chamadas de rede ficam fora do bloqueio.
-  *Evidência:* só I/O de arquivo sob o lock. Na cópia do dataset real (223 entradas):
+  *Evidência (`f2bc0e9`):* só I/O de arquivo sob o lock. Na cópia do dataset real (223 entradas):
   leitura 6,9 ms, edição 4,5 ms, append com WAV de 6 s 15 ms (mediana aquecida).
 - [x] Testar dois processos com ordem controlada: append + editar, append + excluir,
   append + apagar tudo, falha de escrita e colisão de horário.
-  *Evidência:* `tests/test_storage.py` (20 testes; 5 com processos reais via `spawn`,
+  *Evidência (`f2bc0e9`):* `tests/test_storage.py` (20 testes; 5 com processos reais via `spawn`,
   ordem por eventos). Checagem de mutação: o mesmo cenário de append + edição com o
   código antigo perdeu **49 de 51** entradas; com a camada nova, nenhuma.
 
@@ -257,7 +257,7 @@ avaliação já na A1.
 
 **Concluído quando:** nenhum registro não selecionado é perdido nos cenários
 concorrentes; o arquivo continua legível após falhas simuladas e preserva dados antigos.
-*✔ 24/09/2026:* 333 testes passando; validado numa cópia restaurada do dataset real (só a
+*✔ 24/09/2026 (`f2bc0e9`):* 333 testes passando; validado numa cópia restaurada do dataset real (só a
 linha editada muda, CRLF preservado nas 223 linhas). O build `.exe` não foi refeito
 (empacotamento parkeado); `portalocker` e `wisprflow.storage` entraram no `.spec`.
 
@@ -491,20 +491,85 @@ Ela fica fora da primeira rodada por adequação ao hardware e à tarefa; Qwen3.
 selecionado pelos tamanhos compactos disponíveis, não por ser a família mais nova.
 [Releases oficiais Qwen](https://github.com/QwenLM/Qwen3.8).
 
-- [ ] Estender `bench/eval_polish.py` para corpus fixo e provedor `local`; hoje o
-  lineup descreve principalmente `embedded` e `openrouter`.
-- [ ] Rodar primeiro 3.1 × 3.5 na nuvem; depois Qwen3.5-0.8B/2B e Gemma E2B locais.
-- [ ] Verificar disponibilidade real dos IDs/rotas e suporte do runtime antes de baixar pesos.
-- [ ] Usar somente texto para polimento, sem raciocínio quando suportado e com saída limitada.
+**Regra da rodada 1 na nuvem (fixada em 24/09/2026, antes de rodar; deriva da seção 6).**
+Um desafiante só substitui o controle `3.1-flash-lite` se: (1) não tiver mais casos
+marcados de fidelidade que o controle e a revisão humana dos marcados não achar alteração
+crítica; (2) a nota geral do juiz não cair mais que 0,3 e a de fidelidade não cair; (3)
+reduzir o P50 em ≥ 20% sem piorar o P95 em mais de 10% nem aumentar a fração acima de
+4 s — e repetir isso numa 2ª rodada; (4) não tiver mais erros. Passar em 1, 2 e 4 sem 3
+é empate: fica o controle. O `3.8-flash` é exploratório — só seria utilizável com o app
+enviando `reasoning.effort=minimal`, que ele ainda não envia.
+
+**Rodada 1 na nuvem (24/09/2026, autorizada até US$ 2).** `bench/eval_polish_corpus.py`
+(novo) roda os 56 casos do corpus v1 proposto, com o texto cru do histórico e o prompt de
+produção. Cada caso tem 3 repetições intercaladas em ordem sorteada (semente `24092026`).
+Gold e juiz: `gemini-3.1-pro-preview`; o juiz vê os candidatos lado a lado, às cegas.
+Latência e custo vêm de 168 chamadas por modelo; as notas avaliam a 1ª saída de cada caso.
+Custo: US$ 1,56, mais US$ 0,08 do piloto de 2 casos.
+
+| Modelo | Geral | Fidelidade | Limpeza | P50 | P95 | > 4 s | Marcados | US$/mil ditados |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.1 Flash-Lite (controle) | 8,79 | 8,91 | 9,61 | 1,60 s | 2,06 s | 1,2% | 4 | 0,15 |
+| 3.5 Flash-Lite | 8,68 | 9,73 | 8,77 | 1,31 s | 1,70 s | 0,6% | 0 | 0,20 |
+| 3.8 Flash (`effort: minimal`) | 9,29 | 9,57 | 9,48 | 2,90 s | 14,65 s | 30,4% | 2 | 1,31 |
+
+Nenhuma chamada falhou, e cada resposta veio do ID pedido. O P50 do controle bate com a
+telemetria do app (polimento P50 1,53 s). Três casos do corpus não chegam ao polimento no
+app: "Novo parágrafo.", "Parágrafo." e "Apague isso.", que `commands` intercepta antes.
+
+Nos 53 que chegam, a nota geral fica em 8,91 (3.1), 8,60 (3.5) e 9,25 (3.8). A perda do 3.5
+se concentra nas falas médias (7,94 contra 8,83) e longas (7,50 contra 8,50) e vem da
+limpeza. Em 30 casos o gold editou o texto: o 3.5 devolveu 12 deles sem mudança
+(manteve "né", "e tal", pergunta sem "?"); o 3.1, só 1.
+
+**Veredito pela regra: fica o 3.1.** O 3.5 passa em (1) (nenhum caso marcado) e em (4)
+(nenhum erro). Passa em (2) no corpus inteiro (−0,11; fidelidade +0,82), mas falha em
+(3): o P50 caiu 18%, abaixo dos 20% exigidos. Pela regra, é empate. Nos 53 que chegam ao
+polimento, (2) também falha (−0,31). O 3.8 teve as melhores notas, mas `effort: minimal`
+não desliga o raciocínio (39.282 tokens). Em 30% das chamadas ele passa do teto do app,
+onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrão.
+
+**Achados no controle** (revisão humana dos marcados):
+- O 3.1 apagou "apague isso" dito no fim da fala nos dois casos do corpus: "Teste 1, 2,
+  3. Apague isso." virou "Teste 1, 2, 3.". Como a fala inteira não é o comando, o app não
+  intercepta, e o polimento executa parte da instrução; sem polimento, o texto sai
+  inteiro. O 3.5 e o 3.8 preservaram a frase. É alteração de intenção: reprova o gate
+  de fidelidade até ser corrigida.
+- Para "Novo parágrafo." sozinho, o 3.1 respondeu como assistente ("aguardo a próxima
+  entrada"). No app esse caso é interceptado antes, mas mostra o risco em entradas curtas.
+- Os 2 casos marcados do 3.8 são falsos positivos. A "negação a menos" vinha de uma
+  autocorreção do tipo "no X não, no Y", resolvida corretamente.
+
+- [x] Bench do polimento sobre o corpus fixo, na nuvem.
+  *Evidência:* `bench/eval_polish_corpus.py` e `tests/test_eval_polish_corpus.py`;
+  relatório local `bench/results/polish_corpus_20260924-145547` (`.md`/`.json`).
+  - [ ] Provedor `local` no mesmo bench (hoje só OpenRouter); o `bench/eval_polish.py`
+    antigo continua cobrindo `embedded`.
+- [x] Rodar primeiro 3.1 × 3.5 na nuvem. *Evidência:* rodada 1 acima, com o 3.8 como
+  exploratório.
+  - [ ] Depois, Qwen3.5-0.8B/2B e Gemma E2B locais.
+- [ ] Verificar disponibilidade real dos IDs/rotas e suporte do runtime antes de baixar
+  pesos. *Nuvem feita:* catálogo conferido com `check_models.py` e o modelo servido
+  registrado em cada chamada. Falta o runtime local.
+- [ ] Usar somente texto para polimento, sem raciocínio quando suportado e com saída
+  limitada. *Nuvem:* 3.1 e 3.5 não raciocinam (0 tokens); no 3.8, a rota não deixa
+  desligar. Falta limitar a saída: hoje nem o app nem o bench mandam `max_tokens`.
 - [ ] Medir carregamento frio, execução quente, memória, erros, fallback e contenção
   com Whisper/prévias; throughput de servidor não equivale a latência deste app.
 - [ ] Reavaliar 4B somente se a rodada menor justificar o custo.
-- [ ] Registrar vencedor ou manutenção do padrão, com configuração e resultado reproduzíveis.
+- [ ] Registrar vencedor ou manutenção do padrão, com configuração e resultado
+  reproduzíveis. *Nuvem:* manutenção do 3.1, com script, semente, modelos, gold e juiz
+  registrados acima. Falta a rodada local.
+- [ ] Corrigir o apagamento de "apague isso" no fim da fala: o prompt deve manter
+  comandos de voz verbatim, como já faz com "novo parágrafo". Revalidar os casos marcados.
+- [ ] Preparar o bench para a rodada 2: pular os casos que o app intercepta, guardar
+  cada repetição e contar à parte as respostas vazias (hoje contam como "inalterado").
 - [ ] Definir como um padrão novo chega a quem já salvou preferências: `save_settings()`
   grava **todas** as chaves, inclusive `openrouter_model`, então o valor da época fica
   congelado (visto em 24/09/2026 no `settings.json` desta máquina, a mesma armadilha do
   `.env`). Opções: gravar só o que o usuário escolheu, ou migrar valores iguais ao
-  padrão anterior. Coordenar com o ler–mesclar–gravar da A4.
+  padrão anterior. Coordenar com o ler–mesclar–gravar da A4. Sem urgência enquanto o
+  padrão do polimento não mudar.
 
 ### M3 — Candidato novo de transcrição
 
