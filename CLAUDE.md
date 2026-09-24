@@ -66,7 +66,9 @@ raw text on any failure** — never blocking dictation. Every provider's output 
 (`commands.lost_command`) or an output far longer than the dictation (an assistant-style
 answer) → raw text. `polish_with_reason()` (both modules) returns `(text, reason)`; the HTTP
 timeout is a **total** deadline (the request runs in a thread; socket timeouts alone are
-per-operation), while the embedded model *load* is still unbounded. Each dictation records
+per-operation); the embedded model loads in the background (`polish_local.preload`, at
+startup/when enabled) and dictations never wait for it — raw text with reason "carregando
+modelo" meanwhile, no retry storm after a failed download. Each dictation records
 `model_info` (ASR, device, adapter, and `polish` = mode/provider/model/outcome/reason);
 `wisprflow.telemetry` groups them by mode and provider · model for the window and
 `bench/latency_report.py`. `embedded`/`local` keep the 100%-offline

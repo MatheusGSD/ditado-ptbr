@@ -5,6 +5,11 @@ guard que evita carregar o modelo à toa. A geração real (transformers) é val
 vivo, não em teste — mesma política do Whisper (sem download de modelo nos testes).
 """
 
+import threading
+import time
+
+import pytest
+
 from wisprflow import polish_local
 
 
@@ -57,3 +62,67 @@ def test_embedded_aceita_terms_sem_quebrar(monkeypatch):
 
     monkeypatch.setattr(polish_local, "_load", boom)
     assert polish_local.polish("oi cru", terms=["Git"]) == "oi cru"
+
+
+# --- A4: pré-carga em segundo plano (o ditado nunca espera o carregamento) ---
+
+
+@pytest.fixture
+def estado_limpo(monkeypatch):
+    """Isola o estado do módulo (modelo ativo, pré-cargas e falhas) de outros testes."""
+    monkeypatch.setattr(polish_local, "_state", {})
+    monkeypatch.setattr(polish_local, "_preloading", set())
+    monkeypatch.setattr(polish_local, "_preload_failures", {})
+
+
+def _espera(cond, segundos=5.0):
+    fim = time.monotonic() + segundos
+    while not cond() and time.monotonic() < fim:
+        time.sleep(0.01)
+    return cond()
+
+
+def test_sem_esperar_o_carregamento_segue_com_o_cru(monkeypatch, estado_limpo):
+    solta, chamadas = threading.Event(), []
+
+    def load_lento(model):
+        chamadas.append(model)
+        solta.wait(5)
+        polish_local._state.update(id=model)  # "carregado"
+
+    monkeypatch.setattr(polish_local, "_load", load_lento)
+    t0 = time.monotonic()
+    out = polish_local.polish_with_reason("oi cru", model="Org/M", wait_load=False)
+    assert out == ("oi cru", "carregando modelo")
+    assert time.monotonic() - t0 < 1  # não esperou o modelo
+    # ditado seguinte, ainda carregando: mesma resposta e nenhuma carga nova
+    out = polish_local.polish_with_reason("de novo", model="Org/M", wait_load=False)
+    assert out == ("de novo", "carregando modelo")
+    solta.set()
+    assert _espera(lambda: polish_local.is_loaded("Org/M"))
+    assert chamadas == ["Org/M"]
+
+
+def test_falha_recente_nao_recomeca_a_cada_ditado(monkeypatch, estado_limpo):
+    chamadas = []
+
+    def load_quebrado(model):
+        chamadas.append(model)
+        raise OSError("sem rede para baixar o modelo")
+
+    monkeypatch.setattr(polish_local, "_load", load_quebrado)
+    assert polish_local.preload("Org/M") is True
+    assert _espera(lambda: "Org/M" not in polish_local._preloading)
+    out = polish_local.polish_with_reason("oi cru", model="Org/M", wait_load=False)
+    assert out == ("oi cru", "modelo indisponível")
+    assert chamadas == ["Org/M"]  # dentro do intervalo: não tentou baixar de novo
+
+    monkeypatch.setattr(polish_local, "_RETRY_AFTER_S", 0.0)  # passado o intervalo, tenta
+    assert polish_local.preload("Org/M") is True
+    assert _espera(lambda: len(chamadas) == 2)
+
+
+def test_modelo_pronto_nao_pre_carrega(monkeypatch, estado_limpo):
+    polish_local._state.update(id="Org/M")
+    monkeypatch.setattr(polish_local, "_load", lambda model: pytest.fail("já carregado"))
+    assert polish_local.preload("Org/M") is False

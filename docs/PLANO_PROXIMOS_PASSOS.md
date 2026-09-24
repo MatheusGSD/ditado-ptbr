@@ -459,10 +459,16 @@ menu da bandeja e estatísticas existentes.
   total. A chamada roda numa thread e, passado o prazo, o ditado segue com o cru
   (`prazo total`). Antes, o timeout valia por operação de socket e a resolução de nome
   ficava de fora (`test_prazo_total_vale_mesmo_com_o_socket_parado`).
-  - [ ] Embarcado: a geração tem teto (30 s), mas o **carregamento** do modelo não. O
+  - [x] Embarcado: a geração tem teto (30 s), mas o **carregamento** do modelo não. O
     1º ditado depois de ligá-lo, ou de trocar o modelo, espera o carregamento inteiro.
     Proposta: pré-carregar fora do caminho do ditado. Até lá, nada de expor limites
     menores para o embarcado.
+    *Evidência:* `polish_local.preload()` carrega o modelo numa thread na partida da
+    bandeja e quando o polimento embarcado é ligado. O app chama o provedor com
+    `wait_load=False`: enquanto o modelo sobe, ele cola o cru com o motivo "carregando
+    modelo". Um carregamento que falhou (ex.: download sem rede) só é retentado depois
+    de 60 s ("modelo indisponível"), não a cada ditado. Testado com carregamento falso,
+    sem baixar modelo.
 - [x] Testar alternância com item na fila, offline, erro de provedor e fallback cru.
   *Evidência (`6c48ad8`):* `tests/test_app_mode.py` (servidor local fora do ar → `sem conexão`;
   HTTP 503; fila com troca de modo; bandeja), `tests/test_telemetry.py`, testes novos
@@ -480,7 +486,7 @@ congelado.
 
 - [x] Atualizar README com os três provedores, padrão real, orb, mãos-livres, prévia,
   dicionário e snippets; revisar instruções que descrevem comportamento antigo.
-  *Evidência:* o README dizia que o provedor era só o OpenRouter, com padrão
+  *Evidência (`cfa5e0c`):* o README dizia que o provedor era só o OpenRouter, com padrão
   `gemma-3-4b-it`, e dava um exemplo de polimento que troca as palavras do falante (o
   prompt proíbe). Agora cobre os três provedores e o padrão real, a janela, o orb, a
   prévia, o mãos-livres, os comandos de voz, o dicionário, os snippets, o Histórico com
@@ -488,41 +494,41 @@ congelado.
   `check_models.py`. A estrutura do projeto lista os módulos atuais.
 - [x] Reconciliar `ROADMAP.md` e `TEMPO_REAL.md`: marcar entregas já feitas, retirar
   decisões já resolvidas e registrar as quatro falas longas do novo recorte.
-  *Evidência:* no ROADMAP, as entregas do plano foram para "Feito", "AI auto-edits" virou
+  *Evidência (`cfa5e0c`):* no ROADMAP, as entregas do plano foram para "Feito", "AI auto-edits" virou
   ✅ na comparação com a Wispr, o polimento deixou de aparecer como trabalho futuro (o
   padrão antigo `gemma` foi corrigido) e "o app é tray-only" saiu. No TEMPO_REAL entrou o
   recorte de 24/09. Em vez de 4, já eram **5 falas ≥30 s** em 152 ditados, com total P50
   de 7,2 s. A F2 segue parkeada, com uma proposta de critério de reabertura, e as 4
   "decisões em aberto" viraram resolvidas.
 - [x] Atualizar `ARCHITECTURE.md` com armazenamento, campos e ordem salvar–colar.
-  *Evidência:* reescrito. Traz o mapa de módulos atual, a plataforma com o orb e
+  *Evidência (`cfa5e0c`):* reescrito. Traz o mapa de módulos atual, a plataforma com o orb e
   `copy_text`/`send_undo`, as threads (prévia, VAD, observador de preferências), a seção
   "Ditado, histórico e entrega" (ordem salvar → colar → registrar, estados, tabela de
   campos, lock) e a seção de preferências. A ordem de busca do `DATA_DIR` estava errada e
   foi corrigida.
 - [x] Conferir instruções da UI contra código, inclusive aplicação do microfone na
   próxima gravação e reinício necessário para mudanças de dispositivo/modelo.
-  *Evidência:* o microfone vale na próxima gravação (a bandeja relê o arquivo), mas a
+  *Evidência (`cfa5e0c`):* o microfone vale na próxima gravação (a bandeja relê o arquivo), mas a
   janela não dizia; agora diz, na descrição e no aviso. "Processamento" passou a informar
   que vale ao reiniciar, e o modelo, que o adapter é carregado ao iniciar. Prévia ("vale na
   próxima gravação"), orb ("vale ao reiniciar") e atalho (na hora) já batiam com o código.
 - [x] Adicionar Python 3.14 ao CI inicialmente em Windows; manter 3.11/3.12 existentes
   e ampliar outras combinações após confirmar dependências nos respectivos sistemas.
-  *Evidência:* `ci.yml` ganhou `windows-latest` / 3.14 em `include`. **Ainda não
+  *Evidência (`cfa5e0c`):* `ci.yml` ganhou `windows-latest` / 3.14 em `include`. **Ainda não
   executado:** o CI roda no GitHub e não houve push.
 - [x] Resolver a promessa `requires-python >=3.10`: verificar instalação/testes em 3.10
   ou documentar e ajustar a versão mínima conforme o resultado, sem adivinhar suporte.
-  *Evidência:* não há Python 3.10 nesta máquina e o CI nunca testou o 3.10, então a versão
+  *Evidência (`cfa5e0c`):* não há Python 3.10 nesta máquina e o CI nunca testou o 3.10, então a versão
   mínima passou a **3.11**, a menor que o CI roda (`pyproject`, README, CONTRIBUTING).
   Checagem local de apoio: os 87 arquivos compilam no Python 3.11.9 e a gramática do 3.10
   passa (`ast` com `feature_version`); só dependências e comportamento no 3.10 seguem sem
   prova.
 - [x] Manter Ruff na versão já fixada e dependências no `pyproject.toml`.
-  *Evidência:* `ruff==0.15.18` segue fixado no extra `dev`; a exceção à regra de não
+  *Evidência (`cfa5e0c`):* `ruff==0.15.18` segue fixado no extra `dev`; a exceção à regra de não
   fixar versões está explicada no CONTRIBUTING.
 - [x] Registrar combinação conhecida de bibliotecas para reproduzir experimentos;
   atualizar dependências por necessidade comprovada, em ambiente isolado.
-  *Evidência:* o CONTRIBUTING ganhou a seção "Reprodutibilidade", com a tabela da
+  *Evidência (`cfa5e0c`):* o CONTRIBUTING ganhou a seção "Reprodutibilidade", com a tabela da
   combinação de 24/09 (Python 3.14.0, torch 2.12.1+xpu, transformers 5.4.0,
   huggingface-hub 1.8.0, peft 0.19.1, pywebview 6.2.1, pythonnet 3.1.0, silero-vad 6.2.1,
   portalocker 4.4.0, ASR `3edf997e`). Aponta o `baseline_report.py` como registro e fixa
@@ -530,7 +536,7 @@ congelado.
 
 **Concluído quando:** instruções reproduzem o comportamento entregue e CI cobre o
 Python do ambiente de uso. Um teste local em Windows não comprova suporte nos três SOs.
-*✔ 24/09/2026 nas instruções.* A parte do CI (3.14 e o vigia semanal) só se confirma
+*✔ 24/09/2026 (`cfa5e0c`) nas instruções.* A parte do CI (3.14 e o vigia semanal) só se confirma
 na primeira execução no GitHub, depois do push.
 
 ## 5. Modelos: o que atualizar e o que avaliar
@@ -814,7 +820,7 @@ sem que nada no projeto avisasse.
 - [ ] Rodar `bench/check_models.py` antes de cada benchmark e entrega (entra no R1).
 - [x] Agendar no CI (semanal, sem chave) junto da A5, abrindo aviso em vez de quebrar o
   build por versão nova.
-  *Evidência:* `.github/workflows/modelos.yml` (segundas, 12:00 UTC, ou manual) roda o
+  *Evidência (`cfa5e0c`):* `.github/workflows/modelos.yml` (segundas, 12:00 UTC, ou manual) roda o
   `check_models.py --strict`. Instala só o que o script importa (medido: `portalocker` e
   `python-dotenv`) e publica o relatório no resumo da execução. Falha, e avisa por
   e-mail, só com ID ausente ou expirando; versão nova aparece no resumo e não quebra o CI

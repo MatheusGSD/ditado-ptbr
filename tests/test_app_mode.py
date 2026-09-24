@@ -200,6 +200,41 @@ def test_rotulo_do_provedor_e_estado_do_menu(tmp_path, monkeypatch):
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "local")
 
 
+def test_embarcado_nao_espera_o_modelo_carregar(monkeypatch, quiet):
+    from wisprflow import polish_local
+
+    _cfg(monkeypatch, polish_enabled=True, polish_provider="embedded", embedded_model="Org/M")
+    visto = {}
+
+    def fake(text, **kw):
+        visto.update(kw)
+        return text, "carregando modelo"
+
+    monkeypatch.setattr(polish_local, "polish_with_reason", fake)
+    info = {}
+    assert _app()._maybe_polish("cru", info=info) == ("cru", None)
+    assert visto["wait_load"] is False and visto["model"] == "Org/M"
+    assert info["outcome"] == "fallback" and info["reason"] == "carregando modelo"
+
+
+def test_pre_carga_so_com_o_embarcado_ligado(monkeypatch):
+    from wisprflow import polish_local
+
+    pedidos = []
+    monkeypatch.setattr(polish_local, "preload", lambda model: pedidos.append(model) or True)
+    WisprApp._preload_polish({"polish_enabled": False, "polish_provider": "embedded"})
+    WisprApp._preload_polish({"polish_enabled": True, "polish_provider": "openrouter"})
+    assert pedidos == []
+    WisprApp._preload_polish({"polish_enabled": True, "polish_provider": "embedded"})
+    assert pedidos == [polish_local.DEFAULT_EMBEDDED_MODEL]
+
+    def quebra(model):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(polish_local, "preload", quebra)
+    WisprApp._preload_polish({"polish_enabled": True, "polish_provider": "embedded"})  # não sobe
+
+
 def test_copiar_ultimo_ditado_sem_ditado_avisa(quiet):
     _app()._menu_copy_last(None, None)
     assert quiet == ["Nenhum ditado desde que o app abriu."]

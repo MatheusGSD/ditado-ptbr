@@ -1,8 +1,8 @@
 """Polimento por LLM EMBARCADO: roda um modelo da Hugging Face no próprio processo
 (como o Whisper), via transformers + torch. Sem servidor, sem chave, 100% offline.
 
-Carrega o modelo sob demanda e mantém UM ativo em cache (troca de modelo substitui o
-anterior, liberando RAM). Reusa ``config.get_device()``/``get_dtype()`` (XPU → CUDA →
+Carrega o modelo sob demanda — no app, em segundo plano (``preload``), sem o ditado
+esperar — e mantém UM ativo em cache (troca de modelo substitui o anterior, liberando RAM). Reusa ``config.get_device()``/``get_dtype()`` (XPU → CUDA →
 MPS → CPU) e o mesmo ``SYSTEM_PROMPT`` do ``polish`` (treino casa com inferência). Como
 todo o polish, qualquer falha devolve o texto CRU — nunca trava o ditado.
 
@@ -37,6 +37,49 @@ SUGGESTED_EMBEDDED_MODELS = [
 
 _lock = threading.Lock()
 _state: dict = {}  # {"id", "tokenizer", "model", "device"} — só UM modelo ativo
+
+# Pré-carga em segundo plano (A4): o ditado nunca espera o carregamento do modelo, que na
+# 1ª vez inclui baixar ~3 GB. Falha recente não é retentada a cada ditado.
+_RETRY_AFTER_S = 60.0
+_preload_guard = threading.Lock()
+_preloading: set[str] = set()
+_preload_failures: dict[str, float] = {}  # modelo → monotonic() da última falha
+
+
+def is_loaded(model_id: str) -> bool:
+    """True quando ``model_id`` já está em memória."""
+    return _state.get("id") == model_id
+
+
+def preload(model_id: str) -> bool:
+    """Carrega ``model_id`` numa thread em segundo plano; ``True`` se começou agora.
+
+    Não faz nada se o modelo já está pronto, já está carregando ou falhou há menos de
+    ``_RETRY_AFTER_S`` (sem rede, um download que falha não recomeça a cada ditado).
+    """
+    if is_loaded(model_id):
+        return False
+    with _preload_guard:
+        if model_id in _preloading:
+            return False
+        failed = _preload_failures.get(model_id)
+        if failed is not None and time.monotonic() - failed < _RETRY_AFTER_S:
+            return False
+        _preloading.add(model_id)
+
+    def _run() -> None:
+        try:
+            _load(model_id)
+            _preload_failures.pop(model_id, None)
+        except Exception as exc:  # cache miss sem rede, OOM... o ditado segue com o cru
+            _preload_failures[model_id] = time.monotonic()
+            print(f"[polish-embedded] não carregou {model_id}: {exc}", flush=True)
+        finally:
+            with _preload_guard:
+                _preloading.discard(model_id)
+
+    threading.Thread(target=_run, daemon=True, name="PolishPreload").start()
+    return True
 
 
 def _load(model_id: str):
@@ -97,18 +140,23 @@ def polish_with_reason(
     max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
     timeout_s: float = DEFAULT_EMBEDDED_TIMEOUT_S,
     terms: list[str] | None = None,
+    wait_load: bool = True,
 ) -> tuple[str, str | None]:
     """``(texto, motivo)``: o polido e ``None``, ou o cru e o motivo do fallback.
 
     O ``generate()`` roda na ÚNICA thread do worker; num device lento (CPU/Arc) ele
     poderia travar o paste. Por isso é limitado em DUAS frentes: um teto de tokens ~ ao
     tamanho do texto cru (polish não expande) e um ``timeout_s`` de parede — se estourar,
-    devolve o cru em vez de colar um polish truncado. O CARREGAMENTO do modelo (1ª vez,
-    ou ao trocar de modelo) não tem teto: pode segurar esse ditado por bem mais tempo.
+    devolve o cru em vez de colar um polish truncado. O CARREGAMENTO do modelo não tem
+    teto; com ``wait_load=False`` (o app) ele vai para segundo plano e este ditado segue
+    com o cru ("carregando modelo" ou, após falha recente, "modelo indisponível").
     """
     text = (text or "").strip()
     if not text:
         return text, None
+    if not wait_load and not is_loaded(model):
+        loading = preload(model) or model in _preloading
+        return text, "carregando modelo" if loading else "modelo indisponível"
     try:
         import torch
         from transformers import StoppingCriteria, StoppingCriteriaList
