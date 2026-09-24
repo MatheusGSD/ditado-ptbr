@@ -31,10 +31,11 @@ def _wire(monkeypatch, appmod, *, transcribed, saved, pasted):
     monkeypatch.setattr(WisprApp, "_set_title", lambda self, m: None)
     app = _app()
 
-    def _save(audio, text, source=None, polished=None, latency=None):
-        saved.update(text=text, polished=polished)
+    def _save(audio, text, source=None, polished=None, latency=None, **kw):
+        saved.update(text=text, polished=polished, final_text=kw.get("final_text"))
+        return "id-1"
 
-    app._collector = types.SimpleNamespace(save=_save)
+    app._collector = types.SimpleNamespace(save=_save, update=lambda entry_id, fields: None)
     monkeypatch.setattr(appmod, "paste_text", lambda t: pasted.update(t=t))
     return app
 
@@ -161,10 +162,11 @@ def test_maos_livres_smart_spacing_entre_segmentos(monkeypatch):
     app = _app()
     saved, pasted_all = {}, []
 
-    def _save(audio, text, source=None, polished=None, latency=None):
+    def _save(audio, text, source=None, polished=None, latency=None, **kw):
         saved.update(text=text)
+        return "id-1"
 
-    app._collector = types.SimpleNamespace(save=_save)
+    app._collector = types.SimpleNamespace(save=_save, update=lambda entry_id, fields: None)
     monkeypatch.setattr(appmod, "paste_text", lambda t: pasted_all.append(t))
     monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": False})
     monkeypatch.setattr(snippets, "load", lambda: [])

@@ -270,23 +270,64 @@ autoritativos simultâneos. [Referência de transações SQLite](https://docs.py
 
 Reutilizar `_process_audio()`, `DataCollector.save()` e `Api.reuse()`.
 
-- [ ] Persistir áudio, texto original, resultado final e estado `pending` antes de colar.
-- [ ] Atualizar a mesma entrada após a tentativa, sem duplicar o ditado.
-- [ ] Em exceção, registrar `failed`, manter o resultado acessível e mostrar uma
+**Decisões de 24/09/2026:** o salvamento antes da colagem espera o lock por no máximo
+1 s (`PENDING_SAVE_TIMEOUT_S`). Se não conseguir, cola assim mesmo e salva depois,
+porque o histórico nunca pode travar o ditado. O texto recolado é o `final_text`, sem o
+espaço de emenda do mãos-livres, que só fazia sentido na sessão original. A bandeja
+ganhou "Copiar último ditado" (lido da memória), o acesso ao texto quando nem o
+histórico funcionou.
+
+- [x] Persistir áudio, texto original, resultado final e estado `pending` antes de colar.
+  *Evidência:* `app._save_pending` grava WAV, `transcription`, `polished`, `final_text`
+  (também nos snippets e comandos de texto), `paste_payload` (só quando difere do
+  final) e `delivery` (`storage.delivery_record`). O `final_text` não vira rótulo de
+  treino: `selection.py` segue lendo só `ground_truth`.
+- [x] Atualizar a mesma entrada após a tentativa, sem duplicar o ditado.
+  *Evidência:* `app._finish_entry` chama `DataCollector.update(id, …)` com `delivery` e a
+  latência completa. Na cópia do dataset real, 25 ditados geraram 25 entradas novas, sem
+  duplicata, e as 223 linhas antigas ficaram byte a byte iguais (CRLF).
+- [x] Em exceção, registrar `failed`, manter o resultado acessível e mostrar uma
   mensagem curta: “Texto salvo. Não foi possível colar.”
-- [ ] Na UI, disponibilizar “Copiar” e “Tentar colar novamente” para a entrada.
-- [ ] Executar nova colagem apenas por ação explícita; não reenviar automaticamente
+  *Evidência:* a exceção de `paste_text` vira `delivery.state = "failed"` com o erro. O
+  worker segue vivo e o aviso da bandeja traz exatamente essa frase
+  (`test_falha_na_colagem_fica_salva_como_failed_e_avisa`).
+- [x] Na UI, disponibilizar “Copiar” e “Tentar colar novamente” para a entrada.
+  *Evidência:* o Histórico mostra os selos "Não colado" e "Colagem incerta". Nessas
+  entradas, as ações ficam à vista sem hover e "Reusar" vira "Tentar colar novamente"
+  (`Api.retry_paste`: cola o `final_text` e soma a tentativa em `delivery`).
+- [x] Executar nova colagem apenas por ação explícita; não reenviar automaticamente
   depois de reinício, pois a primeira tentativa pode ter chegado ao aplicativo.
-- [ ] Representar como `unknown` tentativas interrompidas por encerramento inesperado.
-- [ ] Atualizar `_handsfree_tail` após envio bem-sucedido, evitando contaminar o
+  *Evidência:* só o botão chama `retry_paste`; a partida apenas reclassifica.
+- [x] Representar como `unknown` tentativas interrompidas por encerramento inesperado.
+  *Evidência:* `HistoryStore.mark_interrupted()` roda na partida da bandeja, antes do
+  worker, e transforma `pending` em `unknown` numa única regravação (15,6 ms na cópia do
+  dataset real). As demais linhas, inclusive as ilegíveis, ficam intactas.
+- [x] Atualizar `_handsfree_tail` após envio bem-sucedido, evitando contaminar o
   espaçamento dos segmentos seguintes com uma tentativa que falhou.
-- [ ] Restaurar clipboard em caminho de exceção quando possível, sem sobrescrever
+  *Evidência:* `test_colagem_que_falhou_nao_vira_referencia_do_espacamento`.
+- [x] Restaurar clipboard em caminho de exceção quando possível, sem sobrescrever
   uma cópia nova feita pelo usuário durante a operação.
-- [ ] Se o próprio salvamento falhar, manter acesso ao texto em memória e comunicar
+  *Evidência:* `paste_text` restaura num `finally`, e só se o clipboard ainda contiver o
+  texto colado (tolera CRLF). Coberto por `tests/test_clipboard.py`, com pyperclip e
+  pynput falsos.
+- [x] Se o próprio salvamento falhar, manter acesso ao texto em memória e comunicar
   a falha; não informar “salvo” sem confirmação de escrita.
-- [ ] Medir persistência separadamente e preservar a definição de latência até colar.
-- [ ] Testar exceção de clipboard/teclado, falha de atualização do estado, retry manual,
+  *Evidência:* sem gravação confirmada, os avisos dizem "Texto colado, mas não foi
+  possível salvá-lo no Histórico." ou "Não foi possível colar nem salvar o texto.". No
+  segundo caso, o texto vai para a área de transferência. O último resultado fica em
+  memória para "Copiar último ditado".
+- [x] Medir persistência separadamente e preservar a definição de latência até colar.
+  *Evidência:* novo estágio `latency.persist`. O `total` continua soltar→colar e agora o
+  inclui. `latency_report.py` e o rodapé da janela mostram o `persist`, e o relatório
+  conta as entregas por estado. Na cópia local do dataset real, salvar antes de colar
+  (WAV de 6 s + linha) levou 13,7 ms de mediana (máx. 19,7 ms), cerca de +0,4% no P50
+  total de 3,06 s. Registrar a entrega, já depois da colagem, levou 14,8 ms.
+- [x] Testar exceção de clipboard/teclado, falha de atualização do estado, retry manual,
   encerramento intermediário e erro de disco com dependências de SO substituídas nos testes.
+  *Evidência:* `tests/test_app_delivery.py` (11), `tests/test_clipboard.py` (6), testes
+  novos em `test_storage.py` (prazo por chamada, inclusive contra outro processo, e
+  `mark_interrupted`), `test_data_collector.py` e `test_api.py` (`retry_paste`, selo e
+  `persist`). No total, 374 testes.
 
 **Arquivos:** `app.py`, `platform/clipboard.py`, `training/data_collector.py`,
 `ui/api.py`, `ui/web/index.html`; testes de pipeline, armazenamento e clipboard.
@@ -294,6 +335,10 @@ Reutilizar `_process_audio()`, `DataCollector.save()` e `Api.reuse()`.
 **Concluído quando:** falha de colagem não elimina o resultado; reiniciar o app não
 provoca colagem duplicada. `sent` significa atalho enviado sem exceção, não confirmação
 de que um aplicativo externo inseriu o texto.
+*✔ 24/09/2026 na lógica e numa cópia do dataset real.* Falta o ensaio manual com o app
+aberto (colagem falhando de verdade, reinício no meio): fica para o R1, junto dos
+demais ensaios. O Histórico ainda exibe o cru ou a correção; exibir o `final_text` é
+a A3.
 
 ### A3 — Histórico fiel ao resultado
 
@@ -562,7 +607,7 @@ onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrã
   registrados acima. Falta a rodada local.
 - [x] Corrigir o apagamento de "apague isso" no fim da fala: o prompt deve manter
   comandos de voz verbatim, como já faz com "novo parágrafo". Revalidar os casos marcados.
-  *Evidência:* regra nova no `SYSTEM_PROMPT` e um 6º exemplo few-shot com "apaga isso" no
+  *Evidência (`49f7949`):* regra nova no `SYSTEM_PROMPT` e um 6º exemplo few-shot com "apaga isso" no
   fim da fala, preservado. Além do prompt, `polish.guard_output()` passa a valer para os
   três provedores: saída vazia, comando perdido (`commands.lost_command`) ou saída
   desproporcional ao ditado fazem o app colar o cru. Para "novo parágrafo" vale o efeito:
@@ -585,7 +630,7 @@ onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrã
     texto). Sobre as 159 saídas do prompt novo, nenhuma. Nenhum disparo indevido.
 - [x] Preparar o bench para a rodada 2: pular os casos que o app intercepta, guardar
   cada repetição e contar à parte as respostas vazias (hoje contam como "inalterado").
-  *Evidência:* `eval_polish_corpus.py` espelha os curtos-circuitos do app (comando,
+  *Evidência (`49f7949`):* `eval_polish_corpus.py` espelha os curtos-circuitos do app (comando,
   comando de texto, snippet), usa o vocabulário do dicionário e registra cada repetição
   (texto, latência, custo, marcas, o que o app colaria). Também conta respostas vazias,
   estabilidade entre repetições e disparos da guarda, grava a impressão digital do

@@ -8,6 +8,7 @@ import json
 import multiprocessing as mp
 import os
 import re
+import time
 
 import numpy as np
 import pytest
@@ -220,6 +221,43 @@ def test_lock_ocupado_da_storage_busy(tmp_path):
         outro.append({"transcription": "x"})
 
 
+def test_prazo_por_chamada_encurta_a_espera(tmp_path):
+    dono = storage.HistoryStore(tmp_path)
+    paciente = storage.HistoryStore(tmp_path)  # 5 s por padrão
+
+    with dono.locked(), pytest.raises(storage.StorageBusy):
+        t0 = time.monotonic()
+        paciente.append({"transcription": "x"}, timeout=0.1)
+    assert time.monotonic() - t0 < 2  # o salvamento antes da colagem não segura o ditado
+
+
+def test_colagem_interrompida_vira_incerta(tmp_path):
+    pendente = {"state": "pending", "attempts": 1, "at": 1.0}
+    _write(
+        tmp_path / "metadata.jsonl",
+        [
+            json.dumps({"id": "1", "transcription": "antiga"}),
+            json.dumps({"id": "2", "transcription": "colou", "delivery": {"state": "sent"}}),
+            "{linha quebrada",
+            json.dumps({"id": "3", "transcription": "morreu colando", "delivery": pendente}),
+        ],
+        newline="\r\n",
+    )
+    antes = (tmp_path / "metadata.jsonl").read_bytes().split(b"\r\n")
+    store = storage.HistoryStore(tmp_path)
+
+    assert store.mark_interrupted() == 1
+    assert store.mark_interrupted() == 0  # idempotente
+    depois = (tmp_path / "metadata.jsonl").read_bytes().split(b"\r\n")
+    assert depois[:3] == antes[:3]  # as outras linhas (inclusive a ilegível) intactas
+    assert json.loads(depois[3])["delivery"] == {**pendente, "state": "unknown"}
+
+
+def test_revisar_interrompidas_sem_historico_nao_cria_nada(tmp_path):
+    assert storage.HistoryStore(tmp_path / "vazio").mark_interrupted() == 0
+    assert not (tmp_path / "vazio").exists()
+
+
 # --- processos de verdade disputando o dataset -----------------------------------------
 
 
@@ -320,3 +358,19 @@ def test_dois_processos_no_mesmo_milissegundo(tmp_path):
     assert [c.exitcode for c in children] == [0, 0]
     assert len({e["id"] for e in entries}) == 40
     assert len(_wavs(tmp_path)) == 40
+
+
+def test_prazo_por_chamada_vale_contra_outro_processo(tmp_path):
+    locked, release = CTX.Event(), CTX.Event()
+    child = CTX.Process(target=workers.hold_lock, args=(str(tmp_path), locked, release))
+    child.start()
+    try:
+        assert locked.wait(60)
+        with pytest.raises(storage.StorageBusy):
+            t0 = time.monotonic()
+            storage.HistoryStore(tmp_path).append({"transcription": "x"}, timeout=0.3)
+        assert time.monotonic() - t0 < 2  # não esperou os 5 s do objeto
+    finally:
+        release.set()
+        child.join(60)
+    assert child.exitcode == 0

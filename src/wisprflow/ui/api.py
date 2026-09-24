@@ -55,6 +55,19 @@ def _display_text(entry: dict) -> str:
     return entry.get("ground_truth") or entry.get("transcription") or ""
 
 
+def _delivery(entry: dict) -> dict:
+    """Campo ``delivery`` da entrada (``{}`` nas antigas ou se estiver malformado)."""
+    value = entry.get("delivery")
+    return value if isinstance(value, dict) else {}
+
+
+def _attempts(delivery: dict) -> int:
+    try:
+        return max(0, int(delivery.get("attempts") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _percentile(values: list[float], q: float) -> float | None:
     """Percentil ``q`` (0–100) por interpolação linear; ``None`` para lista vazia."""
     if not values:
@@ -226,6 +239,8 @@ class Api:
                     "editado": bool(e.get("ground_truth")) and e.get("source") == "free",
                     # Tempo soltar→colar (s); None em entradas antigas, sem telemetria.
                     "lat_total": (e.get("latency") or {}).get("total"),
+                    # Estado da colagem (A2): pending/sent/failed/unknown; None nas antigas.
+                    "entrega": _delivery(e).get("state"),
                 }
             )
         out.sort(key=lambda x: x["ts"] or 0, reverse=True)
@@ -253,7 +268,7 @@ class Api:
             }
 
         out: dict = {"count": len(entries)}
-        for stage in ("total", "queue", "transcribe", "polish", "paste"):
+        for stage in ("total", "queue", "transcribe", "polish", "persist", "paste"):
             out[stage] = stats([lat[stage] for lat in entries if stage in lat])
         providers: dict = {}
         for lat in entries:
@@ -373,6 +388,30 @@ class Api:
         except Exception as exc:
             logger.exception("Falha ao colar no cursor")
             return {"ok": True, "mode": "copied", "error": str(exc)}
+
+    def retry_paste(self, entry_id: str) -> dict:
+        """Cola de novo um ditado que não chegou ao app — só por clique do usuário.
+
+        Usa o resultado entregue da primeira vez (``final_text``; nas entradas antigas,
+        o texto exibido) e o mesmo caminho do "Reusar". A nova tentativa entra em
+        ``delivery``; nada é recolado sozinho, nem depois de reiniciar o app.
+        """
+        entry_id = str(entry_id)
+        entry = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
+        if entry is None:
+            return {"ok": False, "error": "Entrada não encontrada."}
+        result = self.reuse(entry.get("final_text") or _display_text(entry))
+        pasted = result.get("mode") == "pasted"
+        delivery = storage.delivery_record(
+            storage.DELIVERY_SENT if pasted else storage.DELIVERY_FAILED,
+            attempts=_attempts(_delivery(entry)) + 1,
+            error=result.get("error"),
+        )
+        try:
+            _store().update(entry_id, {"delivery": delivery})
+        except storage.StorageError:  # a colagem aconteceu; só o registro dela falhou
+            logger.exception("Falha ao registrar a nova tentativa de colagem")
+        return {**result, "entrega": delivery["state"]}
 
     # ---------------------------------------------------------------- microfones
     def list_microphones(self) -> list[dict]:

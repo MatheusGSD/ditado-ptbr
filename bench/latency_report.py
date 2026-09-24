@@ -11,6 +11,7 @@ Uso:  python bench/latency_report.py
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:  # noqa: BLE001
         pass
 
-STAGES = ["queue", "transcribe", "polish", "paste", "total", "audio_s"]
+STAGES = ["queue", "transcribe", "polish", "persist", "paste", "total", "audio_s"]
 BUCKETS = [(0, 5), (5, 10), (10, 30), (30, float("inf"))]
 
 
@@ -43,7 +44,8 @@ def main() -> int:
     if not path.exists():
         sys.exit(f"Sem metadata em {path} — dite pelo app primeiro.")
     # Retrato sob o lock: roda com o app aberto sem ler uma linha pela metade.
-    entries = [e["latency"] for e in HistoryStore().snapshot().entries if e.get("latency")]
+    snapshot = HistoryStore().snapshot().entries
+    entries = [e["latency"] for e in snapshot if e.get("latency")]
     print(f"ditados com telemetria: {len(entries)} (de {path})")
     if not entries:
         return 0
@@ -87,6 +89,13 @@ def main() -> int:
         e for e in entries if isinstance(e.get("audio_s"), (int, float)) and e["audio_s"] >= 30
     ]
     print(f"\nfalas ≥30 s (caminho long-form, gate da F2): {len(longas)}")
+
+    # Entrega (A2): quantos ditados colaram, falharam ou ficaram incertos.
+    states = Counter(
+        e["delivery"].get("state") for e in snapshot if isinstance(e.get("delivery"), dict)
+    )
+    if states:
+        print("entrega: " + ", ".join(f"{s} {n}" for s, n in sorted(states.items())))
     return 0
 
 

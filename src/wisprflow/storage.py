@@ -15,6 +15,9 @@ milissegundos, e um leitor com o arquivo aberto faria o ``os.replace`` falhar.
 * WAV e linha do mesmo ditado são gravados sob o mesmo lock: "apagar tudo" nunca pega
   um áudio "em voo" e nunca apaga o de um ditado salvo depois.
 * IDs novos ``<ms>-<8 hex>``, únicos entre processos; os antigos (só ms) seguem valendo.
+* Entrega (A2): a bandeja salva o ditado com ``delivery.state = "pending"`` ANTES de
+  colar e atualiza a mesma entrada depois (``sent``/``failed``). ``pending`` que sobrou
+  de um processo morto vira ``unknown`` na partida seguinte (``mark_interrupted``).
 
 Só I/O de arquivo acontece sob o lock; transcrição, polimento e rede ficam de fora. O
 lock não é reentrante: os métodos públicos não chamam uns aos outros.
@@ -48,6 +51,13 @@ _CHECK_INTERVAL_S = 0.01  # o padrão do portalocker (0,25 s) faria quem espera 
 _REPLACE_ATTEMPTS = 10
 _REPLACE_BACKOFF_S = 0.05
 _BUSY_MSG = "o histórico está ocupado por outro processo; tente de novo em instantes"
+
+# Estados da entrega de um ditado (campo ``delivery.state``). ``sent`` = atalho de colar
+# enviado sem exceção — não confirma que o app externo inseriu o texto.
+DELIVERY_PENDING = "pending"  # salvo, colagem em andamento
+DELIVERY_SENT = "sent"
+DELIVERY_FAILED = "failed"  # a colagem levantou exceção; o texto está salvo
+DELIVERY_UNKNOWN = "unknown"  # o processo morreu durante a colagem
 
 
 class StorageError(RuntimeError):
@@ -87,6 +97,14 @@ class _Record:
 def new_entry_id() -> str:
     """ID novo: milissegundos + 8 hex aleatórios (ordenável e sem colisão entre processos)."""
     return f"{int(time.time() * 1000)}-{secrets.token_hex(4)}"
+
+
+def delivery_record(state: str, attempts: int, error: str | None = None) -> dict:
+    """Valor do campo ``delivery``: estado, tentativas, horário e, se houver, o erro."""
+    record = {"state": state, "attempts": attempts, "at": round(time.time(), 3)}
+    if error:
+        record["error"] = error[:300]
+    return record
 
 
 def _split_lines(text: str) -> list[str]:
@@ -193,21 +211,25 @@ class HistoryStore:
 
     # ------------------------------------------------------------------------ lock
     @contextlib.contextmanager
-    def locked(self) -> Iterator[None]:
+    def locked(self, timeout: float | None = None) -> Iterator[None]:
         """Lock exclusivo do histórico entre threads e processos (``StorageBusy`` no timeout).
 
-        Público para quem precisa do arquivo cru num estado consistente (ex.: relatório
-        de baseline); não chame outro método deste objeto dentro dele.
+        ``timeout`` substitui o do objeto nesta chamada e vale para a espera inteira
+        (thread + arquivo). Público para quem precisa do arquivo cru num estado
+        consistente (ex.: relatório de baseline); não chame outro método deste objeto
+        dentro dele.
         """
+        timeout = self.timeout if timeout is None else timeout
+        deadline = time.monotonic() + timeout
         thread_lock = _thread_lock(self.lock_file)
-        if not thread_lock.acquire(timeout=self.timeout):
+        if not thread_lock.acquire(timeout=timeout):
             raise StorageBusy(_BUSY_MSG)
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             file_lock = portalocker.Lock(
                 self.lock_file,
                 mode="a",
-                timeout=self.timeout,
+                timeout=max(0.0, deadline - time.monotonic()),
                 check_interval=_CHECK_INTERVAL_S,
                 flags=portalocker.LOCK_EX | portalocker.LOCK_NB,
             )
@@ -264,15 +286,24 @@ class HistoryStore:
         return path if path.is_relative_to(self.data_dir.resolve()) else None
 
     # --------------------------------------------------------------------- escrita
-    def append(self, entry: Mapping, audio=None, sample_rate: int = config.SAMPLE_RATE) -> str:
+    def append(
+        self,
+        entry: Mapping,
+        audio=None,
+        sample_rate: int = config.SAMPLE_RATE,
+        *,
+        timeout: float | None = None,
+    ) -> str:
         """Acrescenta uma entrada (e o WAV dela, se ``audio``) sob o lock; devolve o ID.
 
         Sem ``id``, gera um com ``new_entry_id()``. O WAV é criado em modo exclusivo —
         nunca sobrescreve outro ditado — e sai de novo se a linha não puder ser gravada.
+        ``timeout`` encurta a espera pelo lock (o salvamento antes da colagem não pode
+        segurar o ditado).
         """
         entry = dict(entry)
         entry_id = str(entry.setdefault("id", new_entry_id()))
-        with self.locked():
+        with self.locked(timeout):
             wav = None
             if audio is not None:
                 entry.setdefault("audio", f"audio/{entry_id}.wav")
@@ -301,6 +332,29 @@ class HistoryStore:
             record.changed = True
             self._write_records(records)
             return dict(record.entry)
+
+    def mark_interrupted(self) -> int:
+        """Entregas que ficaram ``pending`` passam a ``unknown``; devolve quantas mudaram.
+
+        Só a bandeja cria ``pending`` (salva antes de colar e atualiza logo depois). Se o
+        processo morreu entre as duas escritas, não dá para saber se o texto chegou ao
+        app — a entrada fica ``unknown`` e nada é colado de novo sozinho. Chame na
+        partida da bandeja, antes de o worker processar algum ditado.
+        """
+        if not self.metadata_file.exists():
+            return 0
+        with self.locked():
+            records = _records(self._read_raw())
+            changed = 0
+            for record in records:
+                delivery = record.entry.get("delivery") if record.entry else None
+                if isinstance(delivery, dict) and delivery.get("state") == DELIVERY_PENDING:
+                    record.entry["delivery"] = {**delivery, "state": DELIVERY_UNKNOWN}
+                    record.changed = True
+                    changed += 1
+            if changed:
+                self._write_records(records)
+        return changed
 
     def delete(self, entry_id: str) -> dict:
         """Remove a entrada e o WAV dela; as demais linhas (inclusive ilegíveis) ficam."""

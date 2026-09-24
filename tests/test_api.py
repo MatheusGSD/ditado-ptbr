@@ -572,3 +572,94 @@ def test_get_status_repassa_progresso_do_carregamento(api, tmp_path, monkeypatch
         10,
         40,
     )
+
+
+# --- entrega (A2): estado da colagem e nova tentativa ---
+
+
+def _entregas(tmp_path):
+    lines = (tmp_path / "metadata.jsonl").read_text(encoding="utf-8").splitlines()
+    return {e["id"]: e.get("delivery") for e in map(json.loads, lines)}
+
+
+def test_list_history_expoe_estado_da_entrega(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {"id": "1", "transcription": "antiga", "source": "free", "timestamp": 1.0},
+            {
+                "id": "2",
+                "transcription": "cru",
+                "final_text": "Final.",
+                "source": "free",
+                "timestamp": 2.0,
+                "delivery": {"state": "failed", "attempts": 1, "at": 2.0},
+            },
+            {"id": "3", "transcription": "x", "source": "free", "timestamp": 3.0, "delivery": "?"},
+        ],
+    )
+    entrega = {h["id"]: h["entrega"] for h in api.list_history()}
+    assert entrega == {"1": None, "2": "failed", "3": None}  # malformado não quebra
+
+
+def test_retry_paste_cola_o_final_e_conta_a_tentativa(api, tmp_path, monkeypatch):
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "2",
+                "transcription": "cru",
+                "final_text": "Texto final.",
+                "source": "free",
+                "timestamp": 2.0,
+                "delivery": {"state": "failed", "attempts": 1, "at": 2.0, "error": "x"},
+            }
+        ],
+    )
+    colados = []
+    monkeypatch.setattr(
+        api, "reuse", lambda text: colados.append(text) or {"ok": True, "mode": "pasted"}
+    )
+
+    res = api.retry_paste("2")
+    assert res["ok"] is True and res["entrega"] == "sent"
+    assert colados == ["Texto final."]  # o resultado entregue, não o cru
+    delivery = _entregas(tmp_path)["2"]
+    assert delivery["state"] == "sent" and delivery["attempts"] == 2
+    assert "error" not in delivery
+
+
+def test_retry_paste_que_falha_de_novo_fica_failed(api, tmp_path, monkeypatch):
+    _seed(tmp_path, [{"id": "1", "transcription": "antiga", "source": "free", "timestamp": 1.0}])
+    monkeypatch.setattr(
+        api, "reuse", lambda text: {"ok": True, "mode": "copied", "error": "sem foco"}
+    )
+    res = api.retry_paste("1")  # entrada antiga: usa o texto exibido
+    assert res["mode"] == "copied" and res["entrega"] == "failed"
+    assert _entregas(tmp_path)["1"] == {
+        "state": "failed",
+        "attempts": 1,
+        "at": _entregas(tmp_path)["1"]["at"],
+        "error": "sem foco",
+    }
+
+
+def test_retry_paste_entrada_inexistente(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "reuse", lambda text: pytest.fail("não cola nada"))
+    assert api.retry_paste("999")["ok"] is False
+
+
+def test_latency_stats_inclui_o_salvamento(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "transcription": "x",
+                "source": "free",
+                "timestamp": 1.0,
+                "latency": {"total": 2.0, "persist": 0.02},
+            }
+        ],
+    )
+    assert api.latency_stats()["persist"] == {"p50": 0.02, "p95": 0.02}

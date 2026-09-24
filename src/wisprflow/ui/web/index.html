@@ -290,6 +290,22 @@
     padding-top: 2px;
     margin-right: 8px;
   }
+  /* Entrega (A2): ditado salvo que não foi colado, ou cuja colagem ficou incerta. */
+  .entry .delivery {
+    flex: 0 0 auto;
+    font-size: 11px;
+    line-height: 1.5;
+    padding: 0 7px;
+    border-radius: 999px;
+    margin-top: 1px;
+    white-space: nowrap;
+    background: #F7E9E9;
+    color: var(--danger);
+  }
+  .entry .delivery-unknown,
+  .entry .delivery-pending { background: #F4EFE2; color: #74560F; }
+  /* Sem hover, a ação de tentar de novo precisa estar à vista. */
+  .entry.is-undelivered .actions { opacity: 1; transform: none; }
   .entry .text {
     flex: 1 1 auto;
     color: var(--ink);
@@ -1172,7 +1188,8 @@ function mockEntries() {
     [now - 5 * d,        "Bom dia! Segue o resumo da call de ontem com o cliente — vou destacar os três pontos principais."],
     [now - 5 * d - 3*h,  "Ideia para o app: um atalho global que transcreve e já cola no campo onde o cursor está."],
   ];
-  return seed.map(([ts, texto], i) => ({ id: "mock-" + i, texto, ts, audio: true, source: "free", editado: false }));
+  // Um exemplo de ditado que não foi colado (A2), para a maquete mostrar o estado.
+  return seed.map(([ts, texto], i) => ({ id: "mock-" + i, texto, ts, audio: true, source: "free", editado: false, entrega: i === 1 ? "failed" : null }));
 }
 
 // Lista de trabalho. Vem de Api.list_history() (real) ou de mockEntries() (mock).
@@ -1351,16 +1368,28 @@ async function loadLatencyStats() {
   el.hidden = false;
 }
 
+// Estado da colagem (A2). "sent" e entradas antigas não ganham selo.
+const ENTREGA = {
+  failed:  { label: "Não colado",      title: "O texto foi salvo, mas a colagem falhou." },
+  unknown: { label: "Colagem incerta", title: "O app fechou durante a colagem. Confira se o texto chegou." },
+  pending: { label: "Colando…",        title: "Colagem em andamento." },
+};
+
 function entryHTML(t) {
+  const ent = ENTREGA[t.entrega];
+  const retry = t.entrega === "failed" || t.entrega === "unknown";
   return `
-        <div class="entry" data-id="${escapeHTML(String(t.id))}">
+        <div class="entry${retry ? " is-undelivered" : ""}" data-id="${escapeHTML(String(t.id))}">
           <span class="time">${escapeHTML(timeLabel(t.ts))}</span>
           ${t.lat_total != null ? `<span class="lat" title="Tempo soltar→colar">${escapeHTML(fmtS(t.lat_total))}</span>` : ""}
+          ${ent ? `<span class="delivery delivery-${escapeHTML(t.entrega)}" title="${escapeHTML(ent.title)}">${escapeHTML(ent.label)}</span>` : ""}
           <div class="text" data-role="text">${escapeHTML(t.texto || "")}</div>
           <div class="actions">
             ${t.audio ? `<button class="icon-btn" data-act="ouvir" title="Ouvir" aria-label="Ouvir áudio">${ICON.ouvir}</button>` : ""}
             <button class="icon-btn" data-act="copiar"  title="Copiar"  aria-label="Copiar texto">${ICON.copiar}</button>
-            <button class="icon-btn" data-act="reusar"  title="Reusar"  aria-label="Reusar (colar no cursor)">${ICON.reusar}</button>
+            ${retry
+              ? `<button class="icon-btn" data-act="recolar" title="Tentar colar novamente" aria-label="Tentar colar novamente">${ICON.reusar}</button>`
+              : `<button class="icon-btn" data-act="reusar"  title="Reusar"  aria-label="Reusar (colar no cursor)">${ICON.reusar}</button>`}
             <button class="icon-btn" data-act="editar"  title="Editar"  aria-label="Editar texto">${ICON.editar}</button>
             <button class="icon-btn danger" data-act="excluir" title="Excluir" aria-label="Excluir transcrição">${ICON.excluir}</button>
           </div>
@@ -1552,6 +1581,20 @@ listEl.addEventListener("click", async e => {
     if (state.live && API) {
       const r = await API.reuse(item.texto);
       toast(r && r.mode === "pasted"
+        ? "Colado no app anterior"
+        : "Não consegui colar — texto copiado, cole com Ctrl+V");
+    } else {
+      const ok = await copy(item.texto);
+      toast(ok ? "Copiado — cole com Ctrl+V no destino" : "Não foi possível copiar");
+    }
+  } else if (act === "recolar") {
+    // Só por clique: o app nunca recola sozinho (a 1ª tentativa pode ter chegado).
+    if (state.live && API && API.retry_paste) {
+      const r = await API.retry_paste(item.id);
+      if (!r || !r.ok) { toast((r && r.error) || "Não foi possível tentar de novo"); return; }
+      item.entrega = r.entrega;
+      render();
+      toast(r.mode === "pasted"
         ? "Colado no app anterior"
         : "Não consegui colar — texto copiado, cole com Ctrl+V");
     } else {

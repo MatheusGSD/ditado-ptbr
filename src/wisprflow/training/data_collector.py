@@ -32,6 +32,11 @@ class DataCollector:
         polished: str | None = None,  # saída do polimento por LLM (flywheel)
         latency: dict | None = None,  # medição por estágio do ditado (ver app._process_audio)
         sample_rate: int = config.SAMPLE_RATE,
+        *,
+        final_text: str | None = None,  # o que foi para a colagem (A2), sem o espaço de emenda
+        paste_payload: str | None = None,  # texto exato colado, quando difere do final
+        delivery: dict | None = None,  # estado da colagem (storage.delivery_record)
+        timeout: float | None = None,  # espera máxima pelo lock do histórico
     ) -> str:
         """Salva par (áudio, texto) e retorna o ID do registro."""
         entry_id = storage.new_entry_id()
@@ -54,9 +59,21 @@ class DataCollector:
         # Telemetria do ditado — leitores do JSONL usam .get(), campo opcional é seguro.
         if latency is not None:
             meta["latency"] = dict(latency)
+        # Resultado entregue (A2): recuperável se a colagem falhar. Não é rótulo de treino —
+        # final_text inclui dicionário/snippet/comandos; o treino segue em selection.py.
+        if final_text is not None:
+            meta["final_text"] = final_text
+        if paste_payload is not None and paste_payload != final_text:
+            meta["paste_payload"] = paste_payload
+        if delivery is not None:
+            meta["delivery"] = dict(delivery)
 
-        self.store.append(meta, audio=audio, sample_rate=sample_rate)
+        self.store.append(meta, audio=audio, sample_rate=sample_rate, timeout=timeout)
         return entry_id
+
+    def update(self, entry_id: str, fields: dict) -> dict:
+        """Mescla ``fields`` num ditado já salvo (ex.: o resultado da colagem)."""
+        return self.store.update(entry_id, fields)
 
     def load_all(self) -> list:
         return self.store.snapshot().entries

@@ -57,3 +57,22 @@ def test_latency_ausente_quando_none(tmp_path):
     dc = DataCollector(dataset_dir=tmp_path)
     dc.save(np.zeros(1600, dtype=np.float32), "x", source="free")
     assert "latency" not in dc.load_all()[0]
+
+
+def test_entrega_grava_final_e_so_o_payload_diferente(tmp_path):
+    dc = DataCollector(dataset_dir=tmp_path)
+    audio = np.zeros(1600, dtype=np.float32)
+    pendente = {"state": "pending", "attempts": 1, "at": 1.0}
+    a = dc.save(audio, "cru", polished="Polido.", final_text="Polido.", paste_payload="Polido.")
+    b = dc.save(audio, "cru", final_text="Segundo.", paste_payload=" Segundo.", delivery=pendente)
+
+    ea, eb = dc.load_all()
+    assert ea["final_text"] == "Polido." and "paste_payload" not in ea  # igual ao final
+    assert "delivery" not in ea
+    assert eb["paste_payload"] == " Segundo."  # espaço de emenda do mãos-livres
+    assert eb["delivery"] == pendente
+    assert "ground_truth" not in eb  # resultado entregue não vira rótulo de treino
+
+    dc.update(b, {"delivery": {"state": "sent", "attempts": 1, "at": 2.0}})
+    assert dc.load_all()[1]["delivery"]["state"] == "sent"
+    assert [e["id"] for e in dc.load_all()] == [a, b]  # atualizou, não duplicou

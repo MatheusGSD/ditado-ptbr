@@ -163,7 +163,7 @@ dictation. Both read fresh per dictation (window edits apply live); UI = Snippet
 | Main | `pystray` message loop (blocks) |
 | pynput Listener | Fires `_start_recording` / `_stop_recording` (no-op during hands-free) |
 | sounddevice | Runs during PTT recording or hands-free session; PTT appends frames, hands-free feeds a chunk queue (blocksize=512, accumulate=False) |
-| `TranscriptionWorker` (daemon) | Drains `queue.Queue` of `(audio, t_release, handsfree)` → transcribe → polish → dictionary → paste → save (with per-stage `latency` telemetry). Hands-free items get smart spacing on paste (`vad.paste_separator`): consecutive segments would otherwise glue ("esperava.O deploy"); only the pasted text gets the prefix, the saved raw/polished pair stays clean |
+| `TranscriptionWorker` (daemon) | Drains `queue.Queue` of `(audio, t_release, handsfree)` → transcribe → polish → dictionary → **save (`delivery` pending) → paste → update the same entry (`sent`/`failed`)** (with per-stage `latency` telemetry; `persist` = the pre-paste save, included in `total`). A paste exception never loses the dictation nor kills the worker; nothing is re-pasted without a user click. Hands-free items get smart spacing on paste (`vad.paste_separator`): consecutive segments would otherwise glue ("esperava.O deploy"); only the pasted text gets the prefix (`paste_payload`), the saved raw/polished pair stays clean |
 | `PartialsLoop` (daemon, per PTT recording or hands-free session) | Live preview: transcribes the ≤28 s buffer tail every ~1.5 s under `_model_lock` (skip-if-busy); display-only. Frame source is a callable: `Recorder.snapshot` (PTT) or `SegmentAssembler.snapshot` (hands-free = in-progress speech only) |
 | `VadLoop` (daemon, per hands-free session) | 512-sample chunks → Silero prob → `SegmentAssembler` → speech segments into the same work queue |
 | `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles hands-free (Tk-thread callbacks only spawn/flag) |
@@ -192,6 +192,13 @@ and writes; each operation re-reads inside the lock. Rewrites: unique temp + fsy
 verbatim. WAV + line are written under the same lock (`delete_all` never races a save). New IDs
 are `<ms>-<8 hex>` (legacy numeric IDs remain valid; IDs are always compared as strings).
 `training_entries()` excludes the eval corpus (`DATA_DIR/eval/corpus_v*.jsonl`, docs/AVALIACAO.md).
+**Delivery (A2):** new dictations store `final_text` (what was pasted, after polish/dictionary/
+snippet/commands; never a training label) and `delivery` = `{state, attempts, at, error?}` with
+`storage.DELIVERY_*` states. The tray saves `pending` with a 1 s lock deadline
+(`PENDING_SAVE_TIMEOUT_S`; on failure it pastes anyway and saves after), and at startup
+`mark_interrupted()` turns leftover `pending` into `unknown`. The window shows failed/unknown
+entries with "Tentar colar novamente" (`Api.retry_paste`, explicit click only); the tray has
+"Copiar último ditado" (in-memory last result, works even if the save failed).
 
 ## Packaging
 

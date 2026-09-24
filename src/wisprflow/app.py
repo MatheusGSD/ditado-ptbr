@@ -14,7 +14,8 @@ Modelo de threads:
   - Main: loop de mensagens da bandeja (pystray) — bloqueia.
   - Listener do pynput: dispara início/fim da gravação.
   - Stream do sounddevice: roda durante a gravação (PTT) ou a sessão mãos-livres.
-  - TranscriptionWorker (daemon): consome a fila → transcreve → cola.
+  - TranscriptionWorker (daemon): consome a fila → transcreve → salva → cola → registra
+    a entrega (o ditado fica no Histórico mesmo se a colagem falhar).
   - PartialsLoop (daemon, por gravação PTT): prévia ao vivo — transcreve a cauda do
     buffer a cada ~1,5 s e mostra no orb/overlay (display-only; ver wisprflow.partials).
   - VadLoop (daemon, por sessão mãos-livres): chunks de 512 → Silero VAD →
@@ -35,7 +36,17 @@ import numpy as np
 import pystray
 import sounddevice as sd
 
-from . import __version__, commands, config, dictionary, partials, settings, snippets, vad
+from . import (
+    __version__,
+    commands,
+    config,
+    dictionary,
+    partials,
+    settings,
+    snippets,
+    storage,
+    vad,
+)
 from .icon import TILE_IDLE, TILE_RECORDING, mic_image
 from .load_progress import LoadProgress
 from .model import is_model_cached, load_model, transcribe, warmup
@@ -44,6 +55,7 @@ from .platform import (
     IndicatorAdapter,
     OrbWidget,
     RecordingIndicator,
+    copy_text,
     open_terminal,
     paste_text,
     send_undo,
@@ -60,6 +72,10 @@ from .ui import launch_window
 
 ICON_IDLE = mic_image(64, tile=TILE_IDLE)  # microfone azul = aguardando
 ICON_RECORDING = mic_image(64, tile=TILE_RECORDING)  # microfone vermelho = gravando
+
+# Espera máxima pelo lock do histórico no salvamento ANTES da colagem. A janela segura o
+# lock por milissegundos; se passar disso, cola assim mesmo e salva depois.
+PENDING_SAVE_TIMEOUT_S = 1.0
 
 # ---------------------------------------------------------------------------
 # Recorder
@@ -169,6 +185,9 @@ class WisprApp:
         # Fim da última colagem da sessão mãos-livres (smart spacing entre
         # segmentos). Só o worker lê/escreve; resetado a cada sessão nova.
         self._handsfree_tail: str | None = None
+        # Resultado do último ditado, em memória: "Copiar último ditado" na bandeja
+        # (acesso ao texto mesmo quando nem a colagem nem o histórico funcionaram).
+        self._last_result: str | None = None
         # Preferências do usuário (atalho/dispositivo) — fonte de verdade
         # compartilhada com a janela de Configurações.
         self._settings = settings.load_settings()
@@ -216,6 +235,7 @@ class WisprApp:
             )
         try:
             self._load_model()
+            self._mark_interrupted()  # antes do worker: nenhum ditado deste processo em voo
             self._start_worker()
             self._register_hotkey()
             self._start_settings_watch()
@@ -276,6 +296,19 @@ class WisprApp:
             f"Modelo pronto ({self._device}: {name}). Segure [{self._hotkey_name}] para falar.",
             flush=True,
         )
+
+    def _mark_interrupted(self) -> None:
+        """Ditados que ficaram "colando" quando o app morreu passam a "colagem incerta".
+
+        Nunca cola de novo sozinho: a primeira tentativa pode ter chegado ao app.
+        """
+        try:
+            n = self._collector.store.mark_interrupted()
+        except Exception as exc:  # nunca impede a partida
+            print(f"[historico] não revisou colagens interrompidas: {exc}", flush=True)
+            return
+        if n:
+            print(f"[historico] {n} ditado(s) com colagem interrompida: incerta", flush=True)
 
     # --- Thread de transcrição ---
 
@@ -338,9 +371,15 @@ class WisprApp:
            colar) → cola. Dicionário e snippets são lidos FRESCOS a cada item
            (edição na janela vale ao vivo).
 
+        Entrega (A2), para 2 e 3: salva o ditado com ``delivery`` ``pending`` → cola →
+        atualiza a MESMA entrada para ``sent`` ou ``failed``. Falha na colagem não perde
+        o resultado nem derruba o worker; nada é colado de novo sem ação do usuário.
+
         ``t_release`` é o ``perf_counter()`` de quando o usuário soltou a tecla; com ele
         cada estágio é cronometrado e o campo ``latency`` (segundos) vai junto no
         ``metadata.jsonl`` — telemetria P50/P95 do ditado (ver docs/TEMPO_REAL.md, F0).
+        ``total`` segue sendo soltar→colar; o salvamento anterior à colagem entra nele e
+        também aparece à parte como ``persist``.
         """
         t0 = time.perf_counter()
         lat: dict = {}
@@ -397,14 +436,24 @@ class WisprApp:
                 final = commands.apply_inline(final)  # "novo parágrafo"/"nova linha" → \n
             except Exception as exc:
                 print(f"[comando] inline falhou ({exc}); colando sem aplicar", flush=True)
-        t_paste = time.perf_counter()
+        payload = final
         if handsfree:
             # Smart spacing: sem isto, segmentos consecutivos da sessão grudam na
             # colagem ("esperava.O deploy"). Só o texto COLADO ganha o prefixo — o
             # par cru/polished salvo fica intacto (flywheel limpo).
-            final = vad.paste_separator(self._handsfree_tail, final) + final
-            self._handsfree_tail = final
-        paste_text(final)
+            payload = vad.paste_separator(self._handsfree_tail, final) + final
+        # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
+        # — par para o flywheel de destilação. O replace do dicionário é determinístico e
+        # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
+        record = {"text": text, "polished": polished, "final": final, "payload": payload}
+        entry_id = self._save_pending(audio, record, lat)
+        t_paste = time.perf_counter()
+        error = None
+        try:
+            paste_text(payload)
+        except Exception as exc:  # clipboard preso por outro app, sem display...
+            error = f"{type(exc).__name__}: {exc}"
+            print(f"[colar] falhou: {error}", flush=True)
         done = time.perf_counter()
         lat["paste"] = done - t_paste
         lat["total"] = done - (t_release if t_release is not None else t0)
@@ -413,11 +462,92 @@ class WisprApp:
         except TypeError:
             pass
         lat = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in lat.items()}
-        self._set_title(f"ok: {final[:50]}")
-        # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
-        # — par para o flywheel de destilação. O replace do dicionário é determinístico e
-        # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
-        self._collector.save(audio, text, source="free", polished=polished, latency=lat)
+        self._last_result = final
+        if handsfree and error is None:
+            # Só um envio bem-sucedido vira referência de espaçamento: um segmento que
+            # não colou não pode grudar o espaço do próximo nele.
+            self._handsfree_tail = payload
+        state = storage.DELIVERY_FAILED if error else storage.DELIVERY_SENT
+        delivery = storage.delivery_record(state, attempts=1, error=error)
+        saved = self._finish_entry(entry_id, audio, record, lat, delivery)
+        self._report_delivery(final, sent=error is None, saved=saved)
+
+    def _save_pending(self, audio, record: dict, lat: dict) -> str | None:
+        """Salva o ditado com entrega ``pending`` ANTES de colar; ``None`` se falhar.
+
+        Prazo curto no lock (a janela o segura por milissegundos): se passar disso, a
+        colagem não espera e o salvamento é refeito depois dela (``_finish_entry``).
+        """
+        t = time.perf_counter()
+        try:
+            return self._collector.save(
+                audio,
+                record["text"],
+                source="free",
+                polished=record["polished"],
+                latency=dict(lat),  # parcial; a entrada recebe a completa depois da colagem
+                final_text=record["final"],
+                paste_payload=record["payload"],
+                delivery=storage.delivery_record(storage.DELIVERY_PENDING, attempts=1),
+                timeout=PENDING_SAVE_TIMEOUT_S,
+            )
+        except Exception as exc:  # disco, lock ocupado... o ditado segue para a colagem
+            print(
+                f"[historico] não salvou antes de colar ({exc}); nova tentativa depois", flush=True
+            )
+            return None
+        finally:
+            lat["persist"] = time.perf_counter() - t
+
+    def _finish_entry(
+        self, entry_id: str | None, audio, record: dict, lat: dict, delivery: dict
+    ) -> bool:
+        """Registra o resultado da colagem; devolve se o ditado está no histórico."""
+        if entry_id is not None:
+            try:
+                self._collector.update(entry_id, {"delivery": delivery, "latency": lat})
+            except Exception as exc:  # texto já salvo; fica "pending" → "unknown" na partida
+                print(f"[historico] não registrou a entrega ({exc})", flush=True)
+            return True
+        try:  # o salvamento antes da colagem falhou: nova tentativa, com a espera normal
+            self._collector.save(
+                audio,
+                record["text"],
+                source="free",
+                polished=record["polished"],
+                latency=lat,
+                final_text=record["final"],
+                paste_payload=record["payload"],
+                delivery=delivery,
+            )
+            return True
+        except Exception as exc:
+            print(f"[historico] ditado NÃO salvo: {exc}", flush=True)
+            return False
+
+    def _report_delivery(self, final: str, *, sent: bool, saved: bool) -> None:
+        """Avisa o resultado da entrega; "salvo" só aparece com a escrita confirmada."""
+        if sent:
+            self._set_title(f"ok: {final[:50]}")
+            if not saved:
+                self._notify("Texto colado, mas não foi possível salvá-lo no Histórico.")
+            return
+        if saved:
+            self._set_title("não colado — texto salvo no Histórico")
+            self._notify("Texto salvo. Não foi possível colar.")
+            return
+        # Nem colou nem salvou: a área de transferência é o último recurso (a bandeja
+        # também oferece "Copiar último ditado", que lê da memória).
+        copied = copy_text(final)
+        self._set_title("não colado nem salvo")
+        self._notify(
+            "Não foi possível colar nem salvar o texto. "
+            + (
+                "Ele está na área de transferência."
+                if copied
+                else "Use “Copiar último ditado” no menu da bandeja."
+            )
+        )
 
     def _maybe_polish(
         self, text: str, terms: list[str] | None = None, lat: dict | None = None
@@ -845,6 +975,12 @@ class WisprApp:
         items = [
             pystray.MenuItem("Histórico", self._open_history, default=True),
             pystray.MenuItem("Configurações", self._open_settings),
+            # Resultado do último ditado, da memória: funciona mesmo se o histórico falhou.
+            pystray.MenuItem(
+                "Copiar último ditado",
+                self._menu_copy_last,
+                enabled=lambda item: self._last_result is not None,
+            ),
             # Paridade com o clique no orb (e única via quando não há Tk/display).
             pystray.MenuItem(
                 "Modo mãos-livres",
@@ -871,6 +1007,12 @@ class WisprApp:
             title="Wisprflow Local — iniciando...",
             menu=menu,
         )
+
+    def _menu_copy_last(self, icon, item) -> None:
+        text = self._last_result
+        if text is None:
+            return
+        self._notify("Último ditado copiado." if copy_text(text) else "Não foi possível copiar.")
 
     def _menu_toggle_handsfree(self, icon, item) -> None:
         threading.Thread(target=self._toggle_handsfree, daemon=True, name="HandsfreeToggle").start()

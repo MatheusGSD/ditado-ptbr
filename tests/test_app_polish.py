@@ -140,9 +140,10 @@ def test_process_audio_replace_ultimo_passo_e_vocabulario(monkeypatch):
     app._processor = app._model = app._device = None
     app._model_lock = threading.Lock()
     app._collector = types.SimpleNamespace(
-        save=lambda audio, text, source=None, polished=None, latency=None: saved.update(
-            text=text, polished=polished
-        )
+        save=lambda audio, text, source=None, polished=None, latency=None, **kw: (
+            saved.update(text=text, polished=polished) or "id-1"
+        ),
+        update=lambda entry_id, fields: None,
     )
     app._process_audio(object())  # áudio dummy (transcribe está mockado)
 
@@ -185,15 +186,15 @@ def test_process_audio_captura_latency(monkeypatch):
     app._processor = app._model = app._device = None
     app._model_lock = threading.Lock()
     app._collector = types.SimpleNamespace(
-        save=lambda audio, text, source=None, polished=None, latency=None: saved.update(
-            latency=latency
-        )
+        save=lambda audio, text, **kw: "id-1",
+        update=lambda entry_id, fields: saved.update(fields),  # latência completa pós-colagem
     )
     app._process_audio(object(), t_release=-1.0)
 
     lat = saved["latency"]
-    # t0=0 → queue = 0-(-1) = 1; transcribe = 1-0 = 1; paste = 3-2 = 1; total = 3-(-1) = 4
-    assert lat == {"queue": 1.0, "transcribe": 1.0, "paste": 1.0, "total": 4.0}
+    # t0=0 → queue = 0-(-1) = 1; transcribe = 1-0 = 1; persist (salvar antes de colar) =
+    # 3-2 = 1; paste = 5-4 = 1; total = 5-(-1) = 6 — soltar→colar inclui o salvamento
+    assert lat == {"queue": 1.0, "transcribe": 1.0, "persist": 1.0, "paste": 1.0, "total": 6.0}
     assert "polish" not in lat  # polish desligado → estágio ausente
     assert "audio_s" not in lat  # object() não tem len → campo pulado
 
