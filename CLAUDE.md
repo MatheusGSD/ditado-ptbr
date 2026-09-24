@@ -199,6 +199,11 @@ snippet/commands; never a training label) and `delivery` = `{state, attempts, at
 `mark_interrupted()` turns leftover `pending` into `unknown`. The window shows failed/unknown
 entries with "Tentar colar novamente" (`Api.retry_paste`, explicit click only); the tray has
 "Copiar último ditado" (in-memory last result, works even if the save failed).
+**History display (A3):** `ui/api.py` shows ground_truth > final_text > polished > transcription
+(presence checks, no `strip`: a `"\n\n"` final is content) plus a "versões" panel (Original/
+Polido/Final/Correção, equal neighbors merged). Editing always starts from the original
+transcription (or the previous correction), never the polished text — `ground_truth` is the
+ASR training label and the source of dictionary suggestions.
 
 ## Packaging
 

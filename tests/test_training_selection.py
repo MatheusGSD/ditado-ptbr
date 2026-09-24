@@ -61,3 +61,17 @@ def test_analyze_errors_inclui_correcoes_de_ditado_livre(tmp_path):
     assert res["entries_analyzed"] == 2  # read_aloud + free corrigido (não a sem-correção)
     assert "reunião" in res["summary"]
     assert res["words"]["reunião"]["error_rate"] == 1.0
+
+
+def test_resultado_entregue_nunca_vira_rotulo():
+    # A2/A3: final_text, paste_payload e polished são o que foi colado, não correção humana.
+    e = {
+        "source": "free",
+        "transcription": "cru do modelo",
+        "polished": "Polido.",
+        "final_text": "Polido, com dicionário.",
+        "paste_payload": " Polido, com dicionário.",
+        "delivery": {"state": "sent", "attempts": 1, "at": 1.0},
+    }
+    assert training_text(e) is None
+    assert training_text(e, hard_only=False) == "cru do modelo"

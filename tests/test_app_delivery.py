@@ -174,6 +174,37 @@ def test_snippet_tambem_passa_pela_entrega(pipe, monkeypatch):
     assert app._collector.saves[0]["text"] == "Minha assinatura."  # cru preservado
 
 
+def test_paragrafo_sozinho_salva_a_quebra_como_final(pipe):
+    app = pipe.make(["Parágrafo."])
+    app._process_audio(object())
+
+    saved = app._collector.saves[0]
+    assert saved["final_text"] == "\n\n"  # o que foi colado
+    assert saved["text"] == "Parágrafo."  # o cru segue sendo o do Whisper
+
+
+def test_final_reflete_polish_dicionario_e_comandos_inline(pipe, monkeypatch):
+    from wisprflow import app as appmod
+
+    app = pipe.make(["fiz git rab novo parágrafo amanhã tem mais"])
+    monkeypatch.setattr(
+        appmod.dictionary, "load", lambda: [{"from": "git rab", "to": "git rebase"}]
+    )
+    monkeypatch.setattr(
+        WisprApp,
+        "_maybe_polish",
+        lambda self, text, terms=None, lat=None: (
+            ("Fiz git rab novo parágrafo amanhã tem mais.",) * 2
+        ),
+    )
+    app._process_audio(object())
+
+    saved = app._collector.saves[0]
+    assert saved["text"] == "fiz git rab novo parágrafo amanhã tem mais"  # cru intacto
+    assert saved["polished"] == "Fiz git rab novo parágrafo amanhã tem mais."  # só o LLM
+    assert saved["final_text"] == "Fiz git rebase\n\namanhã tem mais."  # dicionário + inline
+
+
 def test_partida_marca_colagens_interrompidas(pipe):
     app = pipe.make([])
     chamadas = []

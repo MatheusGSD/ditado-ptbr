@@ -265,6 +265,7 @@
 
   .entry {
     display: flex;
+    flex-wrap: wrap;  /* o painel de versões (A3) desce para a linha de baixo */
     align-items: flex-start;
     gap: 14px;
     padding: 13px 14px;
@@ -307,12 +308,30 @@
   /* Sem hover, a ação de tentar de novo precisa estar à vista. */
   .entry.is-undelivered .actions { opacity: 1; transform: none; }
   .entry .text {
-    flex: 1 1 auto;
+    flex: 1 1 0;  /* base 0: com flex-wrap, texto longo encolhe em vez de pular de linha */
     color: var(--ink);
     font-size: 13.5px;
     min-width: 0;
     word-wrap: break-word;
+    white-space: pre-wrap;  /* "novo parágrafo" vira quebra de verdade no texto final */
   }
+  /* Texto que é só quebra de linha (comando "Parágrafo." dito sozinho). */
+  .entry .is-symbolic { color: var(--muted); font-style: italic; }
+
+  /* Versões do texto (A3): original, polido, final e correção, quando existem. */
+  .entry .versions {
+    flex: 0 1 100%;  /* linha própria; encolhe o que a margem ocupa (senão o cartão corta) */
+    min-width: 0;
+    margin-left: 60px;  /* alinhado ao texto: 46px da hora + 14px de espaço */
+    padding: 2px 0 2px 12px;
+    border-left: 2px solid var(--border-strong);
+    font-size: 12.5px;
+  }
+  .versions .ver { display: flex; gap: 10px; align-items: center; padding: 2px 0; }
+  .versions .ver-label { flex: 0 0 150px; color: var(--muted); }
+  .versions .ver.is-shown .ver-label { color: var(--accent); }
+  .versions .ver-text { flex: 1 1 0; min-width: 0; white-space: pre-wrap; word-wrap: break-word; }
+  .versions .ver-note { margin: 4px 0 2px; color: var(--faint-text); font-size: 12px; }
   .entry .text[contenteditable="true"] {
     outline: 2px solid var(--accent);
     outline-offset: 3px;
@@ -1188,12 +1207,22 @@ function mockEntries() {
     [now - 5 * d,        "Bom dia! Segue o resumo da call de ontem com o cliente — vou destacar os três pontos principais."],
     [now - 5 * d - 3*h,  "Ideia para o app: um atalho global que transcreve e já cola no campo onde o cursor está."],
   ];
-  // Um exemplo de ditado que não foi colado (A2), para a maquete mostrar o estado.
-  return seed.map(([ts, texto], i) => ({ id: "mock-" + i, texto, ts, audio: true, source: "free", editado: false, entrega: i === 1 ? "failed" : null }));
+  // Exemplos para a maquete: um ditado que não foi colado (A2) e um com versões (A3).
+  const cru = "oi tudo bem é consegui terminar a parte do relatório que faltava né depois te mando por email";
+  return seed.map(([ts, texto], i) => ({
+    id: "mock-" + i, texto, ts, audio: true, source: "free", editado: false,
+    entrega: i === 1 ? "failed" : null, versao: "Final", final_registrado: true,
+    editavel: i === 0 ? cru : texto,
+    versoes: i === 0
+      ? [{ rotulo: "Original", texto: cru }, { rotulo: "Polido · Final", texto }]
+      : [{ rotulo: "Original · Final", texto }],
+  }));
 }
 
 // Lista de trabalho. Vem de Api.list_history() (real) ou de mockEntries() (mock).
 let transcricoes = [];
+// Entradas com o painel de versões aberto (sobrevive às recargas ao vivo).
+const expanded = new Set();
 
 /* ---------- Formatação de data/hora e de atalho ---------- */
 function timeLabel(ts) {
@@ -1258,6 +1287,7 @@ const ICON = {
   copiar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
   reusar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20"></polyline><path d="M20 4v7a4 4 0 0 1-4 4H4"></path></svg>',
   editar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>',
+  versoes:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>',
   excluir:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>',
 };
 
@@ -1375,24 +1405,70 @@ const ENTREGA = {
   pending: { label: "Colando…",        title: "Colagem em andamento." },
 };
 
+// Texto só de quebras (comando "Parágrafo." dito sozinho) vira um rótulo legível;
+// copiar/reusar seguem usando as quebras de verdade.
+function symbolicLabel(text) {
+  if (text.includes("\n\n")) return "¶ Novo parágrafo";
+  if (text.includes("\n")) return "↵ Nova linha";
+  return "(espaço)";
+}
+
+function isSymbolic(text) {
+  return !!text && !text.trim();
+}
+
+// Pinta o texto exibido de uma entrada (usado também ao sair da edição).
+function paintText(textEl, item) {
+  const text = item.texto || "";
+  textEl.classList.toggle("is-symbolic", isSymbolic(text));
+  textEl.textContent = isSymbolic(text) ? symbolicLabel(text) : text;
+}
+
+// Painel de versões (A3): só as que existem; a exibida fica destacada.
+function versionsHTML(t) {
+  const vs = t.versoes || [];
+  const ent = ENTREGA[t.entrega];
+  const shownIdx = vs.map(v => v.texto).lastIndexOf(t.texto);
+  const rows = vs.map((v, i) => {
+    let label = v.rotulo;
+    if (ent && label.includes("Final")) label += ` (${ent.label.toLowerCase()})`;
+    const sym = isSymbolic(v.texto);
+    return `
+            <div class="ver${i === shownIdx ? " is-shown" : ""}">
+              <span class="ver-label">${escapeHTML(label)}${i === shownIdx ? " · exibido" : ""}</span>
+              <span class="ver-text${sym ? " is-symbolic" : ""}">${escapeHTML(sym ? symbolicLabel(v.texto) : v.texto)}</span>
+              <button class="icon-btn" data-act="copiar-versao" data-idx="${i}" title="Copiar esta versão" aria-label="Copiar a versão ${escapeHTML(v.rotulo)}">${ICON.copiar}</button>
+            </div>`;
+  }).join("");
+  const note = t.final_registrado ? "" :
+    `<p class="ver-note">Entrada antiga: o texto exato que foi colado não ficou registrado.</p>`;
+  return `<div class="versions" data-role="versions"${expanded.has(String(t.id)) ? "" : " hidden"}>${rows}${note}</div>`;
+}
+
 function entryHTML(t) {
   const ent = ENTREGA[t.entrega];
   const retry = t.entrega === "failed" || t.entrega === "unknown";
+  const text = t.texto || "";
+  const sym = isSymbolic(text);
+  const multi = (t.versoes || []).length > 1;
+  const open = expanded.has(String(t.id));
   return `
         <div class="entry${retry ? " is-undelivered" : ""}" data-id="${escapeHTML(String(t.id))}">
           <span class="time">${escapeHTML(timeLabel(t.ts))}</span>
           ${t.lat_total != null ? `<span class="lat" title="Tempo soltar→colar">${escapeHTML(fmtS(t.lat_total))}</span>` : ""}
           ${ent ? `<span class="delivery delivery-${escapeHTML(t.entrega)}" title="${escapeHTML(ent.title)}">${escapeHTML(ent.label)}</span>` : ""}
-          <div class="text" data-role="text">${escapeHTML(t.texto || "")}</div>
+          <div class="text${sym ? " is-symbolic" : ""}" data-role="text" title="${escapeHTML(t.versao || "")}">${escapeHTML(sym ? symbolicLabel(text) : text)}</div>
           <div class="actions">
             ${t.audio ? `<button class="icon-btn" data-act="ouvir" title="Ouvir" aria-label="Ouvir áudio">${ICON.ouvir}</button>` : ""}
             <button class="icon-btn" data-act="copiar"  title="Copiar"  aria-label="Copiar texto">${ICON.copiar}</button>
             ${retry
               ? `<button class="icon-btn" data-act="recolar" title="Tentar colar novamente" aria-label="Tentar colar novamente">${ICON.reusar}</button>`
               : `<button class="icon-btn" data-act="reusar"  title="Reusar"  aria-label="Reusar (colar no cursor)">${ICON.reusar}</button>`}
-            <button class="icon-btn" data-act="editar"  title="Editar"  aria-label="Editar texto">${ICON.editar}</button>
+            ${multi ? `<button class="icon-btn" data-act="versoes" title="Versões do texto" aria-label="Versões do texto" aria-expanded="${open}">${ICON.versoes}</button>` : ""}
+            <button class="icon-btn" data-act="editar"  title="Corrigir a transcrição"  aria-label="Corrigir a transcrição">${ICON.editar}</button>
             <button class="icon-btn danger" data-act="excluir" title="Excluir" aria-label="Excluir transcrição">${ICON.excluir}</button>
           </div>
+          ${multi ? versionsHTML(t) : ""}
         </div>`;
 }
 
@@ -1463,8 +1539,16 @@ function render() {
 }
 
 // Inicia a edição inline de uma entrada (corrige a transcrição → flywheel).
+// A base é a transcrição original (ou a correção anterior), não o texto polido: a
+// correção vira rótulo de treino e precisa continuar fiel ao que foi dito no áudio.
 function startEdit(entry, item) {
   const textEl = entry.querySelector('[data-role="text"]');
+  const base = item.editavel != null ? item.editavel : (item.texto || "");
+  textEl.classList.remove("is-symbolic");
+  textEl.textContent = base;
+  if (base !== item.texto) {
+    toast("Corrigindo a transcrição original, que é o que treina o modelo. Enter salva, Esc cancela.");
+  }
   textEl.setAttribute("contenteditable", "true");
   textEl.setAttribute("role", "textbox");
   textEl.setAttribute("aria-multiline", "true");
@@ -1483,19 +1567,21 @@ function startEdit(entry, item) {
   };
   const onBlur = async () => {
     teardown();
-    if (cancelado) { textEl.textContent = item.texto; return; }
+    if (cancelado) { paintText(textEl, item); return; }
     const novo = textEl.textContent.trim();
-    if (!novo || novo === item.texto) { textEl.textContent = item.texto; return; }
+    if (!novo || novo === base) { paintText(textEl, item); return; }
     if (state.live && API) {
       const res = await API.update_entry(item.id, novo);
       if (!res || !res.ok) {
-        textEl.textContent = item.texto;
+        paintText(textEl, item);
         toast(res && res.error ? res.error : "Falha ao salvar");
         return;
       }
     }
-    item.texto = novo; item.editado = true; textEl.textContent = novo;
-    toast("Transcrição atualizada");
+    // A correção passa a ser a versão exibida; o painel se atualiza na recarga ao vivo.
+    item.texto = novo; item.editavel = novo; item.editado = true; item.versao = "Correção";
+    paintText(textEl, item);
+    toast("Transcrição corrigida");
   };
   const onKey = (ev) => {
     if (ev.key === "Enter") { ev.preventDefault(); textEl.blur(); }
@@ -1601,6 +1687,18 @@ listEl.addEventListener("click", async e => {
       const ok = await copy(item.texto);
       toast(ok ? "Copiado — cole com Ctrl+V no destino" : "Não foi possível copiar");
     }
+  } else if (act === "versoes") {
+    const panel = entry.querySelector('[data-role="versions"]');
+    if (!panel) return;
+    const open = panel.hidden;
+    panel.hidden = !open;
+    actBtn.setAttribute("aria-expanded", String(open));
+    if (open) expanded.add(String(id)); else expanded.delete(String(id));
+  } else if (act === "copiar-versao") {
+    const v = (item.versoes || [])[Number(actBtn.dataset.idx)];
+    if (!v) return;
+    const ok = await copy(v.texto);
+    toast(ok ? `Copiado: ${v.rotulo}` : "Não foi possível copiar");
   } else if (act === "editar") {
     startEdit(entry, item);
   } else if (act === "excluir") {

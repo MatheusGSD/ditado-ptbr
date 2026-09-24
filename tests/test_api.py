@@ -649,6 +649,113 @@ def test_retry_paste_entrada_inexistente(api, tmp_path, monkeypatch):
     assert api.retry_paste("999")["ok"] is False
 
 
+def test_retry_paste_nao_cria_correcao(api, tmp_path, monkeypatch):
+    _seed(
+        tmp_path,
+        [{"id": "1", "transcription": "cru", "final_text": "Final.", "timestamp": 1.0}],
+    )
+    monkeypatch.setattr(api, "reuse", lambda text: {"ok": True, "mode": "pasted"})
+    api.list_history()
+    api.retry_paste("1")
+    saved = json.loads((tmp_path / "metadata.jsonl").read_text(encoding="utf-8").strip())
+    assert "ground_truth" not in saved  # exibir/recuperar nunca vira rótulo de treino
+
+
+# --- histórico fiel ao resultado (A3) ---
+
+
+def _hist(api):
+    return {h["id"]: h for h in api.list_history()}
+
+
+def test_exibe_correcao_depois_final_depois_polido_depois_original(api, tmp_path):
+    base = {"source": "free", "timestamp": 1.0, "transcription": "cru"}
+    _seed(
+        tmp_path,
+        [
+            {**base, "id": "antiga"},
+            {**base, "id": "polida", "polished": "Polido."},
+            {**base, "id": "nova", "polished": "Polido.", "final_text": "Final."},
+            {**base, "id": "corrigida", "final_text": "Final.", "ground_truth": "Correção."},
+        ],
+    )
+    h = _hist(api)
+    assert [h[k]["texto"] for k in ("antiga", "polida", "nova", "corrigida")] == [
+        "cru",
+        "Polido.",
+        "Final.",
+        "Correção.",
+    ]
+    assert [h[k]["versao"] for k in ("antiga", "polida", "nova", "corrigida")] == [
+        "Original",
+        "Polido",
+        "Final",
+        "Correção",
+    ]
+    # só as novas registram o texto exato colado
+    assert [h[k]["final_registrado"] for k in ("antiga", "polida", "nova")] == [
+        False,
+        False,
+        True,
+    ]
+
+
+def test_final_so_de_quebra_de_linha_nao_cai_no_original(api, tmp_path):
+    _seed(
+        tmp_path,
+        [{"id": "1", "transcription": "Parágrafo.", "final_text": "\n\n", "timestamp": 1.0}],
+    )
+    assert api.list_history()[0]["texto"] == "\n\n"  # nada de strip genérico
+
+
+def test_versoes_na_ordem_do_pipeline_juntando_iguais(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "transcription": "é o deploy é sexta né",
+                "polished": "O deploy é sexta.",
+                "final_text": "O deploy é sexta.",
+                "timestamp": 1.0,
+            },
+            {"id": "2", "transcription": "igual", "final_text": "igual", "timestamp": 2.0},
+        ],
+    )
+    h = _hist(api)
+    assert h["1"]["versoes"] == [
+        {"rotulo": "Original", "texto": "é o deploy é sexta né"},
+        {"rotulo": "Polido · Final", "texto": "O deploy é sexta."},
+    ]
+    assert h["2"]["versoes"] == [{"rotulo": "Original · Final", "texto": "igual"}]
+
+
+def test_edicao_parte_da_transcricao_original_ou_da_correcao(api, tmp_path):
+    _seed(
+        tmp_path,
+        [
+            {"id": "1", "transcription": "cru", "final_text": "Final.", "timestamp": 1.0},
+            {
+                "id": "2",
+                "transcription": "cru",
+                "final_text": "Final.",
+                "ground_truth": "corrigido",
+                "timestamp": 2.0,
+            },
+        ],
+    )
+    h = _hist(api)
+    assert h["1"]["editavel"] == "cru"  # nunca o polido: a correção treina o ASR
+    assert h["2"]["editavel"] == "corrigido"
+
+
+def test_listar_nao_escreve_nada(api, tmp_path):
+    _seed(tmp_path, [{"id": "1", "transcription": "cru", "final_text": "F.", "timestamp": 1.0}])
+    antes = (tmp_path / "metadata.jsonl").read_bytes()
+    api.list_history()
+    assert (tmp_path / "metadata.jsonl").read_bytes() == antes
+
+
 def test_latency_stats_inclui_o_salvamento(api, tmp_path):
     _seed(
         tmp_path,

@@ -50,9 +50,58 @@ def _read_metadata() -> list[dict]:
     return _snapshot().entries
 
 
+# Versões do texto de um ditado, na ordem do pipeline (A3). A exibida por padrão é a mais
+# adiante que existir: correção humana > final (o que foi colado) > polido > original.
+_VERSIONS = (
+    ("transcription", "Original"),
+    ("polished", "Polido"),
+    ("final_text", "Final"),
+    ("ground_truth", "Correção"),
+)
+
+
+def _text_field(entry: dict, field: str) -> str | None:
+    """Texto do campo, ou ``None`` se ausente/vazio. Sem ``strip``: o "\\n\\n" de um
+    comando de parágrafo é conteúdo, não um campo vazio."""
+    value = entry.get(field)
+    return value if isinstance(value, str) and value != "" else None
+
+
+def _display_version(entry: dict) -> tuple[str, str]:
+    """(rótulo, texto) da versão exibida por padrão."""
+    for field, label in reversed(_VERSIONS):
+        value = _text_field(entry, field)
+        if value is not None:
+            return label, value
+    return "Original", ""
+
+
 def _display_text(entry: dict) -> str:
-    """Texto a exibir: a correção do usuário (ground_truth) tem prioridade."""
-    return entry.get("ground_truth") or entry.get("transcription") or ""
+    return _display_version(entry)[1]
+
+
+def _versions(entry: dict) -> list[dict]:
+    """Versões disponíveis, na ordem do pipeline. Valores iguais em sequência se juntam
+    ("Polido · Final" quando dicionário e comandos não mudaram nada)."""
+    out: list[dict] = []
+    for field, label in _VERSIONS:
+        value = _text_field(entry, field)
+        if value is None:
+            continue
+        if out and out[-1]["texto"] == value:
+            out[-1]["rotulo"] += " · " + label
+        else:
+            out.append({"rotulo": label, "texto": value})
+    return out
+
+
+def _editable_text(entry: dict) -> str:
+    """Base da correção: a correção anterior ou a transcrição original — nunca o polido.
+
+    A correção vira ``ground_truth``, rótulo de treino do ASR e das sugestões do
+    dicionário; partir do texto polido tiraria o rótulo do que foi dito no áudio.
+    """
+    return _text_field(entry, "ground_truth") or entry.get("transcription") or ""
 
 
 def _delivery(entry: dict) -> dict:
@@ -229,10 +278,16 @@ class Api:
             # frase de referência, não uma transcrição editável — não entram aqui.
             if e.get("source") == "read_aloud":
                 continue
+            label, text = _display_version(e)
             out.append(
                 {
                     "id": str(eid),
-                    "texto": _display_text(e),
+                    "texto": text,
+                    "versao": label,  # qual versão está exibida (A3)
+                    "versoes": _versions(e),
+                    "editavel": _editable_text(e),
+                    # Nas entradas antigas o texto exato colado não foi registrado.
+                    "final_registrado": _text_field(e, "final_text") is not None,
                     "ts": e.get("timestamp"),  # epoch (segundos)
                     "audio": bool(e.get("audio")),
                     "source": e.get("source", "free"),
