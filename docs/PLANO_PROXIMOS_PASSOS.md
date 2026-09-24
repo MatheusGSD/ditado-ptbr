@@ -827,8 +827,13 @@ sem que nada no projeto avisasse.
   de testes. Rodado localmente: 9 IDs, 0 problemas. O relatório agora só chama de "sua
   escolha" o que está gravado no `settings.json`. **Ainda não executado no GitHub**, por
   falta de push.
-- [ ] Na M2, decidir as sugestões da UI (`polish.SUGGESTED_MODELS`) com base no mesmo
+- [x] Na M2, decidir as sugestões da UI (`polish.SUGGESTED_MODELS`) com base no mesmo
   resultado; versão nova só vira padrão depois do bench correspondente.
+  *Evidência:* com a rodada 1, o `gemini-3.5-flash-lite` entrou nas sugestões como
+  alternativa testada: mais rápido e mais literal, mas limpa menos. O padrão segue o 3.1.
+  As demais sugestões ficam até serem medidas. O `gemini-3-flash-preview` não entrou na
+  rodada, e os sucessores da família (3.5–3.8 Flash) vêm com raciocínio ligado: na rodada,
+  o 3.8 passou do teto de 4 s em 30% das chamadas.
 
 ## 6. Protocolo e critérios para promover um modelo
 

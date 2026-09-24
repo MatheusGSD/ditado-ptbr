@@ -44,6 +44,9 @@ DEFAULT_LOCAL_TIMEOUT = 30.0
 # (https://openrouter.ai/models); local = nomes do Ollama (`ollama pull <nome>`).
 SUGGESTED_MODELS = [
     "google/gemini-3.1-flash-lite",  # default — vencedor do bench (rápido/barato/disciplinado)
+    # M2 rodada 1 (set/2026): empate pela regra — ~18% mais rápido e mais literal (maior
+    # fidelidade no juiz, nenhum caso marcado), mas deixa mais cacoetes em falas longas.
+    "google/gemini-3.5-flash-lite",
     "google/gemini-3-flash-preview",  # preserva melhor o registro coloquial
     "google/gemma-3-4b-it",
     "qwen/qwen3-8b",
