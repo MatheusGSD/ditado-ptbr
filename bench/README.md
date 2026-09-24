@@ -27,9 +27,11 @@ python bench/eval_polish.py --list        # só mostra o lineup
 ## `eval_polish_corpus.py` — polimento no corpus de avaliação (M2)
 
 Roda os casos do corpus (`bench/inputs/eval_corpus_v1_proposta.jsonl`; o texto cru vem do
-histórico) por cada modelo, com o prompt de produção e repetições intercaladas. Mede
-latência, a fração acima do teto de 4 s do app (onde o ditado cai no cru), custo e
-tokens de raciocínio. Qualidade: gold do `lineup.py` + juiz que compara os candidatos
+histórico) por cada modelo, com o prompt de produção e repetições intercaladas. Casos que
+o app intercepta antes do polimento (comandos, snippets) ficam de fora. Mede latência, a
+fração acima do teto de 4 s do app (onde o ditado cai no cru), custo, tokens de
+raciocínio, respostas vazias, estabilidade entre repetições e quantas saídas a guarda da
+produção descartaria. Qualidade: gold do `lineup.py` + juiz que compara os candidatos
 lado a lado e às cegas + checagens de fidelidade (negações, números, tamanho) que
 marcam casos para **revisão humana**. **Chamadas reais com textos reais de ditado.**
 
@@ -37,9 +39,11 @@ marcam casos para **revisão humana**. **Chamadas reais com textos reais de dita
 python bench/eval_polish_corpus.py --limit 2                    # piloto
 python bench/eval_polish_corpus.py --budget 1.5                 # para ao atingir o custo
 python bench/eval_polish_corpus.py --models a/b c/d --minimal-reasoning c/d
+python bench/eval_polish_corpus.py --models a/b --no-judge      # sem gold/juiz: barato
 ```
 
-- Saída: `bench/results/polish_corpus_<ts>.md` (resumo + casos marcados) e `.json`.
+- Saída: `bench/results/polish_corpus_<ts>.md` (resumo + casos marcados) e `.json`, com
+  cada repetição e a impressão digital do prompt (`prompt_id`) para comparar rodadas.
 - Gemini 3.x Flash recusa `reasoning.enabled=false` (400); `--minimal-reasoning` usa
   `effort: minimal`. O app ainda não envia esse parâmetro.
 

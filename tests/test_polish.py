@@ -269,3 +269,55 @@ def test_polish_envia_vocabulario_no_payload(monkeypatch):
     polish.polish("cru", api_key="KEY", terms=["GitHub"])
     body = json.loads(captured["req"].data)
     assert "GitHub" in body["messages"][0]["content"]  # termo entra no system prompt
+
+
+# --- guardas da saída (valem para todos os provedores) ---
+
+
+def test_few_shot_preserva_apaga_isso_no_fim_da_fala():
+    """No meio do ditado "apaga isso" é conteúdo (só a fala inteira vira desfazer)."""
+    msgs = polish.build_messages("qualquer texto")
+    pares = [(msgs[i]["content"], msgs[i + 1]["content"]) for i in range(1, len(msgs) - 1, 2)]
+    assert any("apaga isso" in cru and "Apaga isso" in limpo for cru, limpo in pares)
+
+
+def test_guard_aceita_edicao_normal():
+    assert polish.guard_output("ãã então tipo o deploy é sexta né", "O deploy é sexta.") == (
+        "O deploy é sexta."
+    )
+
+
+def test_guard_comando_de_voz_perdido_volta_ao_cru():
+    # visto no bench (3.1 Flash-Lite): o LLM executou o "apague isso" dito no fim da fala
+    raw = "Teste 1, 2, 3. Apague isso."
+    assert polish.guard_output(raw, "Teste 1, 2, 3.") == raw
+    raw = "segue o resumo novo parágrafo a reunião é sexta"
+    assert polish.guard_output(raw, "Segue o resumo. A reunião é sexta.") == raw
+    assert polish.guard_output(raw, "Segue o resumo novo parágrafo a reunião é sexta.") == (
+        "Segue o resumo novo parágrafo a reunião é sexta."
+    )
+    # converter a frase na quebra tem o mesmo efeito final (apply_inline) — não é perda
+    assert polish.guard_output(raw, "Segue o resumo.\n\nA reunião é sexta.") == (
+        "Segue o resumo.\n\nA reunião é sexta."
+    )
+
+
+def test_guard_saida_desproporcional_volta_ao_cru():
+    # visto no bench: "Novo parágrafo." sozinho virou uma resposta de assistente
+    resposta = "(O texto não foi fornecido para edição nesta interação; aguardo a próxima entrada.)"
+    assert polish.guard_output("Ok.", resposta) == "Ok."
+    assert polish.guard_output("Ok.", "Ok, combinado.") == "Ok, combinado."  # folga p/ curtos
+
+
+def test_guard_saida_vazia_volta_ao_cru():
+    assert polish.guard_output("oi cru", "") == "oi cru"
+
+
+def test_polish_aplica_a_guarda(monkeypatch):
+    monkeypatch.setattr(
+        polish.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: _Resp(_ok("Testando 1, 2, 3.")),
+    )
+    raw = "Testando 1, 2, 3, apague isso."
+    assert polish.polish(raw, api_key="KEY") == raw

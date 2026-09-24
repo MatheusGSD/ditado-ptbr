@@ -1,6 +1,11 @@
 """Testes dos comandos de voz (wisprflow.commands) — lógica pura, PT-BR."""
 
-from wisprflow.commands import apply_inline, match_full_command, normalize_utterance
+from wisprflow.commands import (
+    apply_inline,
+    lost_command,
+    match_full_command,
+    normalize_utterance,
+)
 
 # ---------------------------------------------------------- normalize_utterance
 
@@ -95,3 +100,30 @@ def test_inline_pontuacao_apos_o_comando_e_comida_a_anterior_nao():
 def test_inline_texto_sem_comando_fica_identico():
     text = "um ditado comum, sem comandos."
     assert apply_inline(text) == text
+
+
+# ---------------------------------------------------------- lost_command
+
+
+def test_apaga_isso_junto_com_texto_nao_pode_sumir():
+    # visto no bench: o 3.1 Flash-Lite executou o comando dito no fim da fala
+    assert lost_command("Teste 1, 2, 3. Apague isso.", "Teste 1, 2, 3.")
+    assert lost_command("Se aparecer o aviso, apague isso e reinicie.", "Reinicie.")
+    assert not lost_command("teste um dois apaga isso", "Teste um, dois. Apague isso.")
+
+
+def test_quebra_de_linha_vale_pelo_efeito():
+    raw = "segue o resumo novo parágrafo a reunião é sexta"
+    assert not lost_command(raw, "Segue o resumo novo parágrafo a reunião é sexta.")
+    assert not lost_command(raw, "Segue o resumo.\n\nA reunião é sexta.")  # já virou a quebra
+    assert lost_command(raw, "Segue o resumo. A reunião é sexta.")  # frase e quebra sumiram
+    assert lost_command("a nova linha b", "A. B.")
+
+
+def test_verbos_soltos_e_texto_sem_comando_nao_disparam():
+    # "desfazer"/"apaga" soltos são conteúdo comum e o polish pode conjugá-los
+    assert not lost_command("preciso desfazer isso aí", "Preciso desfazê-lo.")
+    assert not lost_command("ele apaga as luzes", "Ele apaga as luzes.")
+    assert not lost_command("um ditado comum", "Um ditado comum.")
+    assert not lost_command("", "")
+    assert not lost_command(None, None)

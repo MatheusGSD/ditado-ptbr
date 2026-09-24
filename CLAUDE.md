@@ -59,7 +59,10 @@ The optional **LLM polish** is **off by default** and configured in the window
 The HTTP providers (`local`/`openrouter`) call the REST API via stdlib `urllib` from `polish.py`
 (no `openai`/`requests` in core, so it ships in the frozen `.exe`); `embedded` runs
 `model.generate()` in-process. All run between `transcribe()` and paste and **fall back to the
-raw text on any failure** — never blocking dictation. `embedded`/`local` keep the 100%-offline
+raw text on any failure** — never blocking dictation. Every provider's output also passes
+`polish.guard_output()` (deterministic, model-independent): empty output, a lost voice command
+(`commands.lost_command`) or an output far longer than the dictation (an assistant-style
+answer) → raw text. `embedded`/`local` keep the 100%-offline
 mode truly offline; keep polish optional regardless. See memory for model choices
 (Qwen2.5-1.5B / Tucano2 / Gemma).
 
@@ -143,7 +146,8 @@ Dicionário screen.
 
 `wisprflow.commands` (fixed set, pure, zero project deps — owner of `normalize_utterance`):
 inline "novo parágrafo"/"nova linha" become `\n\n`/`\n` via `apply_inline()` (**last step
-before paste**, after polish+dictionary; a polish few-shot example preserves the phrase);
+before paste**, after polish+dictionary; polish few-shot examples keep the phrase, and
+"apaga isso" said along with other words, which is content, verbatim);
 full-utterance "apaga isso"/"apagar isso"/"desfazer" → `match_full_command()` → 
 `platform.clipboard.send_undo()` (Ctrl+Z / Cmd+Z), short-circuiting `_process_audio`
 **without pasting or saving** (action, not content). `wisprflow.snippets` (user data,

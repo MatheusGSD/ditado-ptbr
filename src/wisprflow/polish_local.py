@@ -20,7 +20,7 @@ import time
 os.environ.setdefault("HF_HUB_OFFLINE", "1")  # usa o cache; evita rate-limit (429)
 
 from . import config
-from .polish import build_messages, clean_output
+from .polish import build_messages, clean_output, guard_output
 
 DEFAULT_EMBEDDED_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 DEFAULT_MAX_NEW_TOKENS = 512
@@ -141,7 +141,7 @@ def polish(
             return text
         new_tokens = generated[0][inputs["input_ids"].shape[-1] :]
         result = clean_output(tokenizer.decode(new_tokens, skip_special_tokens=True).strip())
-        return result or text
+        return guard_output(text, result)  # mesmas guardas do provedor HTTP
     except Exception as exc:  # cache miss/OOM/template/qualquer coisa → degrada p/ cru
         print(f"[polish-embedded] falhou ({exc}); usando transcrição crua", flush=True)
         return text

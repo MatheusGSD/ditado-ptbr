@@ -541,12 +541,12 @@ onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrã
   autocorreção do tipo "no X não, no Y", resolvida corretamente.
 
 - [x] Bench do polimento sobre o corpus fixo, na nuvem.
-  *Evidência:* `bench/eval_polish_corpus.py` e `tests/test_eval_polish_corpus.py`;
+  *Evidência (`7c573f8`):* `bench/eval_polish_corpus.py` e `tests/test_eval_polish_corpus.py`;
   relatório local `bench/results/polish_corpus_20260924-145547` (`.md`/`.json`).
   - [ ] Provedor `local` no mesmo bench (hoje só OpenRouter); o `bench/eval_polish.py`
     antigo continua cobrindo `embedded`.
-- [x] Rodar primeiro 3.1 × 3.5 na nuvem. *Evidência:* rodada 1 acima, com o 3.8 como
-  exploratório.
+- [x] Rodar primeiro 3.1 × 3.5 na nuvem. *Evidência (`7c573f8`):* rodada 1 acima, com o
+  3.8 como exploratório.
   - [ ] Depois, Qwen3.5-0.8B/2B e Gemma E2B locais.
 - [ ] Verificar disponibilidade real dos IDs/rotas e suporte do runtime antes de baixar
   pesos. *Nuvem feita:* catálogo conferido com `check_models.py` e o modelo servido
@@ -560,10 +560,37 @@ onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrã
 - [ ] Registrar vencedor ou manutenção do padrão, com configuração e resultado
   reproduzíveis. *Nuvem:* manutenção do 3.1, com script, semente, modelos, gold e juiz
   registrados acima. Falta a rodada local.
-- [ ] Corrigir o apagamento de "apague isso" no fim da fala: o prompt deve manter
+- [x] Corrigir o apagamento de "apague isso" no fim da fala: o prompt deve manter
   comandos de voz verbatim, como já faz com "novo parágrafo". Revalidar os casos marcados.
-- [ ] Preparar o bench para a rodada 2: pular os casos que o app intercepta, guardar
+  *Evidência:* regra nova no `SYSTEM_PROMPT` e um 6º exemplo few-shot com "apaga isso" no
+  fim da fala, preservado. Além do prompt, `polish.guard_output()` passa a valer para os
+  três provedores: saída vazia, comando perdido (`commands.lost_command`) ou saída
+  desproporcional ao ditado fazem o app colar o cru. Para "novo parágrafo" vale o efeito:
+  virar a própria quebra de linha não conta como perda.
+  - Validação (24/09/2026, dentro do orçamento da M2): 3.1 com o prompt novo, 53 casos ×
+    3 repetições, sem juiz, US$ 0,027. Os dois casos passaram a manter "apague isso" nas
+    3 repetições, e um terceiro, que a rodada 1 não tinha marcado, também (um "apaga
+    isso" no meio da frase tinha sumido). O prompt novo mudou 16 das 53 saídas; o ruído
+    entre repetições do mesmo prompt foi de 3. Das 16, 3 são os comandos e 3 são "novo
+    parágrafo", que agora fica como frase em vez de já virar quebra (efeito final igual).
+    Outras 4 ficaram mais fiéis ao cru: o 3.1 parou de trocar "tu" por "você" e de
+    expandir ou inserir palavras, e agora deixa como o gold uma sigla ditada letra a
+    letra, que antes juntava. Mais 3 são neutras. **Possível regressão em 1 caso:** tirou um "tipo de" que
+    era conteúdo, não muleta, nas 3 repetições. A lista de muletas do prompt cita "tipo";
+    confirmar na rodada 2 com juiz antes de mexer. P50 1,63 s (antes, 1,60 s). Houve 1
+    erro de conexão em 159 chamadas.
+  - Guarda repetida offline sobre as saídas já salvas: na rodada 1, disparou em 4 saídas
+    do 3.1 (os 3 comandos e um "novo parágrafo" final engolido), em 1 do 3.5 ("novo
+    parágrafo" virou quebra simples) e em 1 do 3.8 (resposta de assistente em vez do
+    texto). Sobre as 159 saídas do prompt novo, nenhuma. Nenhum disparo indevido.
+- [x] Preparar o bench para a rodada 2: pular os casos que o app intercepta, guardar
   cada repetição e contar à parte as respostas vazias (hoje contam como "inalterado").
+  *Evidência:* `eval_polish_corpus.py` espelha os curtos-circuitos do app (comando,
+  comando de texto, snippet), usa o vocabulário do dicionário e registra cada repetição
+  (texto, latência, custo, marcas, o que o app colaria). Também conta respostas vazias,
+  estabilidade entre repetições e disparos da guarda, grava a impressão digital do
+  prompt (`prompt_id`) e aceita `--no-judge` para checagens baratas. Testes novos em
+  `tests/test_eval_polish_corpus.py`.
 - [ ] Definir como um padrão novo chega a quem já salvou preferências: `save_settings()`
   grava **todas** as chaves, inclusive `openrouter_model`, então o valor da época fica
   congelado (visto em 24/09/2026 no `settings.json` desta máquina, a mesma armadilha do

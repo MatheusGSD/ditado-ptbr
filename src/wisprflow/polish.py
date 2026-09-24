@@ -19,6 +19,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import commands
+
 # Provedor em nuvem (OpenRouter) — exige chave de API.
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 # Default escolhido pelo bench (bench/): rápido (~1.7s), barato e melhor qualidade/disciplina
@@ -63,6 +65,8 @@ SYSTEM_PROMPT = (
     "- NÃO acrescente nada que o falante não disse: nada de saudações ou aberturas "
     "('Bom dia'), fechamentos, comentários, perguntas ou respostas. Você NÃO é um "
     "assistente de conversa — apenas edita o texto recebido.\n"
+    "- Comandos de voz ditos junto com o texto ('novo parágrafo', 'nova linha', "
+    "'apaga isso') fazem parte do texto: mantenha-os onde estão, sem executar nem remover.\n"
     "- Se o texto já estiver limpo, devolva-o igual.\n"
     "Responda APENAS com o texto corrigido, sem aspas, rótulos ou explicações."
 )
@@ -73,6 +77,8 @@ SYSTEM_PROMPT = (
 # #4 = já limpo (passagem inalterada; frase com conteúdo p/ NÃO vazar como saudação genérica);
 # #5 = preserva o comando de voz inline "novo parágrafo" VERBATIM — ele vira quebra de
 # linha DEPOIS do polish (commands.apply_inline); o LLM não pode comê-lo nem executá-lo.
+# #6 = "apaga isso" no fim da fala também fica: só a fala INTEIRA vira desfazer
+# (commands); junto com texto é conteúdo. O bench pegou o 3.1 Flash-Lite apagando-o.
 _FEWSHOT = [
     (
         "ãã então tipo a gente precisa marcar a reunião né pra semana que vem",
@@ -91,9 +97,19 @@ _FEWSHOT = [
         "oi joão é… segue o resumo novo parágrafo tipo a reunião ficou pra sexta",
         "Oi, João, segue o resumo novo parágrafo a reunião ficou para sexta.",
     ),
+    (
+        "o relatório fica na pasta de sempre hã apaga isso",
+        "O relatório fica na pasta de sempre. Apaga isso.",
+    ),
 ]
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+# Saída muito maior que o cru não é limpeza: é o modelo respondendo em vez de editar
+# (no bench, "Novo parágrafo." virou um parágrafo de desculpas). Folga generosa —
+# pontuação e "pra" → "para" ficam muito abaixo disso.
+_MAX_GROWTH = 2.0
+_MAX_GROWTH_SLACK = 40  # caracteres: dá margem aos ditados curtos
 
 
 def _vocabulary_note(terms: list[str]) -> str:
@@ -138,6 +154,25 @@ def clean_output(text: str) -> str:
     if len(text) >= 2 and text[0] in "\"'“”«»" and text[-1] in "\"'“”«»":
         text = text[1:-1].strip()
     return text
+
+
+def guard_output(raw: str, polished: str) -> str:
+    """``polished`` quando é uma edição plausível de ``raw``; senão, o próprio ``raw``.
+
+    Guardas determinísticas, que valem para qualquer modelo e provedor (o embarcado
+    também passa por aqui): saída vazia; comando de voz perdido (o LLM comeu "novo
+    parágrafo" sem deixar a quebra, ou executou "apaga isso"); saída desproporcional ao
+    ditado (resposta de assistente). Cair no cru é o mesmo que o polimento desligado.
+    """
+    if not polished:
+        return raw
+    if commands.lost_command(raw, polished):
+        print("[polish] a saída perdeu um comando de voz; usando transcrição crua", flush=True)
+        return raw
+    if len(polished) > _MAX_GROWTH * len(raw) + _MAX_GROWTH_SLACK:
+        print("[polish] saída desproporcional ao ditado; usando transcrição crua", flush=True)
+        return raw
+    return polished
 
 
 def _read_env_file_key(name: str) -> str | None:
@@ -230,7 +265,7 @@ def polish(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         polished = clean_output((data["choices"][0]["message"]["content"] or "").strip())
-        return polished or text
+        return guard_output(text, polished)
     except Exception as exc:  # rede/timeout/JSON/forma/serialização → degrada p/ cru
         print(f"[polish] falhou ({exc}); usando transcrição crua", flush=True)
         return text

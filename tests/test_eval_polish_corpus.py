@@ -26,3 +26,36 @@ def test_marca_negacao_perdida_numero_sumido_e_tamanho():
         "número sumiu: ['2025']",
         "tamanho x0.58",  # 42 de 72 caracteres
     ]
+
+
+def test_casos_que_o_app_intercepta_ficam_fora():
+    gatilhos = [{"trigger": "minha assinatura", "text": "Att., Fulano"}]
+    assert epc.intercept_reason("Apague isso.", gatilhos) == "comando"
+    assert epc.intercept_reason("Parágrafo.", gatilhos) == "comando de texto"
+    assert epc.intercept_reason("Minha assinatura.", gatilhos) == "snippet"
+    assert epc.intercept_reason("Teste 1, 2, 3. Apague isso.", gatilhos) is None
+
+
+def _run(text, raw, latency=1.0):
+    return epc.record({"text": text, "latency": latency, "cost": 0.001}, raw)
+
+
+def test_resumo_separa_vazia_guarda_inalterado_e_estabilidade():
+    m = "x/modelo"
+    limpo = {"id": "1", "raw": "então o deploy é sexta né"}
+    limpo["runs"] = {m: [_run("O deploy é sexta.", limpo["raw"]) for _ in range(2)]}
+    cru = {"id": "2", "raw": "Teste 1, 2, 3. Apague isso."}
+    cru["runs"] = {m: [_run("", cru["raw"]), _run("Teste 1, 2, 3.", cru["raw"], 5.0)]}
+    igual = {"id": "3", "raw": "Tudo certo."}
+    igual["runs"] = {m: [_run("Tudo certo.", igual["raw"]), _run("Tudo certo!", igual["raw"])]}
+
+    s = epc.summarize(m, [limpo, cru, igual])
+    assert s["calls"] == 6 and s["errors"] == 0
+    assert s["empty"] == 1  # vazia não conta como "inalterado"
+    assert s["guarded"] == 1  # "apague isso" comido: o app colaria o cru
+    assert cru["runs"][m][1]["pasted"] == cru["raw"]
+    assert s["unchanged"] == 1  # só o "Tudo certo." da 1ª repetição
+    assert s["stable"] == 1  # só o caso 1 repetiu o mesmo texto
+    assert s["flagged"] == 1 and s["flagged_any_run"] == 1  # a vazia marca o caso 2
+    assert s["over_app_timeout"] == round(1 / 6, 3)
+    assert s["judge_overall"] is None  # sem juiz, sem nota
