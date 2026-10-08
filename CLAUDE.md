@@ -245,3 +245,17 @@ The training pipeline runs only from a pip install via the `wisprflow-*` console
   imported inside functions so module import stays cheap and CI/headless-safe.
 - All user-facing strings are in PT-BR.
 - Tests cover pure logic only — no model download, no audio devices.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `MatheusGSD/wisprflow-ptbr`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root (created lazily by `/domain-modeling`). See `docs/agents/domain.md`.
