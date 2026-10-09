@@ -2537,7 +2537,8 @@ function applyStatus(s) {
   dot.classList.remove("is-rec", "is-busy", "is-off");
   if (st === "gravando")           { word.textContent = "gravando";      dot.classList.add("is-rec"); }
   else if (st === "transcrevendo") { word.textContent = "transcrevendo"; dot.classList.add("is-busy"); }
-  else if (st === "carregando")    { word.textContent = "carregando";    dot.classList.add("is-busy"); }
+  else if (st === "polindo")       { word.textContent = "polindo";       dot.classList.add("is-busy"); }
+  else if (st === "carregando")   { word.textContent = "carregando";    dot.classList.add("is-busy"); }
   else if (st === "maos-livres")   { word.textContent = "mãos-livres";   dot.classList.add("is-rec"); }
   else if (st === "erro")          { word.textContent = "erro";          dot.classList.add("is-rec"); }
   else if (st === "offline")       { word.textContent = "parado";        dot.classList.add("is-off"); }  // app não está rodando
