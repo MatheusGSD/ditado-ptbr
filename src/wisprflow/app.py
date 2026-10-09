@@ -586,23 +586,18 @@ class WisprApp:
 
         A janela de Configurações (processo separado) grava o novo atalho no
         settings.json; sem isto a troca só valeria reiniciando a bandeja. Faz polling
-        leve por mtime (~1 s) e re-registra o listener quando o atalho muda — exceto
-        durante uma gravação (trocar o listener no meio deixaria o ``on_release``
-        órfão e a gravação travada). O microfone novo passa a valer na próxima captura.
+        leve pelo carimbo de mudança (``ipc.change_token``, ~1 s) e re-registra o
+        listener quando o atalho muda — exceto durante uma gravação (trocar o listener
+        no meio deixaria o ``on_release`` órfão e a gravação travada). O microfone novo
+        passa a valer na próxima captura. Arquivo sumido não é mudança: segue o atual.
         """
         settings_file = DataDir().settings_file
-        try:
-            last = settings_file.stat().st_mtime_ns
-        except OSError:
-            last = None
+        last = ipc.change_token(settings_file)
         polish_seen = self._polish_menu_state(settings.load_settings())
         while True:
             time.sleep(1.0)
-            try:
-                mtime = settings_file.stat().st_mtime_ns
-            except OSError:
-                continue
-            if mtime == last:
+            token = ipc.change_token(settings_file)
+            if token in (last, ipc.NO_FILE):
                 continue
             cfg = settings.load_settings()
             self._mic = cfg.get("microphone")  # vale na próxima gravação
@@ -614,9 +609,9 @@ class WisprApp:
             hk = cfg.get("hotkey") or config.HOTKEY
             if hk != self._hotkey_name and is_valid_hotkey(hk):
                 if self._recording:
-                    continue  # tenta de novo no próximo tick (não consome o mtime)
+                    continue  # tenta de novo no próximo tick (não consome o carimbo)
                 self._apply_hotkey(hk)
-            last = mtime
+            last = token
 
     @staticmethod
     def _polish_menu_state(cfg: dict) -> tuple:

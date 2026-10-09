@@ -14,6 +14,9 @@ módulo é o único que sabe o que vai em cada arquivo e o que ele significa:
   PID do dono num arquivo, vivo ou não (``app_is_running``/``window_is_open``).
 * **Comandos para a janela** (``window_cmd.json``) — mostrar uma tela e vir à frente, ou
   fechar (``write_window_command``/``write_window_close``/``read_window_command``).
+* **Carimbo de mudança** — ``change_token(path)``: quem faz polling de um arquivo que o
+  outro processo grava (a janela no histórico e nas preferências, a bandeja nas
+  preferências) compara carimbos em vez de reler o arquivo.
 
 Tudo é best-effort: gravar nunca derruba a bandeja, e ler um arquivo ausente ou corrompido
 dá vazio. Só stdlib + ``datadir``/``load_progress`` (baratos); nada de torch/pynput.
@@ -223,3 +226,23 @@ def write_window_close() -> None:
 def read_window_command() -> dict:
     """O último comando gravado (``screen`` ou ``action``, mais ``ts``); {} se nenhum."""
     return read_json(DataDir().window_cmd_file)
+
+
+# ---------------------------------------------------------------------------
+# Carimbo de mudança
+# ---------------------------------------------------------------------------
+
+NO_FILE = "0"  # carimbo de um arquivo ausente (ou que não deu para consultar agora)
+
+
+def change_token(path: str | Path) -> str:
+    """Carimbo que muda quando ``path`` muda: ``"<mtime_ns>-<tamanho>"``; ``NO_FILE`` se ausente.
+
+    O tamanho pega a gravação que o mtime sozinho perde (duas gravações no mesmo tique
+    de um relógio de resolução grossa). Barato: só um ``stat``, sem abrir o arquivo.
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return NO_FILE
+    return f"{st.st_mtime_ns}-{st.st_size}"

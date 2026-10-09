@@ -109,3 +109,28 @@ def test_window_lock_e_comando(data_dir):
 def test_window_is_open_pid_morto(data_dir):
     (data_dir / "window.lock").write_text(str(PID_MORTO), encoding="utf-8")
     assert ipc.window_is_open() is False
+
+
+# --- carimbo de mudança -------------------------------------------------------------
+
+
+def test_change_token_de_arquivo_ausente(data_dir):
+    assert ipc.change_token(data_dir / "metadata.jsonl") == ipc.NO_FILE
+
+
+def test_change_token_so_muda_quando_o_arquivo_muda(data_dir):
+    path = data_dir / "settings.json"
+    path.write_text("{}", encoding="utf-8")
+    antes = ipc.change_token(path)
+    assert antes != ipc.NO_FILE
+    assert ipc.change_token(path) == antes  # nada mudou: mesmo carimbo
+
+
+def test_change_token_pega_gravacao_no_mesmo_tique_do_relogio(data_dir):
+    path = data_dir / "settings.json"
+    path.write_text("{}", encoding="utf-8")
+    st = path.stat()
+    antes = ipc.change_token(path)
+    path.write_text('{"hotkey": "f9"}', encoding="utf-8")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))  # mtime igual ao de antes
+    assert ipc.change_token(path) != antes  # o tamanho denuncia a mudança

@@ -182,13 +182,18 @@ class Api:
         Verifica o PID publicado: se o app não está mais rodando, devolve
         "offline" em vez de um estado obsoleto.
 
-        Inclui ``hist_token`` — um carimbo (mtime+tamanho) do ``metadata.jsonl``.
-        A janela recarrega o histórico quando ele muda, em vez de inferir por
-        transição de estado (frágil: o polling pode perder o intervalo de trabalho
-        e novas transcrições não apareciam ao vivo). Calculado aqui, no processo da
-        janela, que enxerga o mesmo arquivo que a bandeja grava (mesmo DATA_DIR).
+        Inclui ``hist_token`` — o carimbo de mudança (``ipc.change_token``) do
+        ``metadata.jsonl``. A janela recarrega o histórico quando ele muda, em vez de
+        inferir por transição de estado (frágil: o polling pode perder o intervalo de
+        trabalho e novas transcrições não apareciam ao vivo). Calculado aqui, no
+        processo da janela, que enxerga o mesmo arquivo que a bandeja grava (mesmo
+        DATA_DIR). ``settings_token`` é o mesmo carimbo do ``settings.json``: a janela
+        reflete o modo de ditado trocado pela bandeja (A4).
         """
-        tokens = {"hist_token": self._hist_token(), "settings_token": self._settings_token()}
+        tokens = {
+            "hist_token": self.hist_token(),
+            "settings_token": ipc.change_token(DataDir().settings_file),
+        }
         s = ipc.read_status()
         if not s:
             return {"state": "offline", **tokens}
@@ -205,30 +210,12 @@ class Api:
         return out
 
     def hist_token(self) -> str:
-        """Carimbo de frescor do histórico, exposto ao JS.
+        """Carimbo de mudança do histórico (``ipc.change_token``), exposto ao JS.
 
         ``loadHistory`` no front lê isto junto com a lista para fixar o baseline do
         reload ao vivo nos dados recém-carregados — sem corrida com o 1º poll.
         """
-        return self._hist_token()
-
-    @staticmethod
-    def _hist_token() -> str:
-        """Carimbo de frescor do metadata.jsonl (mtime_ns+tamanho); "0" se ausente."""
-        try:
-            st = DataDir().metadata_file.stat()
-            return f"{st.st_mtime_ns}-{st.st_size}"
-        except OSError:
-            return "0"
-
-    @staticmethod
-    def _settings_token() -> str:
-        """Carimbo do settings.json: a janela reflete o modo trocado pela bandeja (A4)."""
-        try:
-            st = DataDir().settings_file.stat()
-            return f"{st.st_mtime_ns}-{st.st_size}"
-        except OSError:
-            return "0"
+        return ipc.change_token(DataDir().metadata_file)
 
     def poll_command(self) -> dict:
         """Comando pendente da bandeja (trocar de tela/focar ou fechar). {} se nenhum novo."""
