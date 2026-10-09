@@ -363,7 +363,8 @@ def test_get_status_parado_sem_bandeja(api):
 def test_get_status_reflete_estado_da_bandeja_viva(api):
     ipc.write_app_lock()  # a bandeja é este processo (vivo)
     ipc.write_status(ipc.GRAVANDO)
-    assert api.get_status()["state"] == "gravando"
+    s = api.get_status()
+    assert (s["state"], s["label"], s["kind"]) == ("gravando", "gravando", "rec")
 
 
 def test_get_status_parado_com_lock_orfao(api, tmp_path):

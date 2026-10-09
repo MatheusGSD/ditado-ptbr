@@ -6,8 +6,10 @@ a bandeja e a janela daqui são o próprio processo do teste (PID vivo).
 
 import json
 import os
+import re
 
 from wisprflow import ipc
+from wisprflow.ui import window
 
 PID_MORTO = 2**31 - 1  # PID improvável de existir
 
@@ -23,7 +25,12 @@ def test_status_write_read_clear(data_dir):
     ipc.write_app_lock()  # a bandeja é este processo (vivo)
     ipc.write_status(ipc.ERRO, "detalhe")
     assert _status_json(data_dir)["pid"] == os.getpid()
-    assert ipc.read_status() == {"state": "erro", "detail": "detalhe"}
+    assert ipc.read_status() == {
+        "state": "erro",
+        "detail": "detalhe",
+        "label": "erro",
+        "kind": "rec",
+    }
     ipc.clear_status()
     assert ipc.read_status()["state"] == ipc.PARADO
 
@@ -44,7 +51,7 @@ def test_status_leva_so_o_progresso_do_contrato(data_dir):
 
 def test_sem_bandeja_viva_o_estado_e_parado(data_dir):
     ipc.write_status(ipc.GRAVANDO)  # status de um PID vivo, mas sem app.lock
-    assert ipc.read_status() == {"state": "parado", "detail": ""}
+    assert ipc.read_status() == {"state": "parado", "detail": "", "label": "parado", "kind": "off"}
 
 
 def test_lock_orfao_vale_parado_mesmo_com_status(data_dir):
@@ -78,6 +85,50 @@ def test_vocabulario_dos_estados():
     )
     assert ipc.PARADO not in ipc.PUBLISHED_STATES  # derivado pela janela, nunca publicado
     assert ipc.STATES == (*ipc.PUBLISHED_STATES, ipc.PARADO)
+
+
+# Como cada estado aparece: o Python decide o rótulo e a bolinha, o JS só pinta.
+
+
+def test_todo_estado_tem_rotulo_e_bolinha():
+    assert set(ipc.DISPLAY) == set(ipc.STATES)
+    assert {kind for _, kind in ipc.DISPLAY.values()} <= set(ipc.KINDS)
+
+
+def test_rotulos_de_cada_estado():
+    assert {state: label for state, (label, _) in ipc.DISPLAY.items()} == {
+        "aguardando": "offline",  # tudo roda na máquina: a proposta do produto
+        "gravando": "gravando",
+        "maos-livres": "mãos-livres",
+        "transcrevendo": "transcrevendo",
+        "polindo": "polindo",
+        "carregando": "carregando",
+        "erro": "erro",
+        "parado": "parado",
+    }
+
+
+def test_read_status_traz_rotulo_e_bolinha(data_dir):
+    ipc.write_app_lock()
+    ipc.write_status(ipc.POLINDO)
+    s = ipc.read_status()
+    assert (s["state"], s["label"], s["kind"]) == ("polindo", "polindo", "busy")
+    ipc.write_status(ipc.AGUARDANDO)
+    assert ipc.read_status()["kind"] == "idle"
+
+
+def test_estado_fora_do_vocabulario_aparece_como_aguardando(data_dir):
+    ipc.write_app_lock()
+    ipc.write_status("estado-de-outra-versao")
+    s = ipc.read_status()
+    assert s["state"] == "estado-de-outra-versao"
+    assert (s["label"], s["kind"]) == ipc.DISPLAY[ipc.AGUARDANDO]
+
+
+def test_a_janela_pinta_toda_bolinha_do_contrato():
+    html = window._html_path().read_text(encoding="utf-8")
+    classes = re.search(r"const DOT_CLASSES = \{([^}]*)\}", html).group(1)
+    assert set(re.findall(r"(\w+):", classes)) == set(ipc.KINDS) - {"idle"}  # idle = verde
 
 
 # --- retrato do runtime -------------------------------------------------------------

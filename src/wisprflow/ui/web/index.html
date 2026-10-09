@@ -2531,20 +2531,18 @@ function syncPolishSwitch(p) {
   const sub = document.getElementById("polish-sub");
   if (sub) sub.hidden = !p.enabled;
 }
+// Tipo da bolinha (vem do Python) → classe CSS; "idle" (aguardando) fica verde, sem classe.
+const DOT_CLASSES = { rec: "is-rec", busy: "is-busy", off: "is-off" };
 function applyStatus(s) {
   const word = document.getElementById("stat-word");
   const dot = document.querySelector(".status .dot");
   if (!word || !dot) return;
   const st = (s && s.state) || "parado";
-  dot.classList.remove("is-rec", "is-busy", "is-off");
-  if (st === "gravando")           { word.textContent = "gravando";      dot.classList.add("is-rec"); }
-  else if (st === "transcrevendo") { word.textContent = "transcrevendo"; dot.classList.add("is-busy"); }
-  else if (st === "polindo")       { word.textContent = "polindo";       dot.classList.add("is-busy"); }
-  else if (st === "carregando")   { word.textContent = "carregando";    dot.classList.add("is-busy"); }
-  else if (st === "maos-livres")   { word.textContent = "mãos-livres";   dot.classList.add("is-rec"); }
-  else if (st === "erro")          { word.textContent = "erro";          dot.classList.add("is-rec"); }
-  else if (st === "parado")        { word.textContent = "parado";        dot.classList.add("is-off"); }  // bandeja não está rodando
-  else                             { word.textContent = "offline"; }  // aguardando (rodando) → verde; "offline" = local/privacidade
+  // Rótulo e bolinha vêm prontos de get_status (ipc.DISPLAY): estado novo não precisa de ramo aqui.
+  word.textContent = (s && s.label) || "parado";
+  dot.classList.remove(...Object.values(DOT_CLASSES));
+  const dotClass = DOT_CLASSES[(s && s.kind) || "off"];
+  if (dotClass) dot.classList.add(dotClass);
 
   // Banner de onboarding guiado pelo estado real do app de ditado.
   if (st === "carregando") {

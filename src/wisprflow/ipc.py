@@ -6,8 +6,9 @@ módulo é o único que sabe o que vai em cada arquivo e o que ele significa:
 
 * **Estado do app** (``status.json``) — a bandeja publica um dos ``PUBLISHED_STATES`` a
   cada transição (``write_status``), com o detalhe e, enquanto o modelo é preparado, o
-  progresso (``PROGRESS_KEYS``); a janela lê por polling (``read_status``). ``PARADO``
-  nunca é publicado: é o estado que a janela lê quando a bandeja não está viva.
+  progresso (``PROGRESS_KEYS``); a janela lê por polling (``read_status``), já com o rótulo
+  e a bolinha de cada estado (``DISPLAY``). ``PARADO`` nunca é publicado: é o estado que a
+  janela lê quando a bandeja não está viva.
 * **Retrato do runtime** (``runtime.json``) — o dispositivo que a bandeja carregou no
   último início, para a janela exibir sem importar torch (``write_runtime``/``read_runtime``).
 * **Presença** (``app.lock``/``window.lock``) — instância única da bandeja e da janela: o
@@ -49,6 +50,21 @@ PARADO = "parado"  # a bandeja não está rodando — derivado pela janela, nunc
 PUBLISHED_STATES = (AGUARDANDO, GRAVANDO, MAOS_LIVRES, TRANSCREVENDO, POLINDO, CARREGANDO, ERRO)
 STATES = (*PUBLISHED_STATES, PARADO)
 
+# Como cada estado aparece na janela — o Python decide, o JS só pinta: o rótulo PT-BR e o
+# tipo da bolinha (``KINDS``: "rec" vermelha pulsando, "busy" âmbar, "off" cinza, "idle"
+# verde). O "offline" do AGUARDANDO é de propósito: tudo roda na máquina (privacidade).
+KINDS = ("rec", "busy", "off", "idle")
+DISPLAY: dict[str, tuple[str, str]] = {
+    AGUARDANDO: ("offline", "idle"),
+    GRAVANDO: ("gravando", "rec"),
+    MAOS_LIVRES: ("mãos-livres", "rec"),
+    TRANSCREVENDO: ("transcrevendo", "busy"),
+    POLINDO: ("polindo", "busy"),
+    CARREGANDO: ("carregando", "busy"),
+    ERRO: ("erro", "rec"),
+    PARADO: ("parado", "off"),
+}
+
 
 def write_status(state: str, detail: str = "", progress: dict | None = None) -> None:
     """Publica o estado do app (bandeja). Best-effort: nunca derruba o ditado.
@@ -67,7 +83,12 @@ def write_status(state: str, detail: str = "", progress: dict | None = None) -> 
 
 
 def read_status() -> dict:
-    """O estado do app como a janela mostra: ``state``, ``detail`` e o progresso do preparo.
+    """O estado do app como a janela mostra.
+
+    ``{"state", "detail", "label", "kind"}`` — o estado, o detalhe do ``ERRO``, o rótulo e
+    o tipo da bolinha (``DISPLAY``) — mais, em ``CARREGANDO``, o progresso do preparo
+    (``PROGRESS_KEYS``). Um estado fora do vocabulário (bandeja de outra versão) aparece
+    como o ``AGUARDANDO``.
 
     Uma regra só para "a bandeja está viva": ``app.lock`` com PID vivo — a mesma da
     instância única (``app_is_running``). Sem bandeja viva o estado é ``PARADO``, diga o
@@ -78,13 +99,13 @@ def read_status() -> dict:
     pid = _lock_pid(files.app_lock)
     published = read_json(files.status_file)
     if pid is None or published.get("pid") != pid:
-        return {"state": PARADO, "detail": ""}
-    out = {
-        "state": str(published.get("state") or PARADO),
-        "detail": str(published.get("detail") or ""),
-    }
-    out.update({k: published[k] for k in PROGRESS_KEYS if k in published})
-    return out
+        state, detail, progress = PARADO, "", {}
+    else:
+        state = str(published.get("state") or PARADO)
+        detail = str(published.get("detail") or "")
+        progress = {k: published[k] for k in PROGRESS_KEYS if k in published}
+    label, kind = DISPLAY.get(state, DISPLAY[AGUARDANDO])
+    return {"state": state, "detail": detail, "label": label, "kind": kind, **progress}
 
 
 def clear_status() -> None:
