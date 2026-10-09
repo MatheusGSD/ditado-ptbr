@@ -50,6 +50,15 @@ def test_download_publica_bytes_e_fracao():
     }
 
 
+def test_payload_keys_cobre_tudo_que_o_snapshot_publica():
+    out = []
+    p = lp.LoadProgress(out.append)
+    p.stage_progress("weights", 0.5)
+    p.download(25, 100)
+    publicadas = set(out[0]) | set(out[1])
+    assert publicadas == set(lp.PAYLOAD_KEYS)  # a janela só recebe o que está aqui
+
+
 def test_throttle_mas_sempre_publica_troca_de_etapa_e_fim():
     out, clock = [], _Clock()
     p = lp.LoadProgress(out.append, min_interval=1.0, clock=clock)

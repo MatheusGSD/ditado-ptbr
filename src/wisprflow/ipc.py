@@ -1,0 +1,225 @@
+"""Canal entre a bandeja e a janela: o que uma publica e a outra lê em ``DATA_DIR``.
+
+A bandeja (``wisprflow.app``) e a janela (``wisprflow.ui``) são processos distintos e só
+conversam por arquivos no diretório de dados (onde cada um fica é do ``datadir``). Este
+módulo é o único que sabe o que vai em cada arquivo e o que ele significa:
+
+* **Estado do app** (``status.json``) — a bandeja publica um dos ``PUBLISHED_STATES`` a
+  cada transição (``write_status``), com o detalhe e, enquanto o modelo é preparado, o
+  progresso (``PROGRESS_KEYS``); a janela lê por polling (``read_status``). ``PARADO``
+  nunca é publicado: é o que a janela mostra quando a bandeja não está rodando.
+* **Retrato do runtime** (``runtime.json``) — o dispositivo que a bandeja carregou no
+  último início, para a janela exibir sem importar torch (``write_runtime``/``read_runtime``).
+* **Presença** (``app.lock``/``window.lock``) — instância única da bandeja e da janela: o
+  PID do dono num arquivo, vivo ou não (``app_is_running``/``window_is_open``).
+* **Comandos para a janela** (``window_cmd.json``) — mostrar uma tela e vir à frente, ou
+  fechar (``write_window_command``/``write_window_close``/``read_window_command``).
+
+Tudo é best-effort: gravar nunca derruba a bandeja, e ler um arquivo ausente ou corrompido
+dá vazio. Só stdlib + ``datadir``/``load_progress`` (baratos); nada de torch/pynput.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+
+from .datadir import DataDir, read_json, write_json
+from .load_progress import PAYLOAD_KEYS as PROGRESS_KEYS
+
+# ---------------------------------------------------------------------------
+# Estado do app (a bandeja publica, a janela mostra)
+# ---------------------------------------------------------------------------
+
+AGUARDANDO = "aguardando"
+GRAVANDO = "gravando"
+MAOS_LIVRES = "maos-livres"
+TRANSCREVENDO = "transcrevendo"
+POLINDO = "polindo"
+CARREGANDO = "carregando"  # preparo do modelo: vem com o progresso (PROGRESS_KEYS)
+ERRO = "erro"
+PARADO = "parado"  # a bandeja não está rodando — derivado pela janela, nunca publicado
+
+PUBLISHED_STATES = (AGUARDANDO, GRAVANDO, MAOS_LIVRES, TRANSCREVENDO, POLINDO, CARREGANDO, ERRO)
+STATES = (*PUBLISHED_STATES, PARADO)
+
+# O que o status.json carrega: o estado, o detalhe (a mensagem do ERRO), o PID de quem
+# publicou, o instante e o progresso do preparo do modelo.
+_STATUS_KEYS = ("state", "detail", "pid", "ts", *PROGRESS_KEYS)
+
+
+def write_status(state: str, detail: str = "", progress: dict | None = None) -> None:
+    """Publica o estado do app (bandeja). Best-effort: nunca derruba o ditado.
+
+    ``progress`` é o preparo do modelo (``LoadProgress.snapshot``), publicado junto de
+    ``CARREGANDO``; só as ``PROGRESS_KEYS`` entram.
+    """
+    data = {"state": state, "detail": detail, "pid": os.getpid(), "ts": time.time()}
+    if progress:
+        data.update({k: v for k, v in progress.items() if k in PROGRESS_KEYS})
+    try:
+        write_json(DataDir().status_file, data)
+    except OSError:
+        pass
+
+
+def read_status() -> dict:
+    """O status publicado (só as chaves do contrato); {} se nada foi publicado."""
+    return {k: v for k, v in read_json(DataDir().status_file).items() if k in _STATUS_KEYS}
+
+
+def clear_status() -> None:
+    """Remove o status (a bandeja, ao sair)."""
+    try:
+        DataDir().status_file.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Retrato do runtime (último início da bandeja)
+# ---------------------------------------------------------------------------
+
+_RUNTIME_KEYS = ("device", "device_name")
+
+
+def write_runtime(device: str, device_name: str) -> None:
+    """Grava o dispositivo carregado (ex.: ``"xpu"``, ``"Intel Arc"``). Best-effort."""
+    try:
+        write_json(DataDir().runtime_file, {"device": device, "device_name": device_name})
+    except OSError:
+        pass
+
+
+def read_runtime() -> dict:
+    """``{"device", "device_name"}`` do último início; {} se a bandeja nunca rodou aqui.
+
+    É um retrato do último início, não estado ao vivo.
+    """
+    return {k: v for k, v in read_json(DataDir().runtime_file).items() if k in _RUNTIME_KEYS}
+
+
+# ---------------------------------------------------------------------------
+# Presença: instância única da bandeja e da janela
+# ---------------------------------------------------------------------------
+#
+# Cada processo grava o próprio PID num lock ao subir e o remove ao sair. Lançado de
+# novo (ex.: o usuário reclica o atalho, que no Windows não dá feedback imediato), a 2ª
+# bandeja vê a 1ª viva e sai em vez de carregar outro modelo de 1,5 GB; a bandeja, ao
+# abrir a janela, vê se já há uma viva e manda um comando em vez de abrir outra. Um lock
+# órfão (processo encerrado sem limpar, ex.: crash) tem PID morto e não bloqueia nada.
+
+
+def pid_alive(pid) -> bool:
+    """True se o processo ``pid`` ainda está vivo (multiplataforma, sem psutil)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform.startswith("win"):
+        import ctypes
+
+        # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000 — só consulta, não mexe.
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)  # POSIX: sinal 0 só testa existência
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # existe, mas de outro usuário
+    return True
+
+
+def _write_lock(path: Path, pid: int | None = None) -> None:
+    """Grava ``pid`` (padrão: o processo atual) em ``path``. Best-effort."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(pid if pid is not None else os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _clear_lock(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _lock_alive(path: Path) -> bool:
+    """True se ``path`` existe e contém o PID de um processo vivo."""
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return pid_alive(pid)
+
+
+def write_app_lock(pid: int | None = None) -> None:
+    """Marca a bandeja como rodando com ``pid`` (padrão: o processo atual). Best-effort."""
+    _write_lock(DataDir().app_lock, pid)
+
+
+def clear_app_lock() -> None:
+    _clear_lock(DataDir().app_lock)
+
+
+def app_is_running() -> bool:
+    """True se há uma bandeja viva (``app.lock`` com PID vivo)."""
+    return _lock_alive(DataDir().app_lock)
+
+
+def write_window_lock(pid: int | None = None) -> None:
+    """Marca a janela como aberta com ``pid`` (padrão: o processo atual). Best-effort.
+
+    A bandeja grava com o PID do filho logo após o Popen (fecha a brecha entre dois
+    cliques rápidos); a própria janela regrava com o seu PID ao abrir (mesmo valor).
+    """
+    _write_lock(DataDir().window_lock, pid)
+
+
+def clear_window_lock() -> None:
+    _clear_lock(DataDir().window_lock)
+
+
+def window_is_open() -> bool:
+    """True se há uma janela viva (``window.lock`` com PID vivo)."""
+    return _lock_alive(DataDir().window_lock)
+
+
+# ---------------------------------------------------------------------------
+# Comandos da bandeja para a janela
+# ---------------------------------------------------------------------------
+#
+# A janela consome o comando no poll de ~1,2 s (``Api.poll_command``) e ignora um
+# comando anterior à sua abertura (baseline de ``ts`` no ``Api.__init__``), então o
+# arquivo pode ficar para trás sem afetar a próxima janela aberta.
+
+
+def write_window_command(screen: str | None) -> None:
+    """Pede à janela aberta que mostre ``screen`` (padrão: Histórico) e venha à frente."""
+    try:
+        write_json(DataDir().window_cmd_file, {"screen": screen or "historico", "ts": time.time()})
+    except OSError:
+        pass
+
+
+def write_window_close() -> None:
+    """Pede à janela aberta que feche ("Sair" da bandeja encerra o app inteiro)."""
+    try:
+        write_json(DataDir().window_cmd_file, {"action": "close", "ts": time.time()})
+    except OSError:
+        pass
+
+
+def read_window_command() -> dict:
+    """O último comando gravado (``screen`` ou ``action``, mais ``ts``); {} se nenhum."""
+    return read_json(DataDir().window_cmd_file)

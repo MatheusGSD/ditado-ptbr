@@ -68,7 +68,7 @@ def test_backup_recusa_com_app_aberto(tmp_path):
 def test_lock_de_processo_encerrado_nao_bloqueia(tmp_path, monkeypatch):
     data = _dataset(tmp_path)
     (data / "window.lock").write_text("424242", encoding="utf-8")
-    monkeypatch.setattr(bd.settings, "pid_alive", lambda pid: False)
+    monkeypatch.setattr(bd.ipc, "pid_alive", lambda pid: False)
 
     assert bd.create_backup(data, tmp_path / "backups", stamp="t").is_dir()
 

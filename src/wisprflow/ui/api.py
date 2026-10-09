@@ -21,7 +21,7 @@ import logging
 import os
 import sys
 
-from .. import config, dictionary, settings, storage
+from .. import config, dictionary, ipc, settings, storage
 from ..datadir import DataDir
 
 try:
@@ -135,7 +135,7 @@ class Api:
         self._window = None  # referência à janela pywebview (para minimizar)
         # Ignora um comando de troca de tela pré-existente: a janela já abriu na
         # tela certa (via --tela). Só reage a comandos posteriores ao início.
-        self._last_cmd_ts = settings.read_window_command().get("ts", 0)
+        self._last_cmd_ts = ipc.read_window_command().get("ts", 0)
 
     def set_window(self, window) -> None:
         """Guarda a janela criada (usada por ``reuse`` para minimizar e colar)."""
@@ -160,7 +160,7 @@ class Api:
         importar torch aqui). Se o app nunca rodou, cai na escolha salva em
         settings (ou "auto").
         """
-        runtime = settings.read_runtime()
+        runtime = ipc.read_runtime()
         device = runtime.get("device") or settings.load_settings().get("device") or "auto"
         device_name = runtime.get("device_name") or ""
         files = DataDir()
@@ -189,11 +189,11 @@ class Api:
         janela, que enxerga o mesmo arquivo que a bandeja grava (mesmo DATA_DIR).
         """
         tokens = {"hist_token": self._hist_token(), "settings_token": self._settings_token()}
-        s = settings.read_status()
+        s = ipc.read_status()
         if not s:
             return {"state": "offline", **tokens}
         pid = s.get("pid")
-        if pid and not settings.pid_alive(pid):
+        if pid and not ipc.pid_alive(pid):
             return {"state": "offline", **tokens}
         out = {
             "state": s.get("state", "offline"),
@@ -201,17 +201,7 @@ class Api:
             **tokens,
         }
         # Progresso do preparo do modelo (só publicado durante "carregando").
-        for key in (
-            "phase",
-            "progress",
-            "stage",
-            "stage_label",
-            "stage_end",
-            "bytes_done",
-            "bytes_total",
-        ):
-            if key in s:
-                out[key] = s[key]
+        out.update({k: s[k] for k in ipc.PROGRESS_KEYS if k in s})
         return out
 
     def hist_token(self) -> str:
@@ -242,7 +232,7 @@ class Api:
 
     def poll_command(self) -> dict:
         """Comando pendente da bandeja (trocar de tela/focar ou fechar). {} se nenhum novo."""
-        cmd = settings.read_window_command()
+        cmd = ipc.read_window_command()
         ts = cmd.get("ts", 0)
         if ts and ts > self._last_cmd_ts:
             self._last_cmd_ts = ts

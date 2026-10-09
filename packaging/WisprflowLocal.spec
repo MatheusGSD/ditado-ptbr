@@ -66,6 +66,7 @@ hiddenimports = [
     "wisprflow.config",
     "wisprflow.datadir",  # onde ficam os arquivos do DATA_DIR + leitura/gravação de JSON
     "wisprflow.settings",
+    "wisprflow.ipc",  # canal bandeja↔janela: estado do app, runtime, locks, comandos
     "wisprflow.autostart",  # importado lazy em ui/api.py (autostart toggle)
     "wisprflow.model",
     "wisprflow.vad",  # segmentação de fala do mãos-livres

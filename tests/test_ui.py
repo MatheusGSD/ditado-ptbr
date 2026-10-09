@@ -26,7 +26,7 @@ def test_launch_window_argv_dev(monkeypatch):
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     monkeypatch.setattr(sys, "frozen", False, raising=False)
-    monkeypatch.setattr("wisprflow.settings.window_is_open", lambda: False)
+    monkeypatch.setattr("wisprflow.ipc.window_is_open", lambda: False)
 
     ui.launch_window("config")
 
@@ -40,7 +40,7 @@ def test_launch_window_sem_tela(monkeypatch):
     captured = {}
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **k: captured.setdefault("cmd", cmd))
     monkeypatch.setattr(sys, "frozen", False, raising=False)
-    monkeypatch.setattr("wisprflow.settings.window_is_open", lambda: False)
+    monkeypatch.setattr("wisprflow.ipc.window_is_open", lambda: False)
 
     ui.launch_window()
     assert captured["cmd"] == [sys.executable, "-m", "wisprflow.ui"]
@@ -50,7 +50,7 @@ def test_launch_window_frozen_reexec(monkeypatch):
     captured = {}
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **k: captured.setdefault("cmd", cmd))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr("wisprflow.settings.window_is_open", lambda: False)
+    monkeypatch.setattr("wisprflow.ipc.window_is_open", lambda: False)
 
     ui.launch_window("historico")
     # Build empacotado: re-executa o próprio binário em modo janela.
@@ -62,9 +62,9 @@ def test_launch_window_dedup_quando_ja_aberta(monkeypatch):
     chamou = {"popen": False}
     cmd = {}
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: chamou.__setitem__("popen", True))
-    monkeypatch.setattr("wisprflow.settings.window_is_open", lambda: True)
+    monkeypatch.setattr("wisprflow.ipc.window_is_open", lambda: True)
     monkeypatch.setattr(
-        "wisprflow.settings.write_window_command", lambda s: cmd.__setitem__("screen", s)
+        "wisprflow.ipc.write_window_command", lambda s: cmd.__setitem__("screen", s)
     )
 
     ui.launch_window("config")

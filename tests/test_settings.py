@@ -6,7 +6,6 @@ Seguem a convenção do repo: nada de modelo, áudio ou GUI. A fixture ``data_di
 
 import json
 import multiprocessing as mp
-import os
 
 import pytest
 
@@ -78,52 +77,6 @@ def test_effective_device(data_dir):
     assert settings.effective_device() == "cuda"
 
 
-def test_runtime_write_read(data_dir):
-    assert settings.read_runtime() == {}
-    settings.write_runtime({"device": "xpu", "device_name": "Intel Arc", "version": "0.2.0"})
-    rt = settings.read_runtime()
-    assert rt["device"] == "xpu"
-    assert rt["device_name"] == "Intel Arc"
-
-
-def test_status_write_read_clear(data_dir):
-    assert settings.read_status() == {}
-    settings.write_status("gravando", "detalhe")
-    s = settings.read_status()
-    assert s["state"] == "gravando"
-    assert s["detail"] == "detalhe"
-    assert s["pid"] == os.getpid()
-    settings.clear_status()
-    assert settings.read_status() == {}
-
-
-def test_pid_alive():
-    assert settings.pid_alive(os.getpid()) is True
-    assert settings.pid_alive(0) is False
-    assert settings.pid_alive(2**31 - 1) is False  # pid altíssimo, improvável de existir
-    assert settings.pid_alive("nan") is False
-    assert settings.pid_alive(None) is False
-
-
-def test_window_lock_e_comando(data_dir):
-    assert settings.window_is_open() is False
-    settings.write_window_lock()  # grava o PID deste processo (vivo)
-    assert settings.window_is_open() is True
-    settings.clear_window_lock()
-    assert settings.window_is_open() is False
-    settings.write_window_command("config")
-    assert settings.read_window_command()["screen"] == "config"
-    settings.write_window_close()
-    cmd = settings.read_window_command()
-    assert cmd["action"] == "close"
-    assert cmd["ts"] > 0
-
-
-def test_window_is_open_pid_morto(data_dir):
-    (data_dir / "window.lock").write_text(str(2**31 - 1), encoding="utf-8")  # PID improvável
-    assert settings.window_is_open() is False
-
-
 def test_is_valid_hotkey():
     assert hotkey.is_valid_hotkey("right ctrl")
     assert hotkey.is_valid_hotkey("RIGHT CTRL")  # normaliza caixa/espaços
@@ -133,13 +86,6 @@ def test_is_valid_hotkey():
     assert not hotkey.is_valid_hotkey("ctrl + a")  # combo só com modificadores ('a' não é)
     assert not hotkey.is_valid_hotkey("")
     assert not hotkey.is_valid_hotkey("ab")  # mais de um caractere e fora do mapa
-
-
-def test_status_extra_acrescenta_progresso_sem_sobrescrever_base(data_dir):
-    settings.write_status("carregando", extra={"phase": "download", "progress": 0.5, "state": "x"})
-    s = settings.read_status()
-    assert s["state"] == "carregando"  # campo base não é sobrescrito pelo extra
-    assert s["phase"] == "download" and s["progress"] == 0.5
 
 
 # --- A4: só o que difere do padrão fica no arquivo; lock entre bandeja e janela ---

@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from wisprflow import config, settings
+from wisprflow import config, ipc, settings
 from wisprflow.ui.api import Api
 
 
@@ -72,7 +72,7 @@ def test_poll_command_close_destroi_a_janela(api):
     w = _FakeWindow()
     api.set_window(w)
     assert api.poll_command() == {}  # sem comando pendente
-    settings.write_window_close()
+    ipc.write_window_close()
     assert api.poll_command() == {}
     assert w.destroyed is True
     # comando já consumido: não destrói de novo
@@ -83,7 +83,7 @@ def test_poll_command_close_destroi_a_janela(api):
 
 def test_poll_command_close_preexistente_ignorado(data_dir):
     """Close deixado para trás não mata uma janela recém-aberta (baseline de ts)."""
-    settings.write_window_close()  # ANTES da janela existir
+    ipc.write_window_close()  # ANTES da janela existir
 
     class _FakeWindow:
         destroyed = False
@@ -361,7 +361,7 @@ def test_get_status_offline_sem_arquivo(api):
 
 
 def test_get_status_reflete_estado_com_pid_vivo(api):
-    settings.write_status("gravando")  # grava com o PID deste processo (vivo)
+    ipc.write_status(ipc.GRAVANDO)  # grava com o PID deste processo (vivo)
     assert api.get_status()["state"] == "gravando"
 
 
@@ -525,9 +525,9 @@ def test_dictionary_suggestion_dismiss(api, tmp_path):
 
 
 def test_get_status_repassa_progresso_do_carregamento(api):
-    settings.write_status(
-        "carregando",
-        extra={
+    ipc.write_status(
+        ipc.CARREGANDO,
+        progress={
             "phase": "download",
             "progress": 0.25,
             "stage": "download",

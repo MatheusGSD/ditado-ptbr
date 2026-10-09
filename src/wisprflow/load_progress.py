@@ -1,9 +1,9 @@
 """Progresso do preparo do modelo (download na 1ª vez + carregamento a cada início).
 
 Lógica pura, sem torch/transformers: o ``model.load_model`` informa etapas e
-frações, e este módulo converte isso em um único payload ``{phase, progress,
-stage, bytes_done, bytes_total}`` que o app publica no ``status.json`` para a
-janela desenhar a barra (a janela roda noutro processo, sem o modelo).
+frações, e este módulo converte isso em um único payload (``PAYLOAD_KEYS``) que o
+app publica no ``status.json`` para a janela desenhar a barra (a janela roda noutro
+processo, sem o modelo).
 
 As bibliotecas do Hugging Face reportam progresso via classes ``tqdm``;
 ``make_tqdm`` gera uma classe compatível (o mínimo usado por ``snapshot_download``,
@@ -39,6 +39,18 @@ STAGE_LABELS: dict[str, str] = {
     "adapter": "aplicando seu adapter pessoal",
     "warmup": "aquecendo o modelo",
 }
+
+# Toda chave que ``LoadProgress.snapshot`` pode devolver: é o progresso que o status.json
+# carrega até a janela (``wisprflow.ipc`` só repassa estas).
+PAYLOAD_KEYS = (
+    "phase",
+    "progress",
+    "stage",
+    "stage_label",
+    "stage_end",
+    "bytes_done",
+    "bytes_total",
+)
 
 
 def overall(stage: str, frac: float = 0.0) -> float:

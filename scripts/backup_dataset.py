@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 
-from wisprflow import config, settings  # noqa: E402
+from wisprflow import config, ipc  # noqa: E402
 
 DEFAULT_DEST = ROOT / "backups"
 METADATA = "metadata.jsonl"
@@ -59,7 +59,7 @@ def live_locks(data_dir: Path) -> list[str]:
             pid = int((data_dir / name).read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
             continue
-        if settings.pid_alive(pid):
+        if ipc.pid_alive(pid):
             alive.append(f"{name} (PID {pid})")
     return alive
 

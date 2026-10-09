@@ -16,7 +16,7 @@ import pytest
 # supported", que o importorskip do pytest ≥8.2 re-levanta sem este parâmetro). Ver test_hotkey.
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
-from wisprflow import polish, settings, snippets  # noqa: E402
+from wisprflow import ipc, polish, settings, snippets  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
 
 
@@ -86,7 +86,7 @@ def test_polimento_chamado_entra_na_latencia_e_publica_o_status(monkeypatch, wor
     monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": True})
     monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
     status = []
-    monkeypatch.setattr(settings, "write_status", lambda state, *a, **k: status.append(state))
+    monkeypatch.setattr(ipc, "write_status", lambda state, *a, **k: status.append(state))
 
     class Adapter:
         def generate(self, provider, messages, text):

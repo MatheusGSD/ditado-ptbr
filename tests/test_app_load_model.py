@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from wisprflow import app as appmod  # noqa: E402
-from wisprflow import config, settings  # noqa: E402
+from wisprflow import config, ipc, settings  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
 from wisprflow.model import LoadedModel  # noqa: E402
 
@@ -26,8 +26,8 @@ def test_model_info_segue_o_adapter_informado_pelo_carregador(monkeypatch, adapt
     monkeypatch.setattr(appmod, "load_model", lambda **kw: pedidos.append(kw) or loaded)
     monkeypatch.setattr(appmod, "warmup", lambda *a: None)
     monkeypatch.setattr(settings, "effective_device", lambda: "cpu")
-    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
-    monkeypatch.setattr(settings, "write_runtime", lambda *a, **k: None)
+    monkeypatch.setattr(ipc, "write_status", lambda *a, **k: None)
+    monkeypatch.setattr(ipc, "write_runtime", lambda *a, **k: None)
     monkeypatch.setattr(WisprApp, "_set_title", lambda self, msg: None)
     app = object.__new__(WisprApp)
     app._hotkey_name = "ctrl"

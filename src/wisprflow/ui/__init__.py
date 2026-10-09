@@ -33,12 +33,12 @@ def launch_window(screen: str | None = None) -> None:
 
     ``screen`` opcional ("historico"/"config") escolhe a tela inicial.
     """
-    from .. import settings
+    from .. import ipc
 
     # Instância única: se já há uma janela aberta, em vez de abrir outra, manda a
     # existente trocar de tela e vir à frente (ela lê o comando por polling).
-    if settings.window_is_open():
-        settings.write_window_command(screen)
+    if ipc.window_is_open():
+        ipc.write_window_command(screen)
         return
 
     extra = ["--tela", screen] if screen else []
@@ -83,4 +83,4 @@ def launch_window(screen: str | None = None) -> None:
     # pywebview); fecha a janela do TOCTOU entre dois cliques rápidos na bandeja.
     pid = getattr(proc, "pid", None)
     if pid:
-        settings.write_window_lock(pid)
+        ipc.write_window_lock(pid)

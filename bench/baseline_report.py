@@ -36,7 +36,15 @@ sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 import latency_report  # noqa: E402  (bench/, mesmo diretório)
 import lineup  # noqa: E402
 
-from wisprflow import __version__, config, polish, polish_local, settings, storage  # noqa: E402
+from wisprflow import (  # noqa: E402
+    __version__,
+    config,
+    ipc,
+    polish,
+    polish_local,
+    settings,
+    storage,
+)
 from wisprflow.datadir import DataDir  # noqa: E402
 from wisprflow.model import MODEL_FILES  # noqa: E402  (liga HF_HUB_OFFLINE: só lê o cache)
 
@@ -177,7 +185,7 @@ def adapter_info() -> dict:
 
 def device_info(probe: bool) -> dict:
     out = {
-        "runtime_json": settings.read_runtime(),  # retrato do último start do app
+        "runtime_json": ipc.read_runtime(),  # retrato do último start do app
         "settings_device": settings.load_settings().get("device"),
         "WISPRFLOW_FORCE_CPU": os.getenv("WISPRFLOW_FORCE_CPU"),
     }

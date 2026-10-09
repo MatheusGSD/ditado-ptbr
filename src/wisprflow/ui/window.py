@@ -52,7 +52,7 @@ def open_window(screen: str | None = None) -> None:
 
     import webview  # import pesado — lazy de propósito
 
-    from .. import settings
+    from .. import ipc
     from .api import Api
 
     url = _html_path().as_uri()
@@ -61,8 +61,8 @@ def open_window(screen: str | None = None) -> None:
 
     # Marca que há uma janela viva (instância única) e garante a limpeza do lock
     # mesmo em saída abrupta.
-    settings.write_window_lock()
-    atexit.register(settings.clear_window_lock)
+    ipc.write_window_lock()
+    atexit.register(ipc.clear_window_lock)
 
     # A ponte JS↔Python: o HTML chama window.pywebview.api.<metodo>(...).
     api = Api()
@@ -77,7 +77,7 @@ def open_window(screen: str | None = None) -> None:
     )
     api.set_window(window)  # permite ao "reusar" minimizar a janela antes de colar
     webview.start()
-    settings.clear_window_lock()  # janela fechada
+    ipc.clear_window_lock()  # janela fechada
 
 
 def main(argv: list[str] | None = None) -> None:

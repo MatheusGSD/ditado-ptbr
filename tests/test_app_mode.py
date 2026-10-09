@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
-from wisprflow import polish, settings, snippets  # noqa: E402
+from wisprflow import ipc, polish, settings, snippets  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
 
 
@@ -40,7 +40,7 @@ def quiet(monkeypatch):
     notes = []
     monkeypatch.setattr(WisprApp, "_notify", lambda self, msg: notes.append(msg))
     monkeypatch.setattr(WisprApp, "_set_title", lambda self, msg: None)
-    monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
+    monkeypatch.setattr(ipc, "write_status", lambda *a, **k: None)
     return notes
 
 

@@ -37,9 +37,9 @@ import pystray
 import sounddevice as sd
 
 from . import (
-    __version__,
     config,
     dictionary,
+    ipc,
     partials,
     pipeline,
     polish,
@@ -259,7 +259,7 @@ class WisprApp:
             )
             self._set_title("erro ao iniciar")
             self._notify(f"Erro ao iniciar: {detail}")
-            settings.write_status("erro", detail)  # senão a janela fica no banner "carregando…"
+            ipc.write_status(ipc.ERRO, detail)  # senão a janela fica no banner "carregando…"
             self._indicator.set_state("error")
             print(f"Erro ao iniciar: {exc}", flush=True)
 
@@ -275,7 +275,7 @@ class WisprApp:
 
     def _publish_load_progress(self, payload: dict) -> None:
         """Publica o avanço do preparo p/ a janela (status.json) e o tooltip da bandeja."""
-        settings.write_status("carregando", extra=payload)
+        ipc.write_status(ipc.CARREGANDO, progress=payload)
         verb = "baixando" if payload.get("phase") == "download" else "carregando"
         self._set_title(f"{verb} modelo... {round(payload.get('progress', 0) * 100)}%")
 
@@ -293,10 +293,8 @@ class WisprApp:
         self._asr_info = {"asr": config.MODEL_ID, "device": self._device, "adapter": loaded.adapter}
         # Retrato do runtime para a janela (processo separado) exibir o device
         # real sem importar torch nem carregar o modelo.
-        settings.write_runtime(
-            {"device": self._device, "device_name": name, "version": __version__}
-        )
-        settings.write_status("aguardando")
+        ipc.write_runtime(self._device, name)
+        ipc.write_status(ipc.AGUARDANDO)
         print(
             f"Modelo pronto ({self._device}: {name}). Segure [{self._hotkey_name}] para falar.",
             flush=True,
@@ -326,7 +324,7 @@ class WisprApp:
             audio, t_release, handsfree = self._work_queue.get()
             # Cada item republica seu próprio estado (não herda o "polindo" do anterior
             # durante backlog) → a sidebar reflete o item em processamento.
-            settings.write_status("transcrevendo")
+            ipc.write_status(ipc.TRANSCREVENDO)
             self._indicator.set_state(
                 resolve_state(
                     recording=self._recording,
@@ -339,7 +337,7 @@ class WisprApp:
                 self._process_audio(audio, t_release, handsfree=handsfree)
             except Exception as exc:
                 self._set_title(f"erro: {exc}")
-                settings.write_status("erro", str(exc))
+                ipc.write_status(ipc.ERRO, str(exc))
             finally:
                 # O orb volta ao estado real IMEDIATAMENTE — ficar âmbar por 3 s com
                 # o texto já colado lia como "delay estranho".
@@ -559,7 +557,7 @@ class WisprApp:
     def _polish_port(raw: str, terms: list[str]) -> tuple[str, dict, dict]:
         """Porta de polimento do pipeline: Configurações do momento + status "polindo"."""
         return polish.polish_dictation(
-            raw, terms, on_llm_start=lambda: settings.write_status("polindo")
+            raw, terms, on_llm_start=lambda: ipc.write_status(ipc.POLINDO)
         )
 
     # --- Atalho global ---
@@ -666,7 +664,7 @@ class WisprApp:
                 daemon=True,
                 name="PartialsLoop",
             ).start()
-        settings.write_status("gravando")
+        ipc.write_status(ipc.GRAVANDO)
         if self._icon:
             self._icon.icon = ICON_RECORDING
             self._set_title("gravando...")
@@ -689,13 +687,13 @@ class WisprApp:
             self._icon.icon = ICON_IDLE
             self._set_title("transcrevendo...")
         if audio is not None:
-            settings.write_status("transcrevendo")
+            ipc.write_status(ipc.TRANSCREVENDO)
             self._indicator.set_state("processing")
             self._work_queue.put((audio, t_release, False))
         else:
             self._indicator.set_state("idle")
             self._set_title("aguardando")
-            settings.write_status("aguardando")
+            ipc.write_status(ipc.AGUARDANDO)
 
     def _push_level(self, rms: float) -> None:
         """RMS do bloco de áudio → pulso do orb (chamado na thread do PortAudio)."""
@@ -727,10 +725,10 @@ class WisprApp:
         if busy or self._recording or self._speech_active:
             return
         if self._handsfree:
-            settings.write_status("maos-livres")
+            ipc.write_status(ipc.MAOS_LIVRES)
             self._set_title("mãos-livres — clique no widget para parar")
         else:
-            settings.write_status("aguardando")
+            ipc.write_status(ipc.AGUARDANDO)
             self._set_title("aguardando")
 
     # --- Modo mãos-livres (clique no orb / menu da bandeja) ---
@@ -808,7 +806,7 @@ class WisprApp:
                 daemon=True,
                 name="PartialsLoop",
             ).start()
-        settings.write_status("maos-livres")
+        ipc.write_status(ipc.MAOS_LIVRES)
         self._indicator.set_state("ready")
         self._set_title("mãos-livres — clique no widget para parar")
         self._notify("Mãos-livres ligado: fale e pause — o texto cola sozinho. Clique para parar.")
@@ -875,14 +873,14 @@ class WisprApp:
         if event == "start":
             self._speech_active = True
             self._indicator.set_state("listening")
-            settings.write_status("gravando")
+            ipc.write_status(ipc.GRAVANDO)
         elif event == "segment":
             self._speech_active = False
             self._indicator.set_text("")  # a prévia sai de cena; a colagem final assume
             self._enqueue_segment(audio)
 
     def _enqueue_segment(self, audio) -> None:
-        settings.write_status("transcrevendo")
+        ipc.write_status(ipc.TRANSCREVENDO)
         self._indicator.set_state("processing")
         self._work_queue.put((audio, time.perf_counter(), True))
 
@@ -895,7 +893,7 @@ class WisprApp:
             self._recorder.stop()
         except Exception:
             pass
-        settings.write_status("erro", f"mãos-livres: {detail}")
+        ipc.write_status(ipc.ERRO, f"mãos-livres: {detail}")
         self._indicator.set_state("error")
         self._notify(f"Modo mãos-livres desligado por erro: {detail}")
         time.sleep(3)
@@ -1051,7 +1049,7 @@ class WisprApp:
     def _quit(self, icon, item) -> None:
         # "Sair" encerra o app INTEIRO: a janela roda em processo separado e ficaria
         # órfã — pede a ela que feche (consumido no poll de ~1,2 s da janela).
-        settings.write_window_close()
+        ipc.write_window_close()
         if self._handsfree:  # sessão ligada: parar o stream/VAD antes de morrer
             try:
                 self._stop_handsfree()
@@ -1060,8 +1058,8 @@ class WisprApp:
         if self._hotkey:
             self._hotkey.stop()
         self._indicator.stop()
-        settings.clear_status()  # janela passa a mostrar "offline"
-        settings.clear_app_lock()  # libera a instância única
+        ipc.clear_status()  # a janela passa a mostrar "parado"
+        ipc.clear_app_lock()  # libera a instância única
         icon.stop()
 
     def _set_title(self, msg: str) -> None:
@@ -1137,17 +1135,17 @@ def main() -> None:
     # há console e o print é invisível — o clique parecia "não fazer nada"
     # (bandeja escondida no overflow). Abrimos a janela da instância que já
     # roda (launch_window traz a existente à frente se já estiver aberta).
-    if settings.app_is_running():
+    if ipc.app_is_running():
         print("Wisprflow já está em execução. Abrindo a janela.", flush=True)
         launch_window()
         return
-    settings.write_app_lock()
+    ipc.write_app_lock()
     # Libera o lock em qualquer saída do interpretador, não só pelo "Sair" da
     # bandeja (espelha o atexit do lock da janela em ui/window.py). Sem isto, uma
     # saída fora do menu deixa o lock com PID morto e, se o SO reusar esse PID,
     # bloquearia o próximo start. (Kill abrupto não dispara atexit; aí o
     # pid_alive em app_is_running cuida do lock órfão.)
-    atexit.register(settings.clear_app_lock)
+    atexit.register(ipc.clear_app_lock)
 
     WisprApp().run()
 
