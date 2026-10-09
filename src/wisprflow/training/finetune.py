@@ -24,15 +24,11 @@ import torch
 from datasets import Dataset
 from jiwer import wer as compute_wer
 from peft import LoraConfig, PeftModel, get_peft_model
-from transformers import (
-    AutoModelForSpeechSeq2Seq,
-    AutoProcessor,
-    Seq2SeqTrainer,
-    Seq2SeqTrainingArguments,
-)
+from transformers import Seq2SeqTrainer, Seq2SeqTrainingArguments
 
 from .. import config
 from ..datadir import DataDir
+from ..model import MODEL_FILES, load_pretrained
 from ..storage import HistoryStore
 from .selection import training_text
 
@@ -164,16 +160,13 @@ def run_finetune(epochs: int = 3, batch_size: int = 4):
     print(f"Dispositivo: {device}")
     print("Carregando modelo base...", flush=True)
 
-    try:
-        processor = AutoProcessor.from_pretrained(config.MODEL_ID)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(config.MODEL_ID, dtype=dtype)
-    except Exception:
-        os.environ["HF_HUB_OFFLINE"] = "0"
-        print("Cache não encontrado, baixando modelo...", flush=True)
-        processor = AutoProcessor.from_pretrained(config.MODEL_ID)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(config.MODEL_ID, dtype=dtype)
-
-    model = model.to(device)
+    # Mesmo carregador do app: cache primeiro e, se faltar, download com a rede ligada só
+    # durante a busca (mudar só os.environ depois do import do hub não liga a rede). O
+    # adapter fica de fora: aqui ele é carregado treinável, mais abaixo.
+    loaded = load_pretrained(
+        config.MODEL_ID, "speech-seq2seq", device=device, dtype=dtype, files=MODEL_FILES
+    )
+    processor, model = loaded.preprocessor, loaded.model
 
     # Configurações necessárias para fine-tuning
     model.config.forced_decoder_ids = None

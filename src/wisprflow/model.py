@@ -154,6 +154,7 @@ def load_pretrained(
     progress: LoadProgress | None = None,
     files: Sequence[str] | None = None,
     adapter_dir: str | Path | None = None,
+    dtype: Any = None,
 ) -> LoadedModel:
     """Carrega pré-processador + modelo da Hugging Face, pronto para inferência.
 
@@ -165,7 +166,8 @@ def load_pretrained(
     sem, o próprio ``from_pretrained`` busca o que precisar (sem bytes no progresso).
 
     ``kind``: ``"speech-seq2seq"`` (Whisper) ou ``"causal-lm"`` (LLM). ``device``
-    padrão = ``config.get_device()``; dtype = ``config.get_dtype(device)``. Se
+    padrão = ``config.get_device()``; ``dtype`` padrão = ``config.get_dtype(device)`` (o
+    treino pede ``torch.float32`` mesmo onde a inferência usa float16). Se
     ``adapter_dir`` tiver um ``adapter_config.json``, aplica o adapter PEFT por cima —
     falhar nisso só avisa e segue com o modelo base (``adapter=False``). ``progress``
     (opcional) recebe as etapas libs → processor → weights → device → adapter.
@@ -186,7 +188,8 @@ def load_pretrained(
     model_cls = getattr(transformers, model_name)
     if device is None:
         device = config.get_device()
-    dtype = config.get_dtype(device)
+    if dtype is None:
+        dtype = config.get_dtype(device)
 
     def from_pretrained():
         stage("processor")

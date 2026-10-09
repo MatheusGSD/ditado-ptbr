@@ -149,6 +149,13 @@ def test_cache_quente_carrega_sem_ligar_a_rede(hub):
     assert hub.snapshots == []
 
 
+def test_dtype_explicito_vale_sobre_o_do_dispositivo(hub):
+    # O treino carrega em fp32 mesmo onde a inferência usaria float16 (XPU/CUDA).
+    hub.cached.add("Org/LLM")
+    loaded = model.load_pretrained("Org/LLM", "causal-lm", device="cpu", dtype="fp32-treino")
+    assert loaded.model.dtype == "fp32-treino"
+
+
 def test_llm_fora_do_cache_baixa_com_a_rede_ligada_e_volta_ao_offline(hub):
     loaded = model.load_pretrained("Org/LLM", "causal-lm")
     assert loaded.model.model_id == "Org/LLM" and loaded.device == "cpu"
