@@ -34,6 +34,9 @@ from . import config
 
 _REPLACE_ATTEMPTS = 10
 _REPLACE_BACKOFF_S = 0.05
+# Leitura que cruza uma troca (``os.replace``) no Windows: preso por instantes.
+_READ_ATTEMPTS = 5
+_READ_BACKOFF_S = 0.01
 
 
 class DataDir:
@@ -67,12 +70,23 @@ def read_json(path: str | Path, kind: type = dict):
 
     Arquivo ausente, preso por outro programa, ilegível (JSON ou UTF-8 inválido) ou com
     outro tipo na raiz devolvem ``kind()`` vazio — um objeto novo a cada chamada.
+
+    Preso (``PermissionError``) ganha novas tentativas curtas (~50 ms no total): no
+    Windows, ler no instante em que o outro processo troca o arquivo falha por um
+    momento, e o vazio ali valeria como "preferências no padrão" (o watcher da bandeja
+    trocaria o atalho pelo padrão até a próxima mudança).
     """
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return kind()
+    for attempt in range(_READ_ATTEMPTS):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            break
+        except PermissionError:
+            if attempt == _READ_ATTEMPTS - 1:
+                return kind()
+            time.sleep(_READ_BACKOFF_S)
+        except (OSError, ValueError):
+            return kind()
     return data if isinstance(data, kind) else kind()
 
 

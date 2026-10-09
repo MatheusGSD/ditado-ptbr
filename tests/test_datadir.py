@@ -79,6 +79,32 @@ def test_pasta_no_lugar_do_arquivo_devolve_o_vazio(tmp_path):
     assert read_json(tmp_path / "x.json", list) == []
 
 
+def test_leitura_presa_por_instantes_le_o_conteudo(tmp_path, monkeypatch):
+    path = tmp_path / "x.json"
+    path.write_text('{"hotkey": "right alt"}', encoding="utf-8")
+    real_open, calls = open, []
+
+    def troca_em_andamento(*args, **kwargs):  # o outro processo faz os.replace agora
+        calls.append(args[0])
+        if len(calls) < 3:
+            raise PermissionError(13, "arquivo em uso")
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(datadir, "open", troca_em_andamento, raising=False)
+    monkeypatch.setattr(datadir, "_READ_BACKOFF_S", 0)
+    assert read_json(path) == {"hotkey": "right alt"}  # não cai no padrão
+    assert len(calls) == 3
+
+
+def test_leitura_presa_de_vez_devolve_o_vazio(tmp_path, monkeypatch):
+    def sempre_preso(*args, **kwargs):
+        raise PermissionError(13, "arquivo em uso")
+
+    monkeypatch.setattr(datadir, "open", sempre_preso, raising=False)
+    monkeypatch.setattr(datadir, "_READ_BACKOFF_S", 0)
+    assert read_json(tmp_path / "x.json", list) == []
+
+
 # --- gravação atômica ------------------------------------------------------------------
 
 
