@@ -5,9 +5,9 @@ A bandeja e a janela são processos distintos que leem e gravam os mesmos arquiv
 
 * **Onde** — ``DataDir(root)`` dá o caminho de cada arquivo/pasta sob ``root``; sem
   ``root``, usa o ``config.DATA_DIR`` lido na construção. Nada é criado. Os stores
-  (``settings``, ``dictionary``, ``snippets``, ``storage``) montam um ``DataDir()`` a
-  cada operação, então trocar ``config.DATA_DIR`` redireciona todos de uma vez (é o
-  que a fixture ``data_dir`` dos testes faz).
+  (``settings``, ``dictionary``, ``snippets``, ``storage.HistoryStore``) montam um
+  ``DataDir()`` na hora do uso, nunca na importação, então trocar ``config.DATA_DIR``
+  redireciona todos de uma vez (é o que a fixture ``data_dir`` dos testes faz).
 * **Ler** — ``read_json(path, kind)``: o conteúdo se for um ``kind`` (``dict`` ou
   ``list``); senão ``kind()`` vazio. Arquivo ausente, preso, corrompido ou de outro
   tipo não levanta: quem lê a cada ditado (dicionário, snippets) nunca derruba o ditado.
