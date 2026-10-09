@@ -10,7 +10,8 @@ that transcribes voice and injects text at the cursor, like Wisprflow. The repo 
 an adaptive training loop (collect → analyze errors → generate phrases → read aloud →
 fine-tune LoRA adapter).
 
-The project is an installable Python package under `src/wisprflow/`.
+The project is an installable Python package under `src/wisprflow/`. Domain terms (ditado,
+captura, entrega, bandeja, janela…) are defined in `GLOSSARY.md`; use them as defined there.
 
 ## Running
 
@@ -43,81 +44,77 @@ regardless. Models keep being released and retired: `python bench/check_models.p
 cloud model ID in use (code defaults, UI suggestions, settings, `.env`, benches) against the public
 OpenRouter catalog; re-run the relevant bench before changing a default.
 
-The optional **LLM polish** is **off by default** and configured in the window
-(Configurações → Polimento por LLM) or from the tray ("Modo de ditado": Rápido / Com
-polimento — same `settings.json`, effective on the next dictation): `settings.polish_enabled`
-+ a `polish_provider`:
-- `"embedded"` (offline, in-process) — a Hugging Face causal LM loaded **inside the app like
-  Whisper** (transformers + torch, reusing `config.get_device()`); `embedded_model` (default
-  `Qwen/Qwen2.5-1.5B-Instruct`), **no server, no key**. Implemented in `polish_local.py`.
-  Trade-off: full precision = more RAM than a GGUF server. Not blocked by Python 3.14 (uses the
-  same torch the Whisper model already runs on).
-- `"local"` (offline) — any OpenAI-compatible **server** on the machine (Ollama on `:11434`,
-  llama-server on `:8080`) via `local_endpoint` + `local_model`, **no API key**. GGUF = lighter
-  on CPU than `"embedded"`.
-- `"openrouter"` (cloud, default) — `openrouter_model` (default `google/gemini-3.1-flash-lite`,
-  chosen by `bench/`) + `openrouter_api_key` (same `OPENROUTER_API_KEY`, fallback to env/`.env`).
+The optional **LLM polish** is **off by default**, toggled in the window (Configurações →
+Polimento por LLM) or the tray ("Modo de ditado"), effective on the next dictation. `polish.py`
+is the only module that knows providers (`polish.CATALOG`):
+- `"embedded"` (offline) — HF causal LM **inside the app like Whisper** (same loader and device
+  choice; adapter `polish_local.py`), no server/key; full precision = more RAM than GGUF.
+- `"local"` (offline) — OpenAI-compatible server on the machine (Ollama `:11434`, llama-server
+  `:8080`), no key; GGUF = lighter on CPU.
+- `"openrouter"` (cloud, default) — `google/gemini-3.1-flash-lite` (chosen by `bench/`); key
+  from settings → `OPENROUTER_API_KEY` env → `.env`.
 
-The HTTP providers (`local`/`openrouter`) call the REST API via stdlib `urllib` from `polish.py`
-(no `openai`/`requests` in core, so it ships in the frozen `.exe`); `embedded` runs
-`model.generate()` in-process. All run between `transcribe()` and paste and **fall back to the
-raw text on any failure** — never blocking dictation. Every provider's output also passes
-`polish.check_output()` (deterministic, model-independent): empty output, a lost voice command
-(`commands.lost_command`) or an output far longer than the dictation (an assistant-style
-answer) → raw text. `polish_with_reason()` (both modules) returns `(text, reason)`; the HTTP
-timeout is a **total** deadline (the request runs in a thread; socket timeouts alone are
-per-operation); the embedded model loads in the background (`polish_local.preload`, at
-startup/when enabled) and dictations never wait for it — raw text with reason "carregando
-modelo" meanwhile, no retry storm after a failed download. Each dictation records
-`model_info` (ASR, device, adapter, and `polish` = mode/provider/model/outcome/reason);
-`wisprflow.telemetry` groups them by mode and provider · model for the window and
-`bench/latency_report.py`. `embedded`/`local` keep the 100%-offline
-mode truly offline; keep polish optional regardless. See memory for model choices
-(Qwen2.5-1.5B / Tucano2 / Gemma).
+**One contract for every provider**, enforced once in `polish._polish` (adapters in
+`polish.ADAPTERS` only talk to the model): polish never raises nor blocks dictation — any
+failure pastes the raw text with a reason from the single vocabulary `polish.REASONS`; every
+output passes `check_output()` (empty, a lost voice command, or far longer than the dictation
+= an assistant-style answer → raw). HTTP uses stdlib `urllib` (ships in the frozen `.exe`)
+under a **total** deadline (the request runs in a thread). The embedded model preloads in the
+background (`polish.preferences_loaded`) and dictations never wait for it: raw text with reason
+"carregando modelo", no polish latency recorded, no retry storm after a failed load. Each
+dictation records `model_info` (ASR, device, adapter, polish mode/provider/model/outcome/
+reason), aggregated only by `telemetry.summarize()` (window footer, `bench/latency_report.py`).
+Keep polish optional; `embedded`/`local` keep the offline mode truly offline. See memory for
+model choices (Qwen2.5-1.5B / Tucano2 / Gemma).
 
 First run downloads ~3 GB (only `model.MODEL_FILES` — the repo also holds ~7 GB of the author's
-training leftovers), cached by Hugging Face. `wisprflow.model` sets `HF_HUB_OFFLINE=1` before
-importing transformers to avoid rate-limit (429) errors; `is_model_cached()` decides between
-`download_model()` (temporarily online — the hub reads the flag at import, so `_online()` also
-flips `huggingface_hub.constants`) and loading from cache. `load_progress.LoadProgress` turns
-download bytes + load stages into a `status.json` payload that the window renders as a progress bar.
+training leftovers). `wisprflow.model` sets `HF_HUB_OFFLINE=1` before importing transformers to
+avoid rate-limit (429) errors. `model.load_pretrained()` is the one HF loader (Whisper, embedded
+polish LLM, fine-tuning): cache first; on failure it downloads inside `_online()` — which flips
+the env var **and** `huggingface_hub.constants` (read at import) and restores both — and
+retries once. `is_model_cached()` is only a startup hint. `load_progress.LoadProgress` turns
+download bytes + load stages into the window's progress bar.
 
 ## Architecture
 
 ```
 src/wisprflow/
-├─ config.py        # MODEL_ID, SAMPLE_RATE, HOTKEY, thresholds, data paths,
+├─ config.py        # MODEL_ID, SAMPLE_RATE, HOTKEY, thresholds, DATA_DIR resolution,
 │                   #   get_device()/get_dtype()/get_device_name(). torch imported lazily.
-├─ model.py         # load_model(), transcribe(), warmup() — single shared source
+├─ datadir.py       # DataDir (every file under DATA_DIR) + tolerant read_json / atomic write_json
+├─ settings.py      # preferences only (settings.json): per-key schema Pref(default, check, secret)
+├─ ipc.py           # canal bandeja↔janela: estado do app, runtime, presence locks, window commands
+├─ model.py         # load_pretrained() (single HF loader); Whisper load_model()/transcribe()/warmup()
+├─ load_progress.py # pure: LoadProgress (download bytes + load stages → progress payload), tqdm shim
+├─ app.py           # WisprApp: only wires tray, hotkey, orb, session and worker + main()
+├─ session.py       # DictationSession: PTT × mãos-livres, VadLoop, live preview, project() of state
+├─ pipeline.py      # pure pipeline de ditado: run(raw, …) → Undo | FinalText
+├─ polish.py        # provedor de polimento: catalog, single contract, HTTP adapter, pipeline port
+├─ polish_local.py  # embedded adapter: HF causal LM in-process (one active model, background preload)
+├─ history.py       # pure entrada do histórico: new-entry fields, view(), predicates, entrega
 ├─ storage.py       # HistoryStore: metadata.jsonl + audio/ under a cross-process lock (portalocker)
-├─ telemetry.py     # pure: dictation mode / polish provider·model / outcome (legacy entries too)
-├─ load_progress.py # pure: LoadProgress (download bytes + load stages → status payload), tqdm shim
-├─ app.py           # WisprApp (tray + hotkey + transcription worker) + main()
+├─ telemetry.py     # pure: summarize() — latency by stage, mode, provedor · modelo, outcome
+├─ dictionary.py    # personal dictionary: pure replace/vocabulary/suggestions + load/save
+├─ commands.py      # voice commands (fixed set, pure; owns normalize_utterance) · snippets.py
+├─ vad.py           # mãos-livres VAD: pure Chunker/SegmentAssembler/paste_separator + lazy SileroVad
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
-├─ polish.py        # LLM cleanup via OpenAI-compat HTTP (OpenRouter OR local server, stdlib urllib)
-├─ polish_local.py  # "embedded" provider: HF causal LM in-process via transformers (like Whisper)
-├─ dictionary.py    # personal dictionary: pure apply_replacements()/vocabulary_terms() + load/save (dictionary.json)
-├─ commands.py      # voice commands (fixed set, pure): "novo parágrafo"/"nova linha" inline → \n; "apaga isso"/"desfazer" full-utterance → undo
-├─ snippets.py      # snippets: spoken trigger (full utterance) → template text pasted verbatim (snippets.json)
-├─ partials.py      # live preview (F1): pure build_window()/tail() for partial transcripts while recording
-├─ vad.py           # hands-free VAD (F3): pure Chunker/SegmentAssembler + lazy SileroVad wrapper (silero-vad, CPU)
-├─ autostart.py     # OS autostart (schtasks / launchd / XDG)
-├─ launcher.py      # clickable shortcut to open the app per OS (Windows .lnk run-as-admin)
+├─ autostart.py     # OS autostart (schtasks / launchd / XDG) · launcher.py: shortcut (.lnk run-as-admin)
+├─ ui/              # janela process: window.py (pywebview), api.py (JS bridge), web/index.html
 ├─ platform/        # OS integration (detected via sys.platform; never imports stdlib `platform`)
 │  ├─ hotkey.py     # HotkeyListener (pynput) — push-to-talk
-│  ├─ clipboard.py  # paste_text() — clipboard + Ctrl/Cmd+V via pynput
+│  ├─ clipboard.py  # paste_text()/copy_text()/send_undo() — clipboard + Ctrl/Cmd+V via pynput
 │  ├─ terminal.py   # open_terminal() — new terminal window per OS
-│  ├─ widget.py     # OrbWidget — floating always-visible orb (state colors, RMS pulse, drag; click = hands-free). Win32 WS_EX_NOACTIVATE so clicks don't steal focus
+│  ├─ widget.py     # OrbWidget — floating orb (state colors, RMS pulse, drag; click = mãos-livres). Win32 WS_EX_NOACTIVATE so clicks don't steal focus
 │  ├─ indicator.py  # RecordingIndicator — Tk "● ouvindo" overlay (fallback when orb_enabled=False)
 │  └─ logfile.py    # setup_logging() — redirect stdout/stderr when frozen
 └─ training/
-   ├─ data_collector.py   # DataCollector → dataset/metadata.jsonl + dataset/audio/*.wav
-   ├─ error_analyzer.py   # analyze_errors() — per-word error rates from read_aloud entries
+   ├─ data_collector.py   # DataCollector.save(audio, fields) → HistoryStore (fields built by history)
+   ├─ error_analyzer.py   # analyze_errors() — per-word error rates (training label vs transcription)
    ├─ adaptive_generator.py # generate_sentences() via OpenRouter; sentence queue helpers
-   ├─ read_aloud.py       # guided reading session (records labeled audio, computes WER)
-   ├─ selection.py        # training_text() — pure helper: pick human-verified target text
+   ├─ read_aloud.py       # leitura guiada session (records labeled audio, computes WER)
+   ├─ selection.py        # training_text() — ASR target = history.training_label
    ├─ polish_dataset.py   # export cru→limpo pairs (ground_truth/polished) → instruct JSONL for polish LoRA
-   └─ finetune.py         # LoRA/PEFT fine-tuning → dataset/adapter/ (auto-loaded next start)
+   └─ finetune.py         # LoRA/PEFT fine-tuning → DATA_DIR/adapter/ (auto-loaded next start)
 ```
 
 Detailed docs: `docs/ARCHITECTURE.md`, `docs/PLATFORMS.md`, `docs/CONTRIBUTING.md`,
@@ -134,49 +131,46 @@ Detailed docs: `docs/ARCHITECTURE.md`, `docs/PLATFORMS.md`, `docs/CONTRIBUTING.m
 `model.generate(language="portuguese", task="transcribe")`. Generates text with punctuation
 and normal casing.
 
-### Personal dictionary
+### Pipeline de ditado
 
-`wisprflow.dictionary` (PT-BR feature, "jeito Wispr") stores user terms in `dictionary.json`
-(DATA_DIR) as a list of two entry types: `{"from":"git rab","to":"git rebase"}` (mapping) and
-`{"from":"","to":"Helena Prado"}` (vocab-only). Two effects, wired in `app._process_audio`,
-which reads the dict **fresh per transcription** (window edits apply live): (1) `vocabulary_terms()`
-→ injected into the polish prompt via `polish.build_messages(text, terms)` (shared by HTTP and
-embedded providers), only when polish is on; (2) `apply_replacements()` (pure, single regex,
-whole-word, case-insensitive, longest-first, `to` verbatim) runs as the **last step before paste**,
-always-on and 100% offline. The deterministic replace is reapplied each run, so it is NOT saved as
-`polished` (keeps the distillation signal clean). UI tab + bridge: `ui/api.py`
-get/save_dictionary (sanitizes server-side) ↔ the Dicionário screen in `ui/web/index.html`.
-**Phase 2 (auto-suggest):** `suggest_from_corrections()` (pure — difflib over
-`transcription`→`ground_truth` history pairs) surfaces recurring corrections as one-click
-dictionary entries; bridge `get_dictionary_suggestions`/`accept_suggestion`/`dismiss_suggestion`
-(dismissed pairs tracked in `dictionary_dismissed.json`), shown as a "Sugestões" section on the
-Dicionário screen.
+`pipeline.run()` (pure, never raises) decides what a transcrição crua becomes;
+`app._process_audio` transcribes, reads `dictionary.json`/`snippets.json` **fresh per
+dictation** (window edits apply live), passes `polish.polish_dictation` as the polish port and
+performs the effects. First match wins:
+1. **Comando de voz** as the whole utterance ("apaga isso", "desfazer"…) → `Undo`: Ctrl+Z /
+   Cmd+Z via `platform.clipboard.send_undo`, **without pasting or saving**.
+2. Whole-utterance text command ("Parágrafo." alone → `\n\n`) → pasted verbatim.
+3. **Snippet** (whole utterance equals a trigger, via `commands.normalize_utterance`) → the
+   template **verbatim, skipping polish and dictionary** (authored text, not Whisper output).
+4. **Ditado normal** → polish (dictionary `vocabulary_terms()` in the prompt) →
+   `dictionary.apply_replacements()` (single regex, whole-word, case-insensitive,
+   longest-first; always on, offline) → `commands.apply_inline()` ("novo parágrafo"/"nova
+   linha" → `\n\n`/`\n`, **last step before paste**).
 
-### Voice commands & snippets
+A failing step keeps the previous text (a port exception → raw, reason `erro: <tipo>`).
+`polished` is set only when the LLM changed the text — the dictionary replace is deterministic
+and reapplied each run, so it stays out of `polished` (clean distillation signal). Inline
+commands, and "apaga isso" amid other words (content), survive polish verbatim (few-shot +
+`check_output`). `dictionary.suggest_from_corrections()` turns recurring
+`history.correction_pair`s into one-click dictionary suggestions.
 
-`wisprflow.commands` (fixed set, pure, zero project deps — owner of `normalize_utterance`):
-inline "novo parágrafo"/"nova linha" become `\n\n`/`\n` via `apply_inline()` (**last step
-before paste**, after polish+dictionary; polish few-shot examples keep the phrase, and
-"apaga isso" said along with other words, which is content, verbatim);
-full-utterance "apaga isso"/"apagar isso"/"desfazer" → `match_full_command()` → 
-`platform.clipboard.send_undo()` (Ctrl+Z / Cmd+Z), short-circuiting `_process_audio`
-**without pasting or saving** (action, not content). `wisprflow.snippets` (user data,
-dictionary.py clone): `snippets.json` list of `{trigger, text}`; fires when the **whole
-utterance** equals the trigger (via `normalize_utterance`) → pastes the template
-**verbatim, skipping polish and dictionary** (the text is authored, not Whisper output);
-the raw pair is still saved for the flywheel. Precedence: command > snippet > normal
-dictation. Both read fresh per dictation (window edits apply live); UI = Snippets screen
-(editable list + static voice-command card), bridge `get_snippets`/`save_snippets`.
+### Sessão de ditado and threads
+
+`session.DictationSession` owns everything between the microphone and the worker queue;
+PTT and mãos-livres exclude each other (one mic owner). Each PTT recording or mãos-livres
+session is a `Capture`, carried by every `WorkItem`. `session.project()` is the single mapping
+from session state to estado do app, orb and tray title.
 
 | Thread | Role |
 |---|---|
 | Main | `pystray` message loop (blocks) |
-| pynput Listener | Fires `_start_recording` / `_stop_recording` (no-op during hands-free) |
-| sounddevice | Runs during PTT recording or hands-free session; PTT appends frames, hands-free feeds a chunk queue (blocksize=512, accumulate=False) |
-| `TranscriptionWorker` (daemon) | Drains `queue.Queue` of `(audio, t_release, handsfree)` → transcribe → polish → dictionary → **save (`delivery` pending) → paste → update the same entry (`sent`/`failed`)** (with per-stage `latency` telemetry; `persist` = the pre-paste save, included in `total`). A paste exception never loses the dictation nor kills the worker; nothing is re-pasted without a user click. Hands-free items get smart spacing on paste (`vad.paste_separator`): consecutive segments would otherwise glue ("esperava.O deploy"); only the pasted text gets the prefix (`paste_payload`), the saved raw/polished pair stays clean |
-| `PartialsLoop` (daemon, per PTT recording or hands-free session) | Live preview: transcribes the ≤28 s buffer tail every ~1.5 s under `_model_lock` (skip-if-busy); display-only. Frame source is a callable: `Recorder.snapshot` (PTT) or `SegmentAssembler.snapshot` (hands-free = in-progress speech only) |
-| `VadLoop` (daemon, per hands-free session) | 512-sample chunks → Silero prob → `SegmentAssembler` → speech segments into the same work queue |
-| `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles hands-free (Tk-thread callbacks only spawn/flag) |
+| pynput Listener | `session.ptt_press`/`ptt_release` (never raise: an exception kills the listener) |
+| sounddevice | During PTT (appends frames) or mãos-livres (chunk queue, blocksize=512, accumulate=False) |
+| `TranscriptionWorker` (daemon) | `session.next_work()` → transcribe → `pipeline.run` → **save (`delivery` pending) → paste → update the same entry (`sent`/`failed`)**, with per-stage `latency` (`persist` = the pre-paste save, included in `total`). A paste exception never loses the dictation nor kills the worker. Mãos-livres spacing: `Capture.payload` prefixes `vad.paste_separator` against that capture's own last successful paste; only the pasted text gets it (`paste_payload`) |
+| `PartialsLoop` (daemon, per capture) | Live preview: transcribes the ≤28 s tail every ~1.5 s under `_model_lock` (skip-if-busy); display-only |
+| `VadLoop` (daemon, per mãos-livres session) | 512-sample chunks → Silero → `SegmentAssembler` → segments into the same queue |
+| `SettingsWatch` (daemon) | `ipc.change_token(settings.json)` ~1 s: hotkey hot-swap (not mid-recording), mic, `polish.preferences_loaded`, menu marks |
+| `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles mãos-livres (`toggle_handsfree()` blocks → spawned thread, never the Tk one) |
 
 Text injection: `platform.clipboard.paste_text()` saves the clipboard, copies, sends
 Ctrl+V (Cmd+V on macOS) via pynput, restores (also on failure, and only if the clipboard still
@@ -184,13 +178,27 @@ holds our text — a copy the user made meanwhile is kept); it raises on failure
 records it. Tray icons are in-memory PIL images. Tray menu launches training modules in a new
 terminal via `platform.terminal.open_terminal`. On Windows pystray only redraws the menu after
 its own actions or `icon.update_menu()`: dynamic check marks refresh via `WisprApp._refresh_menu`
-(settings watcher, hands-free toggle); avoid `enabled=` callables that depend on other state.
+(settings watcher, mãos-livres toggle); avoid `enabled=` callables that depend on other state.
 
-**Settings (`settings.json`):** `save_settings()` is a read-merge-write under a cross-process
-lock (`settings.lock`, tray × window), unique temp + retry, and stores **only values that differ
-from `DEFAULTS`** (a new default reaches users who never chose otherwise; old files lose their
-frozen defaults on the next save). A locked/unreadable file makes the save fail rather than
-wipe other choices.
+### Bandeja ↔ janela
+
+Separate processes that talk only through files in DATA_DIR, whose meaning only `ipc` knows
+(`status.json` estado do app, `runtime.json`, `app.lock`/`window.lock` presence by PID,
+`window_cmd.json`). Liveness is one rule: the bandeja is alive when `app.lock` holds a live
+PID; otherwise — or while `status.json` comes from another PID — the window shows "parado"
+(never published). `ipc.DISPLAY` labels each state; the JS only paints. Pollers compare
+`ipc.change_token(path)` instead of re-reading.
+
+### Settings (`settings.json`)
+
+`settings.py` holds preferences only, each declared once in `_SCHEMA` as `Pref(default, check,
+secret)`; defaults owned elsewhere are referenced (`vad.DEFAULT_*`; polish choices `""` =
+catalog default). An invalid stored value reads as the default. `save_settings()` validates the
+whole partial first (`InvalidPreference` names the key; nothing written), then read-merge-writes
+under a cross-process lock (`settings.lock`, tray × window) storing **only non-defaults** (a new
+default reaches users who never chose otherwise); a locked/unreadable file fails the save rather
+than wiping choices. Secrets (`openrouter_api_key`) never reach the window; only
+`Api.set_polish` changes the key. Hotkey/mic apply live, polish next dictation, device on restart.
 
 ## Data paths
 
@@ -199,31 +207,35 @@ wipe other choices.
 by `pyproject.toml` at the root) → `./dataset` in cwd (frozen build or explicit per-run choice)
 → OS user-data dir (`platformdirs`). The repo-source step comes before `./dataset` so the tray
 and window (separate processes, launched from the elevated shortcut/autostart with cwd=System32)
-agree on one directory. Audio + metadata + LoRA adapter + sentence queue + personal dictionary (`dictionary.json`) + snippets (`snippets.json`) all live under it. If
-`dataset/adapter/adapter_config.json` exists at startup, a PEFT adapter is loaded on top of the
-base model.
+agree on one directory. `datadir.DataDir()` is the one place that knows where each file lives
+under it; stores build it **at use time, never at import**, so swapping `config.DATA_DIR`
+redirects them all (the `data_dir` fixture in `tests/conftest.py`). JSON goes through
+`datadir.read_json` (missing/locked/corrupt → empty) and `write_json` (atomic). If
+`adapter/adapter_config.json` exists at startup, a PEFT adapter is loaded on top of Whisper.
 
-**History storage:** every read/write of `metadata.jsonl` goes through `storage.HistoryStore`
-(tray, window, training readers, bench) — never open the file directly. One exclusive lock
-(`DATA_DIR/metadata.lock`; portalocker has no shared lock on Windows without pywin32) for reads
-and writes; each operation re-reads inside the lock. Rewrites: unique temp + fsync +
-`os.replace` with retry (OneDrive/antivirus hold files open); untouched lines stay byte-identical
-(the real file is CRLF). Unreadable lines are skipped, reported (`Snapshot.invalid`) and kept
-verbatim. WAV + line are written under the same lock (`delete_all` never races a save). New IDs
-are `<ms>-<8 hex>` (legacy numeric IDs remain valid; IDs are always compared as strings).
-`training_entries()` excludes the eval corpus (`DATA_DIR/eval/corpus_v*.jsonl`, docs/AVALIACAO.md).
-**Delivery (A2):** new dictations store `final_text` (what was pasted, after polish/dictionary/
-snippet/commands; never a training label) and `delivery` = `{state, attempts, at, error?}` with
-`storage.DELIVERY_*` states. The tray saves `pending` with a 1 s lock deadline
-(`PENDING_SAVE_TIMEOUT_S`; on failure it pastes anyway and saves after), and at startup
-`mark_interrupted()` turns leftover `pending` into `unknown`. The window shows failed/unknown
-entries with "Tentar colar novamente" (`Api.retry_paste`, explicit click only); the tray has
-"Copiar último ditado" (in-memory last result, works even if the save failed).
-**History display (A3):** `ui/api.py` shows ground_truth > final_text > polished > transcription
-(presence checks, no `strip`: a `"\n\n"` final is content) plus a "versões" panel (Original/
-Polido/Final/Correção, equal neighbors merged). Editing always starts from the original
-transcription (or the previous correction), never the polished text — `ground_truth` is the
-ASR training label and the source of dictionary suggestions.
+**History storage:** all `metadata.jsonl` I/O goes through `storage.HistoryStore` (tray,
+window, training readers, bench). One exclusive lock (`DATA_DIR/metadata.lock`; portalocker has
+no shared lock on Windows without pywin32) for reads and writes; each operation re-reads inside
+the lock. Rewrites: unique temp + fsync + `os.replace` with retry (OneDrive/antivirus hold files
+open); untouched lines stay byte-identical (the real file is CRLF). Unreadable lines are
+skipped, reported (`Snapshot.invalid`) and kept verbatim. WAV + line are written under the same
+lock (`delete_all` never races a save). New IDs are `<ms>-<8 hex>` (legacy numeric IDs remain
+valid; IDs are always compared as strings). `training_entries()` excludes the eval corpus
+(`DATA_DIR/eval/corpus_v*.jsonl`, docs/AVALIACAO.md).
+**Entrada do histórico:** pure `history.py` owns every rule decided by looking at one entry
+(new-entry fields, versions, correction base, predicates, entrega transitions); tray, window,
+training and bench ask it instead of reading fields — the window's JS only paints.
+**Delivery (A2):** new dictations store `final_text` (what was pasted; never a training label)
+and `delivery` = `{state, attempts, at, error?}`. The tray saves `pending` with a 1 s lock
+deadline (`PENDING_SAVE_TIMEOUT_S`; on failure it pastes anyway and saves after), and at startup
+`mark_interrupted()` turns leftover `pending` into `unknown`. Only failed/unknown entries get
+"Tentar colar novamente" (`Api.retry_paste`, explicit click only); the tray has "Copiar último
+ditado" (in-memory last result, works even if the save failed).
+**History display (A3):** versions run Original → Polido → Final → Correção, equal neighbors
+merged, shown = the furthest present (presence checks, no `strip`: a `"\n\n"` final is
+content). Editing always starts from the previous correction or the original transcription,
+never the polished text — `ground_truth` is the ASR training label and the source of
+dictionary suggestions. Leitura guiada is hidden from the Histórico and not editable.
 
 ## Packaging
 
