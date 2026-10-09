@@ -36,7 +36,7 @@ O que o pipeline de ditado entrega para colar; nunca serve de rótulo de treino.
 _Avoid_: resultado, texto colado
 
 **Comando de voz**:
-Fala com efeito fixo em vez de conteúdo: o ditado inteiro como ação ("apaga isso", "desfazer") ou um trecho que vira quebra ("novo parágrafo", "nova linha").
+Fala com efeito fixo em vez de conteúdo: o ditado inteiro como ação ("apaga isso", "desfazer") ou como quebra ("Parágrafo." dito sozinho), ou um trecho que vira quebra no meio do texto ("novo parágrafo", "nova linha").
 _Avoid_: atalho de voz
 
 **Snippet**:

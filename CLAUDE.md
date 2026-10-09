@@ -30,6 +30,10 @@ wisprflow-launcher     # create clickable shortcut to open the app (--remove); W
 `wisprflow` needs the keyboard hook permission: **Windows** run as Administrator; **macOS**
 grant Accessibility/Input Monitoring; **Linux** use X11.
 
+Tests: `python -m pytest`; lint: `python -m ruff check .` + `python -m ruff format --check .`.
+In a git worktree, run tests as `PYTHONPATH=src python -m pytest` — the editable install points
+at the main checkout's `src`, so plain pytest would test the wrong code.
+
 ## Setup notes
 
 Adaptive phrase generation calls OpenRouter. Copy `.env.example` to `.env` and set
