@@ -90,7 +90,7 @@ def match_full_text(text: str) -> str | None:
 def lost_command(raw: str, edited: str) -> bool:
     """True quando ``edited`` (o texto polido) perdeu um comando de voz dito em ``raw``.
 
-    Guarda do polimento (``polish.guard_output``). "apaga isso" junto com texto é
+    Guarda do polimento (``polish.check_output``). "apaga isso" junto com texto é
     conteúdo e precisa continuar lá — sem polish, ele sairia inteiro. "novo parágrafo" e
     "nova linha" podem seguir como frase ou já virar a quebra (efeito igual); o que vale
     é o resultado de :func:`apply_inline`, que não pode ter menos quebras que o cru.
