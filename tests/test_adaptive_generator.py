@@ -46,19 +46,14 @@ def _status_error(cls, status, message):
 
 
 @pytest.fixture
-def queue(tmp_path, monkeypatch):
+def queue(data_dir, monkeypatch):
     """Fila em tmp_path com uma frase prévia; sem o OPENROUTER_MODEL do .env do dev."""
     monkeypatch.delenv("OPENROUTER_MODEL", raising=False)  # load_dotenv() roda no import
-    qf = tmp_path / "sentences_queue.json"
-    monkeypatch.setattr(ag, "SENTENCES_FILE", qf)
     ag._save_queue(["frase antiga"])
-    return qf
+    return data_dir / "sentences_queue.json"
 
 
-def test_queue_roundtrip(tmp_path, monkeypatch):
-    qf = tmp_path / "sentences_queue.json"
-    monkeypatch.setattr(ag, "SENTENCES_FILE", qf)
-
+def test_queue_roundtrip(data_dir):
     assert ag.queue_size() == 0
 
     ag._save_queue(["a", "b", "c"])

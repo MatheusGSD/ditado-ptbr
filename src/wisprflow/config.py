@@ -66,10 +66,13 @@ def _resolve_data_dir() -> Path:
 
 
 DATA_DIR = _resolve_data_dir()
-AUDIO_DIR = DATA_DIR / "audio"
+
+# Os arquivos sob DATA_DIR são do ``wisprflow.datadir.DataDir()``, que relê DATA_DIR a
+# cada uso. Os dois atalhos abaixo são legados, fixados na importação (não seguem um
+# DATA_DIR trocado depois, como nos testes); restam só para ``model.py`` e
+# ``bench/latency_report.py``.
 METADATA_FILE = DATA_DIR / "metadata.jsonl"
 ADAPTER_DIR = DATA_DIR / "adapter"
-SENTENCES_FILE = DATA_DIR / "sentences_queue.json"
 
 # ---------------------------------------------------------------------------
 # Seleção de dispositivo (CUDA → XPU → MPS → CPU)

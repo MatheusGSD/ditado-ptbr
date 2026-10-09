@@ -14,11 +14,9 @@ import re
 
 from dotenv import load_dotenv
 
-from .. import config
+from ..datadir import DataDir, write_json
 
 load_dotenv()
-
-SENTENCES_FILE = config.SENTENCES_FILE
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Eleito por bench/eval_generator.py em 24/09/2026: mesma validade e cobertura do
@@ -267,7 +265,6 @@ def generate_sentences(
         print(f"Aviso: {warning}", flush=True)
     sentences, rejected = request_sentences(problematic_words, n, model=model, client=client)
 
-    SENTENCES_FILE.parent.mkdir(parents=True, exist_ok=True)
     existing = _load_queue()
     existing.extend(sentences)
     _save_queue(existing)
@@ -278,16 +275,15 @@ def generate_sentences(
 
 
 def _load_queue() -> list:
-    if not SENTENCES_FILE.exists():
+    path = DataDir().sentences_file
+    if not path.exists():
         return []
-    with open(SENTENCES_FILE, encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
 def _save_queue(sentences: list) -> None:
-    SENTENCES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(SENTENCES_FILE, "w", encoding="utf-8") as f:
-        json.dump(sentences, f, ensure_ascii=False, indent=2)
+    write_json(DataDir().sentences_file, sentences)
 
 
 def pop_sentences(n: int = 10) -> list:

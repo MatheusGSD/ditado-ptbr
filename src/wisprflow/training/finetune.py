@@ -32,6 +32,7 @@ from transformers import (
 )
 
 from .. import config
+from ..datadir import DataDir
 from ..storage import HistoryStore
 from .selection import training_text
 
@@ -69,9 +70,9 @@ class _DataCollator:
 
 
 def _load_dataset(hard_only: bool = True) -> Dataset:
-    metadata_file = config.METADATA_FILE
-    if not metadata_file.exists():
-        raise FileNotFoundError(f"metadata.jsonl não encontrado em {config.DATA_DIR}")
+    files = DataDir()
+    if not files.metadata_file.exists():
+        raise FileNotFoundError(f"metadata.jsonl não encontrado em {files.root}")
 
     records = []
     # Retrato sob o lock (a bandeja pode estar gravando), sem o corpus de avaliação.
@@ -84,7 +85,7 @@ def _load_dataset(hard_only: bool = True) -> Dataset:
         rel = entry.get("audio")
         if not rel:
             continue
-        audio_path = config.DATA_DIR / rel
+        audio_path = files.root / rel
         if not audio_path.exists():
             continue
         records.append({"audio_path": str(audio_path), "text": text})
@@ -158,7 +159,7 @@ def run_finetune(epochs: int = 3, batch_size: int = 4):
     # (como ocorreria em XPU, onde get_dtype retorna float16) causa instabilidade
     # numérica no treino.
     dtype = torch.float32
-    adapter_dir = config.ADAPTER_DIR
+    adapter_dir = DataDir().adapter_dir
 
     print(f"Dispositivo: {device}")
     print("Carregando modelo base...", flush=True)

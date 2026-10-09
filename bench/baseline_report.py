@@ -160,17 +160,18 @@ def asr_cache(remote: bool, hash_weights: bool) -> dict:
 
 
 def adapter_info() -> dict:
-    cfg = config.ADAPTER_DIR / "adapter_config.json"
+    adapter_dir = DataDir().adapter_dir
+    cfg = adapter_dir / "adapter_config.json"
     if not cfg.exists():
-        return {"present": False, "path": str(config.ADAPTER_DIR)}
+        return {"present": False, "path": str(adapter_dir)}
     data = json.loads(cfg.read_text(encoding="utf-8"))
     return {
         "present": True,
-        "path": str(config.ADAPTER_DIR),
+        "path": str(adapter_dir),
         "base_model": data.get("base_model_name_or_path"),
         "peft_type": data.get("peft_type"),
         "r": data.get("r"),
-        "files": sorted(p.name for p in config.ADAPTER_DIR.iterdir()),
+        "files": sorted(p.name for p in adapter_dir.iterdir()),
     }
 
 
@@ -266,8 +267,9 @@ def model_config() -> dict:
 
 
 def dataset_info() -> dict:
-    meta = config.METADATA_FILE
-    out: dict = {"data_dir": str(config.DATA_DIR), "metadata_exists": meta.exists()}
+    files = DataDir()
+    meta = files.metadata_file
+    out: dict = {"data_dir": str(files.root), "metadata_exists": meta.exists()}
     if not meta.exists():
         return out
     raw = storage.HistoryStore().read_bytes()  # sob o lock: hash e contagens do mesmo retrato
@@ -278,7 +280,7 @@ def dataset_info() -> dict:
     refs = {e["audio"] for e in entries if isinstance(e.get("audio"), str) and e["audio"]}
     durations, missing, off_format = [], [], []
     for rel in sorted(refs):
-        path = config.DATA_DIR / rel
+        path = files.root / rel
         if not path.is_file():
             missing.append(rel)
             continue
@@ -287,8 +289,8 @@ def dataset_info() -> dict:
         if info.samplerate != config.SAMPLE_RATE or info.channels != 1:
             off_format.append(rel)
     on_disk = (
-        {f"audio/{p.name}" for p in config.AUDIO_DIR.iterdir() if p.is_file()}
-        if config.AUDIO_DIR.is_dir()
+        {f"audio/{p.name}" for p in files.audio_dir.iterdir() if p.is_file()}
+        if files.audio_dir.is_dir()
         else set()
     )
     stamps = [e["timestamp"] for e in entries if isinstance(e.get("timestamp"), (int, float))]
