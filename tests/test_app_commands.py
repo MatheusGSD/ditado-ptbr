@@ -15,6 +15,7 @@ pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from wisprflow import settings, snippets  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
+from wisprflow.session import Capture  # noqa: E402
 
 
 def _app():
@@ -111,9 +112,9 @@ def test_maos_livres_smart_spacing_entre_segmentos(monkeypatch):
     textos = iter(["Primeiro segmento.", "Segundo segmento.", "Parágrafo.", "Terceiro."])
     monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: next(textos))
     monkeypatch.setattr(appmod, "paste_text", lambda t: pasted_all.append(t))
-    app._handsfree_tail = None  # sessão recém-iniciada
+    sessao = Capture(handsfree=True)  # sessão recém-iniciada
 
     for _ in range(4):
-        app._process_audio(object(), handsfree=True)
+        app._process_audio(object(), capture=sessao)
     assert pasted_all == ["Primeiro segmento.", " Segundo segmento.", "\n\n", "Terceiro."]
     assert saved["transcription"] == "Terceiro."  # par cru sem o espaço da colagem

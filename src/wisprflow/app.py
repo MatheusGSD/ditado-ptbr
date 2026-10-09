@@ -16,12 +16,13 @@ Modelo de threads:
   - Stream do sounddevice: roda durante a gravação (PTT) ou a sessão mãos-livres.
   - TranscriptionWorker (daemon): consome a fila → transcreve → salva → cola → registra
     a entrega (o ditado fica no Histórico mesmo se a colagem falhar).
-  - PartialsLoop (daemon, por gravação PTT): prévia ao vivo — transcreve a cauda do
-    buffer a cada ~1,5 s e mostra no orb/overlay (display-only; ver wisprflow.session).
-  - VadLoop (daemon, por sessão mãos-livres): chunks de 512 → Silero VAD →
-    segmentos de fala → mesma fila do worker (ver wisprflow.vad).
+  - PartialsLoop (prévia ao vivo) e VadLoop (mãos-livres): threads da sessão de ditado
+    (wisprflow.session), que também projeta o estado do app, o orb e o título.
   - OrbWidget Tk (ou RecordingIndicator, se orb_enabled=False): indicador flutuante;
     clique no orb alterna o mãos-livres.
+
+O WisprApp só liga as peças: atalho/orb/menu → sessão de ditado; worker → pipeline de
+ditado e entrega.
 """
 
 from __future__ import annotations
@@ -64,7 +65,6 @@ from .platform import (
     setup_logging,
 )
 from .platform.hotkey import is_valid_hotkey
-from .platform.widget import resolve_state
 from .training.data_collector import DataCollector
 from .ui import launch_window
 
@@ -164,29 +164,16 @@ class Recorder:
 
 class WisprApp:
     def __init__(self):
-        self._recorder = Recorder()
-        self._work_queue: queue.Queue = queue.Queue()
-        self._recording = False
         self._processor = None
         self._model = None
         self._device = None
         self._icon = None
         self._hotkey: HotkeyListener | None = None
         self._collector = DataCollector()
-        # Serializa o uso do modelo entre a transcrição final (worker) e os
-        # parciais ao vivo (PartialsLoop). O worker adquire BLOQUEANTE; os
-        # parciais tentam sem bloquear e pulam o tick se ocupado.
+        # Serializa o uso do modelo entre a transcrição final (worker) e a prévia
+        # ao vivo (PartialsLoop). O worker adquire BLOQUEANTE; a prévia tenta sem
+        # bloquear e pula o tick se ocupado.
         self._model_lock = threading.Lock()
-        self._partials_stop: threading.Event | None = None
-        # Sessão mãos-livres (clique no orb): VAD segmenta a fala contínua.
-        self._handsfree = False
-        self._speech_active = False
-        self._vad_stop: threading.Event | None = None
-        self._vad = vad.SileroVad()  # lazy: só carrega na 1ª sessão
-        self._handsfree_lock = threading.Lock()  # duplo-clique não alterna 2x
-        # Fim da última colagem da sessão mãos-livres (smart spacing entre
-        # segmentos). Só o worker lê/escreve; resetado a cada sessão nova.
-        self._handsfree_tail: str | None = None
         # Resultado do último ditado, em memória: "Copiar último ditado" na bandeja
         # (acesso ao texto mesmo quando nem a colagem nem o histórico funcionaram).
         self._last_result: str | None = None
@@ -206,6 +193,20 @@ class WisprApp:
             )
         else:
             self._indicator = IndicatorAdapter(RecordingIndicator())
+        # Sessão de ditado: PTT, mãos-livres, prévia ao vivo e o estado do app (orb,
+        # status.json, título) — tudo entre o microfone e a fila do worker.
+        self._session = session.DictationSession(
+            recorder=Recorder(),
+            detector=vad.SileroVad(),  # lazy: só carrega na 1ª sessão mãos-livres
+            indicator=self._indicator,
+            work_queue=queue.Queue(),
+            transcribe=lambda audio: transcribe(audio, self._processor, self._model, self._device),
+            model_lock=self._model_lock,
+            model_ready=lambda: self._model is not None,
+            microphone=lambda: self._mic,  # o watcher troca a quente; vale na próxima captura
+            show_tray=self._show_tray,
+            notify=self._notify,
+        )
 
     def run(self) -> None:
         # O ícone da bandeja sobe ANTES do carregamento do modelo (que leva
@@ -321,43 +322,19 @@ class WisprApp:
 
     def _worker_loop(self) -> None:
         while True:
-            audio, t_release, handsfree = self._work_queue.get()
-            # Cada item republica seu próprio estado (não herda o "polindo" do anterior
-            # durante backlog) → a sidebar reflete o item em processamento.
-            ipc.write_status(ipc.TRANSCREVENDO)
-            self._indicator.set_state(
-                resolve_state(
-                    recording=self._recording,
-                    handsfree=self._handsfree,
-                    speech_active=self._speech_active,
-                    busy=True,
-                )
-            )
+            # A sessão projeta o "ocupado" ao entregar o item e reconcilia no fim (o orb
+            # na hora; o título "ok: …" e o estado do app após a carência).
+            item = self._session.next_work()
             try:
-                self._process_audio(audio, t_release, handsfree=handsfree)
+                self._process_audio(item.audio, item.t_release, capture=item.capture)
             except Exception as exc:
                 self._set_title(f"erro: {exc}")
                 ipc.write_status(ipc.ERRO, str(exc))
             finally:
-                # O orb volta ao estado real IMEDIATAMENTE — ficar âmbar por 3 s com
-                # o texto já colado lia como "delay estranho".
-                self._indicator.set_state(
-                    resolve_state(
-                        recording=self._recording,
-                        handsfree=self._handsfree,
-                        speech_active=self._speech_active,
-                        busy=not self._work_queue.empty(),
-                    )
-                )
-                # O título "ok: …" fica legível por 3 s via Timer — o worker NUNCA
-                # dorme (um sleep aqui fazia o PRÓXIMO ditado esperar até 3 s na
-                # fila; a telemetria F0 flagrou queue de 2,8 s em ditados seguidos).
-                if self._work_queue.empty():
-                    threading.Timer(3.0, self._idle_reset_after_grace).start()
-            self._work_queue.task_done()
+                self._session.work_done()
 
     def _process_audio(
-        self, audio, t_release: float | None = None, *, handsfree: bool = False
+        self, audio, t_release: float | None = None, *, capture: session.Capture | None = None
     ) -> None:
         """Transcreve um ditado, passa pelo pipeline de ditado e entrega o texto final.
 
@@ -370,7 +347,8 @@ class WisprApp:
         - **Desfazer** (``pipeline.Undo``) → envia o desfazer e RETORNA — é ação, não
           conteúdo (não cola nem salva; se um dia quisermos medir uso, a porta é um
           ``source="command"``).
-        - **Texto final** → espaçamento do mãos-livres → entrega (A2): salva o ditado com
+        - **Texto final** → espaçamento da captura (``capture``: a gravação ou a sessão
+          mãos-livres de onde veio o ditado) → entrega (A2): salva o ditado com
           ``delivery`` ``pending`` → cola → atualiza a MESMA entrada para ``sent`` ou
           ``failed``. Falha na colagem não perde o resultado nem derruba o worker; nada é
           colado de novo sem ação do usuário.
@@ -418,12 +396,10 @@ class WisprApp:
             return
         lat.update(result.latency)  # polish/polish_provider, só quando um LLM foi chamado
         final, polished = result.text, result.polished
-        payload = final
-        if handsfree:
-            # Smart spacing: sem isto, segmentos consecutivos da sessão grudam na
-            # colagem ("esperava.O deploy"). Só o texto COLADO ganha o prefixo — o
-            # par cru/polished salvo fica intacto (flywheel limpo).
-            payload = vad.paste_separator(self._handsfree_tail, final) + final
+        # Smart spacing do mãos-livres: cada sessão continua o PRÓPRIO texto (um segmento
+        # atrasado de uma sessão anterior segue o fim da colagem dela). Só o texto COLADO
+        # ganha o prefixo — o par cru/polished salvo fica intacto (flywheel limpo).
+        payload = capture.payload(final) if capture is not None else final
         # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
         # — par para o flywheel de destilação. O replace do dicionário é determinístico e
         # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
@@ -456,10 +432,10 @@ class WisprApp:
             pass
         lat = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in lat.items()}
         self._last_result = final
-        if handsfree and error is None:
+        if capture is not None and error is None:
             # Só um envio bem-sucedido vira referência de espaçamento: um segmento que
             # não colou não pode grudar o espaço do próximo nele.
-            self._handsfree_tail = payload
+            capture.pasted(payload)
         delivery = history.delivery_pasted(sent=error is None, error=error)
         saved = self._finish_entry(entry_id, audio, dictation, lat, delivery)
         self._report_delivery(final, sent=error is None, saved=saved)
@@ -544,7 +520,7 @@ class WisprApp:
 
     def _register_hotkey(self) -> None:
         self._hotkey = HotkeyListener(
-            self._hotkey_name, self._start_recording, self._stop_recording
+            self._hotkey_name, self._session.ptt_press, self._session.ptt_release
         )
         try:
             self._hotkey.start()
@@ -588,7 +564,7 @@ class WisprApp:
                 self._refresh_menu()
             hk = cfg.get("hotkey") or config.HOTKEY
             if hk != self._hotkey_name and is_valid_hotkey(hk):
-                if self._recording:
+                if self._session.recording:
                     continue  # tenta de novo no próximo tick (não consome o carimbo)
                 self._apply_hotkey(hk)
             last = token
@@ -614,7 +590,9 @@ class WisprApp:
             print(f"Falha ao aplicar atalho {hk!r}: {exc}", flush=True)
             self._hotkey_name = old
             try:
-                self._hotkey = HotkeyListener(old, self._start_recording, self._stop_recording)
+                self._hotkey = HotkeyListener(
+                    old, self._session.ptt_press, self._session.ptt_release
+                )
                 self._hotkey.start()
             except Exception:
                 pass
@@ -622,57 +600,7 @@ class WisprApp:
         self._notify(f"Atalho atualizado: segure [{hk}] para falar.")
         print(f"Atalho atualizado para [{hk}].", flush=True)
 
-    def _start_recording(self) -> None:
-        if self._recording or self._handsfree:  # sessão mãos-livres: PTT é no-op
-            return
-        self._recording = True
-        self._recorder.start(device=self._mic, on_level=self._push_level)
-        self._indicator.set_state("listening")
-        # Prévia ao vivo (parciais display-only). Setting lido FRESCO a cada
-        # gravação → o toggle da janela vale na próxima gravação, sem reiniciar.
-        if settings.load_settings().get("live_preview", True) and self._model is not None:
-            stop = threading.Event()
-            self._partials_stop = stop
-            threading.Thread(
-                target=self._partials_loop,
-                args=(stop, self._recorder.snapshot),
-                daemon=True,
-                name="PartialsLoop",
-            ).start()
-        ipc.write_status(ipc.GRAVANDO)
-        if self._icon:
-            self._icon.icon = ICON_RECORDING
-            self._set_title("gravando...")
-
-    def _stop_recording(self) -> None:
-        if not self._recording:
-            return
-        # PRIMEIRO o timestamp: é o momento que o usuário percebe como "soltei a
-        # tecla" — o custo de parar o stream/esconder o overlay conta como fila.
-        t_release = time.perf_counter()
-        self._recording = False
-        # Sinaliza o PartialsLoop ANTES de parar o stream (o Event é por-gravação:
-        # uma thread velha só enxerga o próprio evento; start/stop rápido é seguro).
-        stop, self._partials_stop = self._partials_stop, None
-        if stop:
-            stop.set()
-        audio = self._recorder.stop()
-        self._indicator.set_text("")  # limpa o balão da prévia
-        if self._icon:
-            self._icon.icon = ICON_IDLE
-            self._set_title("transcrevendo...")
-        if audio is not None:
-            ipc.write_status(ipc.TRANSCREVENDO)
-            self._indicator.set_state("processing")
-            self._work_queue.put((audio, t_release, False))
-        else:
-            self._indicator.set_state("idle")
-            self._set_title("aguardando")
-            ipc.write_status(ipc.AGUARDANDO)
-
-    def _push_level(self, rms: float) -> None:
-        """RMS do bloco de áudio → pulso do orb (chamado na thread do PortAudio)."""
-        self._indicator.set_level(vad.level_from_rms(rms))
+    # --- Orb e mãos-livres (a sessão de ditado decide; aqui só a ligação) ---
 
     def _save_orb_position(self, x: int, y: int) -> None:
         """Persiste a posição do orb (chamado na thread do Tk, no FIM do arraste)."""
@@ -681,233 +609,27 @@ class WisprApp:
         except Exception as exc:
             print(f"[orb] não persistiu a posição: {exc}", flush=True)
 
-    def _idle_reset_after_grace(self) -> None:
-        """Timer do título "ok: …": reconcilia se o app seguir ocioso (idempotente)."""
-        if self._work_queue.empty():
-            self._refresh_idle_state()
-
-    def _refresh_idle_state(self) -> None:
-        """Reconcilia título/status/orb quando um trabalho termina."""
-        busy = not self._work_queue.empty()
-        self._indicator.set_state(
-            resolve_state(
-                recording=self._recording,
-                handsfree=self._handsfree,
-                speech_active=self._speech_active,
-                busy=busy,
-            )
-        )
-        if busy or self._recording or self._speech_active:
-            return
-        if self._handsfree:
-            ipc.write_status(ipc.MAOS_LIVRES)
-            self._set_title("mãos-livres — clique no widget para parar")
-        else:
-            ipc.write_status(ipc.AGUARDANDO)
-            self._set_title("aguardando")
-
-    # --- Modo mãos-livres (clique no orb / menu da bandeja) ---
-
     def _on_orb_click(self) -> None:
         """Clique no orb (thread do Tk — nunca bloquear: só spawna o toggle)."""
-        if self._recording:
-            return  # exclusão mútua com o push-to-talk
+        self._spawn_handsfree_toggle()
+
+    def _spawn_handsfree_toggle(self) -> None:
         threading.Thread(target=self._toggle_handsfree, daemon=True, name="HandsfreeToggle").start()
 
     def _toggle_handsfree(self) -> None:
-        """Liga/desliga a sessão mãos-livres (roda em thread própria; 1 por vez)."""
-        if not self._handsfree_lock.acquire(blocking=False):
-            return  # duplo-clique: o 2º é ignorado enquanto o 1º não termina
+        """Liga/desliga o mãos-livres (thread própria: carrega o VAD e abre o microfone)."""
         try:
-            if self._handsfree:
-                self._stop_handsfree()
-            else:
-                self._start_handsfree()
+            self._session.toggle_handsfree()
         finally:
-            self._handsfree_lock.release()
             self._refresh_menu()  # a marca "Modo mãos-livres" segue o clique no orb
 
-    def _start_handsfree(self) -> None:
-        if self._recording or self._model is None:
-            return
-        try:
-            self._vad.load()  # lazy; 1ª vez carrega o modelo (~2 MB, CPU)
-        except Exception as exc:
-            print(f"[maos-livres] Silero VAD indisponível: {exc}", flush=True)
-            self._notify(f"Modo mãos-livres indisponível: {exc}")
-            self._indicator.set_state("error")
-            time.sleep(2)
-            self._refresh_idle_state()
-            return
-        cfg = settings.load_settings()  # fresco: thresholds editáveis sem reiniciar
-        assembler = vad.SegmentAssembler(
-            threshold=float(cfg.get("vad_threshold") or vad.DEFAULT_THRESHOLD),
-            min_silence_ms=int(cfg.get("vad_min_silence_ms") or vad.DEFAULT_MIN_SILENCE_MS),
-            min_speech_ms=int(cfg.get("vad_min_speech_ms") or vad.DEFAULT_MIN_SPEECH_MS),
-        )
-        self._vad.reset()
-        chunk_queue: queue.Queue = queue.Queue()
-        stop = threading.Event()
-        try:
-            self._recorder.start(
-                device=self._mic,
-                blocksize=vad.CHUNK,  # Silero exige chunks exatos de 512 @16 kHz
-                chunk_queue=chunk_queue,
-                accumulate=False,  # sessão longa não pode acumular frames
-                on_level=self._push_level,
-            )
-        except Exception as exc:
-            self._notify(f"Não foi possível abrir o microfone: {exc}")
-            self._indicator.set_state("error")
-            time.sleep(2)
-            self._refresh_idle_state()
-            return
-        self._vad_stop = stop
-        self._handsfree = True
-        # Sessão nova começa sem continuidade de colagem (o 1º segmento não ganha
-        # espaço; segmentos atrasados da sessão ANTERIOR ainda usam o tail antigo,
-        # o que é o encadeamento correto para eles).
-        self._handsfree_tail = None
-        threading.Thread(
-            target=self._vad_loop, args=(chunk_queue, stop, assembler), daemon=True, name="VadLoop"
-        ).start()
-        # Prévia ao vivo também no mãos-livres (follow-up da F3): mesmo loop do PTT,
-        # trocando só a fonte de frames — a fala em andamento do assembler. Mesmo
-        # Event da sessão: parar o mãos-livres encerra os dois loops.
-        if cfg.get("live_preview", True):
-            threading.Thread(
-                target=self._partials_loop,
-                args=(stop, assembler.snapshot),
-                daemon=True,
-                name="PartialsLoop",
-            ).start()
-        ipc.write_status(ipc.MAOS_LIVRES)
-        self._indicator.set_state("ready")
-        self._set_title("mãos-livres — clique no widget para parar")
-        self._notify("Mãos-livres ligado: fale e pause — o texto cola sozinho. Clique para parar.")
-
-    def _stop_handsfree(self) -> None:
-        self._handsfree = False  # primeiro: solta as guardas (PTT volta a valer)
-        stop, self._vad_stop = self._vad_stop, None
-        if stop:
-            stop.set()
-        try:
-            self._recorder.stop()  # accumulate=False → retorno é None mesmo
-        except Exception:
-            pass
-        # O VadLoop drena a fila, faz flush do segmento em andamento e reconcilia
-        # o estado final (ver _vad_loop).
-
-    def _vad_loop(self, chunk_queue: queue.Queue, stop: threading.Event, assembler) -> None:
-        """Sessão mãos-livres: chunks → prob (Silero, CPU) → assembler → fila do worker.
-
-        Segmento fechado entra no MESMO pipeline do push-to-talk
-        (``_work_queue`` → transcrever → polish → dicionário → colar), com
-        ``t_release`` = fim da fala → a telemetria F0 mede o mãos-livres de graça.
-        """
-        chunker = vad.Chunker()
-        failures = 0
-        while not stop.is_set():
-            try:
-                block = chunk_queue.get(timeout=0.2)
-            except queue.Empty:
-                continue
-            for chunk in chunker.push(block):
-                try:
-                    prob = self._vad.prob(chunk)
-                except Exception as exc:
-                    failures += 1
-                    if failures >= 3:  # VAD quebrado → aborta a sessão com aviso
-                        print(f"[maos-livres] VAD falhou {failures}x: {exc}", flush=True)
-                        self._abort_handsfree(str(exc))
-                        return
-                    continue
-                failures = 0
-                self._handle_vad_event(*assembler.feed(chunk, prob))
-        # Sessão encerrada: drena o que restou e faz flush da fala em andamento
-        # (o usuário clicou para parar NO MEIO de uma frase — ela ainda vale).
-        while True:
-            try:
-                block = chunk_queue.get_nowait()
-            except queue.Empty:
-                break
-            for chunk in chunker.push(block):
-                try:
-                    prob = self._vad.prob(chunk)
-                except Exception:
-                    continue
-                self._handle_vad_event(*assembler.feed(chunk, prob))
-        tail_audio = assembler.flush()
-        self._speech_active = False
-        self._indicator.set_text("")  # sessão acabou: some com a prévia pendente
-        if tail_audio is not None:
-            self._enqueue_segment(tail_audio)
-        self._refresh_idle_state()
-
-    def _handle_vad_event(self, event: str, audio) -> None:
-        if event == "start":
-            self._speech_active = True
-            self._indicator.set_state("listening")
-            ipc.write_status(ipc.GRAVANDO)
-        elif event == "segment":
-            self._speech_active = False
-            self._indicator.set_text("")  # a prévia sai de cena; a colagem final assume
-            self._enqueue_segment(audio)
-
-    def _enqueue_segment(self, audio) -> None:
-        ipc.write_status(ipc.TRANSCREVENDO)
-        self._indicator.set_state("processing")
-        self._work_queue.put((audio, time.perf_counter(), True))
-
-    def _abort_handsfree(self, detail: str) -> None:
-        """Encerra a sessão por erro do VAD (chamado de dentro do VadLoop)."""
-        self._handsfree = False
-        self._vad_stop = None
-        self._speech_active = False
-        try:
-            self._recorder.stop()
-        except Exception:
-            pass
-        ipc.write_status(ipc.ERRO, f"mãos-livres: {detail}")
-        self._indicator.set_state("error")
-        self._notify(f"Modo mãos-livres desligado por erro: {detail}")
-        time.sleep(3)
-        self._refresh_idle_state()
-
-    def _partials_loop(self, stop: threading.Event, snapshot) -> None:
-        """Prévia ao vivo: transcreve a cauda do buffer a cada tick e mostra no overlay.
-
-        ``snapshot`` é o callable que fornece os frames acumulados — a ÚNICA diferença
-        entre os dois modos: ``Recorder.snapshot`` no push-to-talk (buffer da gravação
-        inteira) e ``SegmentAssembler.snapshot`` no mãos-livres (só a fala em andamento;
-        entre falas vem vazio → o tick vira no-op e o balão fica como está até o
-        segmento fechar, quando ``_handle_vad_event`` o limpa).
-
-        Display-only — nunca toca em ``_work_queue`` nem no texto final. Se o modelo
-        está ocupado (transcrição final do ditado anterior, ou o tick anterior), pula
-        o tick (``acquire`` não-bloqueante) em vez de enfileirar. Janela ≤ 28 s para
-        nunca cair no caminho long-form. Sai sozinho ≤ 1 tick após o ``stop``.
-        """
-        while not stop.wait(1.5):
-            window = session.build_window(snapshot())
-            if window is None:
-                continue  # curto/silêncio → não alimenta alucinação do Whisper
-            if not self._model_lock.acquire(blocking=False):
-                continue  # modelo ocupado → pula o tick (degradação graciosa)
-            try:
-                try:
-                    text = transcribe(window, self._processor, self._model, self._device)
-                except Exception:
-                    continue  # parcial nunca derruba a gravação
-            finally:
-                self._model_lock.release()
-            if stop.is_set():
-                break  # gravação/sessão acabou durante a inferência → não escreve texto velho
-            if not snapshot():
-                continue  # mãos-livres: o segmento fechou durante a inferência e o
-                # balão já foi limpo — texto velho não volta a aparecer
-            if text:
-                self._indicator.set_text(session.tail(text))
+    def _show_tray(self, title: str, recording: bool) -> None:
+        """Título estável da bandeja (projeção da sessão) e o ícone vermelho do PTT."""
+        if self._icon:
+            icon = ICON_RECORDING if recording else ICON_IDLE
+            if self._icon.icon is not icon:
+                self._icon.icon = icon
+        self._set_title(title)
 
     # --- Bandeja do sistema ---
 
@@ -944,7 +666,7 @@ class WisprApp:
             pystray.MenuItem(
                 "Modo mãos-livres",
                 self._menu_toggle_handsfree,
-                checked=lambda item: self._handsfree,
+                checked=lambda item: self._session.handsfree,
             ),
             pystray.Menu.SEPARATOR,
         ]
@@ -1019,17 +741,16 @@ class WisprApp:
             pass
 
     def _menu_toggle_handsfree(self, icon, item) -> None:
-        threading.Thread(target=self._toggle_handsfree, daemon=True, name="HandsfreeToggle").start()
+        self._spawn_handsfree_toggle()
 
     def _quit(self, icon, item) -> None:
         # "Sair" encerra o app INTEIRO: a janela roda em processo separado e ficaria
         # órfã — pede a ela que feche (consumido no poll de ~1,2 s da janela).
         ipc.write_window_close()
-        if self._handsfree:  # sessão ligada: parar o stream/VAD antes de morrer
-            try:
-                self._stop_handsfree()
-            except Exception:
-                pass
+        try:  # sessão mãos-livres ligada: parar o stream/VAD antes de morrer
+            self._session.stop_handsfree()
+        except Exception:
+            pass
         if self._hotkey:
             self._hotkey.stop()
         self._indicator.stop()

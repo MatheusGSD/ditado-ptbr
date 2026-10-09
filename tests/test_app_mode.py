@@ -29,7 +29,6 @@ def _app():
     app = object.__new__(WisprApp)
     app._processor = app._model = app._device = None
     app._model_lock = threading.Lock()
-    app._handsfree_tail = None
     app._last_result = None
     return app
 

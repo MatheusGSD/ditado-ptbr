@@ -12,8 +12,9 @@ import pytest
 
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
-from wisprflow import history, polish, settings, snippets, storage  # noqa: E402
+from wisprflow import history, ipc, polish, settings, snippets, storage  # noqa: E402
 from wisprflow.app import PENDING_SAVE_TIMEOUT_S, WisprApp  # noqa: E402
+from wisprflow.session import Capture, WorkItem  # noqa: E402
 
 
 class _Collector:
@@ -68,7 +69,6 @@ def pipe(monkeypatch):
         app = object.__new__(WisprApp)
         app._processor = app._model = app._device = None
         app._model_lock = threading.Lock()
-        app._handsfree_tail = None
         app._last_result = None
         app._collector = _Collector(events, **collector_kw)
         return app
@@ -109,23 +109,47 @@ def test_falha_na_colagem_fica_salva_como_failed_e_avisa(pipe):
 
 def test_colagem_que_falhou_nao_vira_referencia_do_espacamento(pipe):
     app = pipe.make(["Primeiro.", "Segundo."], paste_fails=True)
-    app._process_audio(object(), handsfree=True)
-    app._process_audio(object(), handsfree=True)
+    sessao = Capture(handsfree=True)
+    app._process_audio(object(), capture=sessao)
+    app._process_audio(object(), capture=sessao)
 
     pastes = [e[1] for e in pipe.events if isinstance(e, tuple)]
     assert pastes == ["Primeiro.", "Segundo."]  # sem espaço grudado num envio que falhou
-    assert app._handsfree_tail is None
+    assert sessao.tail is None
 
 
 def test_espacamento_do_maos_livres_so_no_texto_colado(pipe):
     app = pipe.make(["Primeiro.", "Segundo."])
-    app._process_audio(object(), handsfree=True)
-    app._process_audio(object(), handsfree=True)
+    sessao = Capture(handsfree=True)
+    app._process_audio(object(), capture=sessao)
+    app._process_audio(object(), capture=sessao)
 
     assert [e[1] for e in pipe.events if isinstance(e, tuple)] == ["Primeiro.", " Segundo."]
     segundo = app._collector.saves[1]
     assert segundo["final_text"] == "Segundo."
     assert segundo["paste_payload"] == " Segundo."
+
+
+def test_segmento_atrasado_segue_o_fim_da_propria_sessao(pipe):
+    """Bug A: a sessão nova zerava um fim de colagem único, e o segmento atrasado da
+    sessão anterior (ainda na fila) colava grudado no texto dela."""
+    app = pipe.make(["Primeiro.", "Novo.", "Atrasado."])
+    velha, nova = Capture(handsfree=True), Capture(handsfree=True)
+    app._process_audio(object(), capture=velha)
+    app._process_audio(object(), capture=nova)  # a sessão nova liga e já cola
+    app._process_audio(object(), capture=velha)  # o atrasado da velha sai da fila
+
+    pastes = [e[1] for e in pipe.events if isinstance(e, tuple)]
+    assert pastes == ["Primeiro.", "Novo.", " Atrasado."]
+
+
+def test_gravacao_push_to_talk_cola_sem_espacamento(pipe):
+    app = pipe.make(["Um.", "Dois."])
+    gravacao = Capture(handsfree=False)
+    app._process_audio(object(), capture=gravacao)
+    app._process_audio(object(), capture=gravacao)
+
+    assert [e[1] for e in pipe.events if isinstance(e, tuple)] == ["Um.", "Dois."]
 
 
 def test_lock_ocupado_antes_da_colagem_salva_depois(pipe):
@@ -229,3 +253,61 @@ def test_copiar_ultimo_ditado_da_bandeja(pipe):
     app._menu_copy_last(None, None)
     assert pipe.copied == ["último texto"]
     assert pipe.notes[-1] == "Último ditado copiado."
+
+
+class _StopWorker(BaseException):
+    """Encerra o loop infinito do worker no teste."""
+
+
+class _Session:
+    """Sessão de ditado falsa: entrega os itens e registra o fim de cada um."""
+
+    def __init__(self, items):
+        self._items = list(items)
+        self.done = 0
+
+    def next_work(self):
+        if not self._items:
+            raise _StopWorker
+        return self._items.pop(0)
+
+    def work_done(self):
+        self.done += 1
+
+
+def test_worker_entrega_a_captura_e_avisa_o_fim_mesmo_com_erro(pipe, monkeypatch):
+    from wisprflow import app as appmod
+
+    app = pipe.make([])
+    statuses = []
+    monkeypatch.setattr(appmod.ipc, "write_status", lambda *a: statuses.append(a))
+    sessao = Capture(handsfree=True)
+    app._session = _Session([WorkItem("a1", 1.0, sessao), WorkItem("a2", 2.0, sessao)])
+    calls = []
+
+    def process(audio, t_release=None, *, capture=None):
+        calls.append((audio, t_release, capture))
+        if audio == "a2":
+            raise RuntimeError("modelo caiu")
+
+    app._process_audio = process
+    with pytest.raises(_StopWorker):
+        app._worker_loop()
+
+    assert calls == [("a1", 1.0, sessao), ("a2", 2.0, sessao)]
+    assert app._session.done == 2  # o fim de cada item, inclusive o que falhou
+    assert pipe.titles == ["erro: modelo caiu"]
+    assert statuses == [(ipc.ERRO, "modelo caiu")]
+
+
+def test_bandeja_mostra_o_titulo_e_o_icone_da_gravacao(pipe):
+    from wisprflow import app as appmod
+
+    app = pipe.make([])
+    app._icon = types.SimpleNamespace(icon=appmod.ICON_IDLE)
+    app._show_tray("gravando...", True)
+    assert app._icon.icon is appmod.ICON_RECORDING
+    assert pipe.titles[-1] == "gravando..."
+    app._show_tray("transcrevendo...", False)
+    assert app._icon.icon is appmod.ICON_IDLE
+    assert pipe.titles[-1] == "transcrevendo..."
