@@ -605,13 +605,17 @@ def _polish(
             print(f"[polish] aviso de início falhou ({exc}); polindo mesmo assim", flush=True)
     t = time.perf_counter()
     detail = ""
+    called = True  # um LLM rodou de fato (só então há latência de polimento)
     try:
         reply = ADAPTERS[provider.id].generate(provider, build_messages(text, terms), text)
         out = clean_output(reply or "")
         reason = check_output(text, out)
     except Exception as exc:  # rede/prazo/modelo/formato → vira motivo, nunca sobe
         out, reason, detail = text, _failure_reason(exc), f" ({exc})"
-    latency = {"polish": time.perf_counter() - t, "polish_provider": provider.id}
+        # Modelo ainda carregando (ou indisponível): nenhum LLM rodou. Um ~0 s aqui
+        # puxaria o P50 do polimento para baixo sem medir polimento nenhum.
+        called = not isinstance(exc, NotReady)
+    latency = {"polish": time.perf_counter() - t, "polish_provider": provider.id} if called else {}
     if reason:
         print(f"[polish] {provider.label}: {reason}{detail}; usando transcrição crua", flush=True)
         return PolishResult(text, {**info, "outcome": "fallback", "reason": reason}, latency)

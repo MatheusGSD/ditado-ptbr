@@ -152,8 +152,6 @@ def test_comando_de_voz_perdido_volta_ao_cru(fake):
     ("erro", "motivo"),
     [
         (polish.DeadlineExceeded("lento"), "prazo total"),
-        (polish.NotReady(loading=True), "carregando modelo"),
-        (polish.NotReady(loading=False), "modelo indisponível"),
         (polish.UnexpectedResponse("sem choices"), "resposta inesperada"),
         (urllib.error.HTTPError("u", 503, "x", None, None), "HTTP 503"),
         (urllib.error.URLError(ConnectionRefusedError("recusada")), "sem conexão"),
@@ -167,6 +165,18 @@ def test_falha_do_adaptador_devolve_o_cru_com_o_motivo(fake, erro, motivo):
     assert text == "texto cru"
     assert info == _info(LOCAL, outcome="fallback", reason=motivo)
     assert latency["polish_provider"] == "local"  # o adaptador foi chamado
+
+
+@pytest.mark.parametrize(
+    ("loading", "motivo"), [(True, "carregando modelo"), (False, "modelo indisponível")]
+)
+def test_modelo_nao_pronto_devolve_o_cru_sem_latencia(fake, loading, motivo):
+    # Nenhum LLM rodou: sem latência de polimento (não entra no P50 como ~0 s).
+    fake.error = polish.NotReady(loading=loading)
+    text, info, latency = polish.polish_with(LOCAL, " texto cru ")
+    assert text == "texto cru"
+    assert info == _info(LOCAL, outcome="fallback", reason=motivo)
+    assert latency == {}
 
 
 def test_motivos_usam_o_vocabulario_unico(fake):
