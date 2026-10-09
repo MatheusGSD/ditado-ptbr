@@ -17,7 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 
-from wisprflow import config, telemetry  # noqa: E402
+from wisprflow import telemetry  # noqa: E402
+from wisprflow.datadir import DataDir  # noqa: E402
 from wisprflow.storage import HistoryStore  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
@@ -34,7 +35,7 @@ def _p50_max(d: telemetry.Distribution | None) -> str:
 
 
 def main() -> int:
-    path = config.METADATA_FILE
+    path = DataDir().metadata_file
     if not path.exists():
         sys.exit(f"Sem metadata em {path} — dite pelo app primeiro.")
     # Retrato sob o lock: roda com o app aberto sem ler uma linha pela metade.

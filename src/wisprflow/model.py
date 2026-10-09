@@ -22,6 +22,7 @@ from typing import Any, Literal
 import numpy as np
 
 from . import config
+from .datadir import DataDir
 from .load_progress import LoadProgress, make_tqdm
 
 # Só o necessário para inferência. O repositório do modelo também traz sobras do
@@ -237,7 +238,7 @@ def load_model(
     """Carrega o Whisper (``config.MODEL_ID``) via ``load_pretrained``.
 
     Na 1ª vez baixa só os arquivos de inferência (``MODEL_FILES``, ~3 GB). Aplica o
-    adapter LoRA pessoal de ``adapter_dir`` (padrão ``config.ADAPTER_DIR``), se houver.
+    adapter LoRA pessoal de ``adapter_dir`` (padrão ``DataDir().adapter_dir``), se houver.
     Desempacota como ``(processor, model, device)``; ``.adapter`` diz se o adapter entrou.
     """
     return load_pretrained(
@@ -246,7 +247,7 @@ def load_model(
         device=device,
         progress=progress,
         files=MODEL_FILES,
-        adapter_dir=adapter_dir if adapter_dir is not None else config.ADAPTER_DIR,
+        adapter_dir=adapter_dir if adapter_dir is not None else DataDir().adapter_dir,
     )
 
 

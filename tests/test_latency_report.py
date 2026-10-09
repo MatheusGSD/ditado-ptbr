@@ -31,7 +31,6 @@ def test_relatorio_por_estagio_modo_modelo_e_duracao(tmp_path, monkeypatch, caps
         "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8"
     )
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "METADATA_FILE", tmp_path / "metadata.jsonl")
 
     assert lr.main() == 0
     lines = capsys.readouterr().out.splitlines()
