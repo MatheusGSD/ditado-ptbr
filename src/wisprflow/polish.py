@@ -16,12 +16,14 @@ import json
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
-from . import commands
+from . import commands, settings
 
 # Provedor em nuvem (OpenRouter) — exige chave de API.
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -338,3 +340,87 @@ def polish(
     return polish_with_reason(
         text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
     )[0]
+
+
+def polish_dictation(
+    text: str,
+    terms: list[str] | None = None,
+    *,
+    on_llm_start: Callable[[], None] | None = None,
+) -> tuple[str, dict, dict]:
+    """Polimento de um ditado com as Configurações do momento: ``(texto, info, latência)``.
+
+    É a porta de polimento do pipeline de ditado (``pipeline.PolishPort``). Lê o
+    ``settings.json`` a cada chamada → o modo/provedor escolhido na janela ou na bandeja vale
+    no próximo ditado, sem reiniciar o app (uma chamada em andamento segue com o que leu).
+    ``terms`` é o vocabulário do dicionário pessoal (nomes/jargão), repassado ao provedor.
+
+    - ``texto``: o polido, ou a transcrição crua (``text``) quando o polimento está
+      desligado, sem provedor utilizável ou em qualquer falha do provedor.
+    - ``info`` (vai para ``model_info["polish"]``): ``{"mode": "rapido"}`` desligado; com
+      polimento, ``mode="polimento"``, ``provider``, ``model`` e o desfecho ``outcome`` —
+      ``changed``/``unchanged`` ou ``fallback`` com ``reason`` (texto inalterado de verdade
+      não se confunde com falha ou prazo estourado).
+    - ``latência``: ``{"polish": segundos, "polish_provider": provedor}`` SÓ quando um LLM
+      foi de fato chamado; senão ``{}``.
+
+    Provedores: ``embedded`` (modelo HF no próprio processo, sem esperar o carregamento),
+    ``local`` (servidor OpenAI-compatível na máquina, dispensa chave) e ``openrouter``
+    (nuvem; sem chave → não chama o LLM e registra ``reason="sem chave"``).
+    ``on_llm_start`` é chamado logo antes de um LLM ser chamado (o app publica o status
+    "polindo" para a janela).
+    """
+    cfg = settings.load_settings()
+    if not cfg.get("polish_enabled"):
+        return text, {"mode": "rapido"}, {}
+    provider = cfg.get("polish_provider") or "openrouter"
+
+    if provider == "embedded":  # modelo HF in-process (como o Whisper)
+        from . import polish_local  # lazy: polish_local importa deste módulo (ciclo) e o torch
+
+        if on_llm_start is not None:
+            on_llm_start()
+        model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
+        t = time.perf_counter()
+        # Sem esperar o carregamento: enquanto o modelo sobe em segundo plano, o ditado
+        # segue com o cru (motivo "carregando modelo").
+        out, reason = polish_local.polish_with_reason(
+            text, model=model, terms=terms, wait_load=False
+        )
+        return _dictation_outcome(text, out, reason, provider, model, t)
+
+    if provider == "local":  # servidor OpenAI-compat. na máquina (Ollama/llama-server)
+        endpoint = cfg.get("local_endpoint") or DEFAULT_LOCAL_ENDPOINT
+        model = cfg.get("local_model") or DEFAULT_LOCAL_MODEL
+        api_key, timeout = None, DEFAULT_LOCAL_TIMEOUT
+    else:  # openrouter (nuvem)
+        endpoint = OPENROUTER_ENDPOINT
+        model = cfg.get("openrouter_model") or DEFAULT_MODEL
+        api_key = resolve_api_key(cfg)
+        if not api_key:  # nuvem sem chave → não chama o LLM
+            info = {
+                "mode": "polimento",
+                "provider": provider,
+                "model": model,
+                "outcome": "fallback",
+                "reason": "sem chave",
+            }
+            return text, info, {}
+        timeout = DEFAULT_TIMEOUT
+    if on_llm_start is not None:
+        on_llm_start()
+    t = time.perf_counter()
+    out, reason = polish_with_reason(
+        text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
+    )
+    return _dictation_outcome(text, out, reason, provider, model, t)
+
+
+def _dictation_outcome(text, out, reason, provider, model, t) -> tuple[str, dict, dict]:
+    """Fecha a telemetria de uma chamada ao LLM iniciada em ``t``: ``(texto, info, latência)``."""
+    latency = {"polish": time.perf_counter() - t, "polish_provider": provider}
+    outcome = "fallback" if reason else ("changed" if out != text else "unchanged")
+    info = {"mode": "polimento", "provider": provider, "model": model, "outcome": outcome}
+    if reason:
+        info["reason"] = reason
+    return out, info, latency
