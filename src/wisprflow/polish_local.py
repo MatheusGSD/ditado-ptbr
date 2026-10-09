@@ -2,9 +2,11 @@
 (como o Whisper), via transformers + torch. Sem servidor, sem chave, 100% offline.
 
 Carrega o modelo sob demanda — no app, em segundo plano (``preload``), sem o ditado
-esperar — e mantém UM ativo em cache (troca de modelo substitui o anterior, liberando RAM). Reusa ``config.get_device()``/``get_dtype()`` (XPU → CUDA →
-MPS → CPU) e o mesmo ``SYSTEM_PROMPT`` do ``polish`` (treino casa com inferência). Como
-todo o polish, qualquer falha devolve o texto CRU — nunca trava o ditado.
+esperar — e mantém UM ativo em cache (troca de modelo substitui o anterior, liberando
+RAM). Carrega pelo mesmo carregador do Whisper (``model.load_pretrained``: cache
+primeiro, device CUDA → XPU → MPS → CPU) e usa o mesmo ``SYSTEM_PROMPT`` do ``polish``
+(treino casa com inferência). Como todo o polish, qualquer falha devolve o texto CRU —
+nunca trava o ditado.
 
 Roda em precisão cheia (sem GGUF): mais RAM que um servidor GGUF Q4, porém ZERO
 dependência nova (``torch``/``transformers`` já são core e já vão no ``.exe``) e nenhum
@@ -19,7 +21,6 @@ import time
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")  # usa o cache; evita rate-limit (429)
 
-from . import config
 from .polish import build_messages, check_output, clean_output
 
 DEFAULT_EMBEDDED_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
@@ -85,8 +86,9 @@ def preload(model_id: str) -> bool:
 def _load(model_id: str):
     """Carrega (e cacheia) tokenizer + modelo do HF no melhor device. Lança em falha.
 
-    Espelha ``wisprflow.model.load_model``: tenta o cache local (``HF_HUB_OFFLINE=1``)
-    e, se faltar, baixa o modelo. Trocar de ``model_id`` substitui o anterior.
+    O carregamento é o mesmo do Whisper (``wisprflow.model.load_pretrained``: cache
+    primeiro, download com a rede ligada só durante a busca). Aqui fica só o cache de
+    UM modelo ativo: trocar de ``model_id`` substitui o anterior.
     """
     if _state.get("id") == model_id:
         return _state["tokenizer"], _state["model"], _state["device"]
@@ -94,29 +96,14 @@ def _load(model_id: str):
         if _state.get("id") == model_id:  # checa de novo dentro do lock
             return _state["tokenizer"], _state["model"], _state["device"]
 
-        import torch  # noqa: F401  (garante torch antes do transformers)
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from .model import load_pretrained  # lazy: torch/transformers só ao carregar
 
-        device = config.get_device()
-        dtype = config.get_dtype(device)
-
-        def _from_pretrained():
-            tok = AutoTokenizer.from_pretrained(model_id)
-            mdl = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype)
-            return tok, mdl
-
-        try:
-            tokenizer, model = _from_pretrained()
-        except Exception:
-            os.environ["HF_HUB_OFFLINE"] = "0"
-            print(f"[polish-embedded] baixando modelo {model_id}...", flush=True)
-            tokenizer, model = _from_pretrained()
-
-        model.eval()
-        model = model.to(device)
+        loaded = load_pretrained(model_id, "causal-lm")
         _state.clear()  # libera o modelo anterior ao trocar
-        _state.update(id=model_id, tokenizer=tokenizer, model=model, device=device)
-        return tokenizer, model, device
+        _state.update(
+            id=model_id, tokenizer=loaded.preprocessor, model=loaded.model, device=loaded.device
+        )
+        return loaded.preprocessor, loaded.model, loaded.device
 
 
 def polish(

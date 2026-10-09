@@ -9,13 +9,14 @@ a CONSTANTE de modo offline do ``huggingface_hub`` estiver desligada
 
 import os
 import sys
+import time
 import types
 
 import huggingface_hub
 import huggingface_hub.constants as hf_constants
 import pytest
 
-from wisprflow import config, model
+from wisprflow import config, model, polish_local
 from wisprflow.load_progress import LoadProgress
 
 
@@ -225,3 +226,29 @@ def test_adapter_que_nao_carrega_segue_com_o_modelo_base(hub, peft, monkeypatch,
 def test_sem_adapter_no_diretorio(hub, tmp_path):
     hub.cached.add(config.MODEL_ID)
     assert model.load_model(adapter_dir=tmp_path, device="cpu").adapter is False
+
+
+# --- polimento embarcado: mesmo carregador ----------------------------------------------
+
+
+def _espera(cond, segundos=5.0):
+    fim = time.monotonic() + segundos
+    while not cond() and time.monotonic() < fim:
+        time.sleep(0.01)
+    return cond()
+
+
+def test_pre_carga_do_embarcado_baixa_na_primeira_tentativa(hub, monkeypatch):
+    """Antes, só o env mudava: o hub seguia offline e o download falhava a cada 60 s."""
+    monkeypatch.setattr(polish_local, "_state", {})
+    monkeypatch.setattr(polish_local, "_preloading", set())
+    monkeypatch.setattr(polish_local, "_preload_failures", {})
+    assert polish_local.preload("Org/LLM") is True
+    assert _espera(lambda: "Org/LLM" not in polish_local._preloading)
+    assert polish_local.is_loaded("Org/LLM")
+    assert polish_local._preload_failures == {}
+    assert ("Org/LLM", False) in hub.fetches
+    assert _offline_restaurado()
+    tokenizer, mdl, device = polish_local._load("Org/LLM")  # já em memória: nada novo
+    assert tokenizer.kind == "AutoTokenizer" and mdl.kind == "AutoModelForCausalLM"
+    assert device == "cpu" and mdl.device == "cpu"
