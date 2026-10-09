@@ -244,8 +244,15 @@ def model_config() -> dict:
         "definida" if (stored.get("openrouter_api_key") or "").strip() else "vazia"
     )
     api_key = _explicit("OPENROUTER_API_KEY")
+    # Escolhas vazias ("") valem o padrão do catálogo: o efetivo diz o que roda de fato.
+    effective = polish.current(stored)
     return {
         "settings_json": prefs,
+        "polish_effective": {
+            "provider": effective.id,
+            "model": effective.model,
+            "endpoint": effective.endpoint or None,
+        },
         "settings_file_exists": DataDir().settings_file.exists(),
         "code_defaults": {
             "asr_model_id": config.MODEL_ID,
@@ -384,6 +391,7 @@ def render_markdown(report: dict) -> str:
         "## Configuração de modelos",
         "",
         f"- settings.json: `{cfg['settings_json']}`",
+        f"- Polimento efetivo: `{cfg['polish_effective']}`",
         f"- Padrões do código: `{cfg['code_defaults']}`",
         f"- Explícitos (env/.env): `{cfg['explicit']}`",
         f"- Bench: gold `{cfg['bench_lineup']['gold']}` · juiz `{cfg['bench_lineup']['judge']}`",
