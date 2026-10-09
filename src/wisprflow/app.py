@@ -17,7 +17,7 @@ Modelo de threads:
   - TranscriptionWorker (daemon): consome a fila → transcreve → salva → cola → registra
     a entrega (o ditado fica no Histórico mesmo se a colagem falhar).
   - PartialsLoop (daemon, por gravação PTT): prévia ao vivo — transcreve a cauda do
-    buffer a cada ~1,5 s e mostra no orb/overlay (display-only; ver wisprflow.partials).
+    buffer a cada ~1,5 s e mostra no orb/overlay (display-only; ver wisprflow.session).
   - VadLoop (daemon, por sessão mãos-livres): chunks de 512 → Silero VAD →
     segmentos de fala → mesma fila do worker (ver wisprflow.vad).
   - OrbWidget Tk (ou RecordingIndicator, se orb_enabled=False): indicador flutuante;
@@ -41,9 +41,9 @@ from . import (
     dictionary,
     history,
     ipc,
-    partials,
     pipeline,
     polish,
+    session,
     settings,
     snippets,
     vad,
@@ -889,7 +889,7 @@ class WisprApp:
         nunca cair no caminho long-form. Sai sozinho ≤ 1 tick após o ``stop``.
         """
         while not stop.wait(1.5):
-            window = partials.build_window(snapshot())
+            window = session.build_window(snapshot())
             if window is None:
                 continue  # curto/silêncio → não alimenta alucinação do Whisper
             if not self._model_lock.acquire(blocking=False):
@@ -907,7 +907,7 @@ class WisprApp:
                 continue  # mãos-livres: o segmento fechou durante a inferência e o
                 # balão já foi limpo — texto velho não volta a aparecer
             if text:
-                self._indicator.set_text(partials.tail(text))
+                self._indicator.set_text(session.tail(text))
 
     # --- Bandeja do sistema ---
 

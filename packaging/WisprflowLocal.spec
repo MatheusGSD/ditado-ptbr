@@ -70,7 +70,7 @@ hiddenimports = [
     "wisprflow.autostart",  # importado lazy em ui/api.py (autostart toggle)
     "wisprflow.model",
     "wisprflow.vad",  # segmentação de fala do mãos-livres
-    "wisprflow.partials",  # prévia ao vivo (parciais display-only)
+    "wisprflow.session",  # sessão de ditado: PTT, mãos-livres, prévia ao vivo, estado do app
     "wisprflow.platform",
     "wisprflow.platform.clipboard",
     "wisprflow.platform.hotkey",

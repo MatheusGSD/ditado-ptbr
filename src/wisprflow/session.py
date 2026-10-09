@@ -1,9 +1,8 @@
-"""Lógica pura das transcrições parciais ao vivo (prévia durante a gravação).
+"""Sessão de ditado da bandeja: push-to-talk, mãos-livres e a prévia ao vivo.
 
-Display-only: o parcial alimenta apenas o overlay "● ouvindo" — o texto colado
-continua vindo da transcrição do áudio completo ao soltar a tecla, então a prévia
-nunca altera o resultado final. A parte com threads/modelo vive em
-``app._partials_loop``; aqui ficam só funções puras e testáveis (numpy + config).
+Display-only, a prévia alimenta apenas o indicador (orb/overlay) — o texto colado
+continua vindo da transcrição do áudio completo, então a prévia nunca altera o
+resultado final.
 """
 
 from __future__ import annotations
@@ -12,11 +11,15 @@ import numpy as np
 
 from . import config
 
-# Janela máxima do parcial. Abaixo de 30 s para NUNCA cair no caminho long-form
+# ---------------------------------------------------------------------------
+# Prévia ao vivo (lógica pura)
+# ---------------------------------------------------------------------------
+
+# Janela máxima da prévia. Abaixo de 30 s para NUNCA cair no caminho long-form
 # de model.transcribe (que é mais lento e muda o modo de decodificação).
 MAX_WINDOW_S = 28.0
 
-# Tamanho da cauda exibida no overlay (últimos ~70 caracteres do parcial).
+# Tamanho da cauda exibida no indicador (últimos ~70 caracteres da prévia).
 TAIL_CHARS = 70
 
 
@@ -28,7 +31,7 @@ def build_window(
     min_duration_s: float = config.MIN_DURATION_S,
     silence_rms: float = config.SILENCE_RMS,
 ) -> np.ndarray | None:
-    """Monta a janela de áudio de um snapshot de frames do Recorder.
+    """Monta a janela de áudio da prévia a partir de um snapshot de frames.
 
     Concatena os frames (shape ``(n, 1)`` do sounddevice → 1-D) e mantém só os
     ÚLTIMOS ``max_s`` segundos. Retorna ``None`` quando não vale transcrever:
@@ -51,7 +54,7 @@ def build_window(
 
 
 def tail(text: str, max_chars: int = TAIL_CHARS) -> str:
-    """Cauda do parcial para o overlay: últimos ``max_chars``, cortada em palavra.
+    """Cauda da prévia para o indicador: últimos ``max_chars``, cortada em palavra.
 
     Texto curto volta inalterado; truncado ganha prefixo ``…`` e o corte acontece
     numa fronteira de palavra quando possível (o fim da fala é o que interessa).

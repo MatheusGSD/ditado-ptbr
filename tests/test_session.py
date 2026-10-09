@@ -1,13 +1,13 @@
-"""Testes da lógica pura dos parciais ao vivo (wisprflow.partials).
+"""Testes da sessão de ditado (wisprflow.session).
 
-Só numpy — nada de modelo, áudio ou threads (o loop com modelo vive em
-app._partials_loop e não é testado aqui, seguindo a convenção do repo).
+Lógica pura da prévia ao vivo (janela de áudio e cauda do texto) — só numpy, nada de
+modelo, áudio ou threads.
 """
 
 import numpy as np
 
 from wisprflow import config
-from wisprflow.partials import build_window, tail
+from wisprflow.session import build_window, tail
 
 SR = config.SAMPLE_RATE
 
