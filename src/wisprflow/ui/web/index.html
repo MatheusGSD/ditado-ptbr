@@ -1391,8 +1391,10 @@ async function loadLatencyStats() {
     `total P50 ${fmtS(st.total.p50)} · P95 ${fmtS(st.total.p95)}`;
   if (st.transcribe) txt += ` — transcrição ${fmtS(st.transcribe.p50)}`;
   if (st.polish) {
-    const provs = Object.keys(st.polish_providers || {});
-    txt += ` · polimento ${fmtS(st.polish.p50)}${provs.length ? ` (${provs.join(", ")})` : ""}`;
+    // A4: P50 por "provedor · modelo" — modelos do mesmo provedor não se misturam.
+    const models = Object.entries(st.polish_models || {})
+      .map(([key, m]) => `${key} ${fmtS(m.p50)}`);
+    txt += ` · polimento ${fmtS(st.polish.p50)}${models.length ? ` (${models.join(", ")})` : ""}`;
   }
   // A4: total por modo, sem misturar o rápido com o polido.
   const modes = st.modes || {};
