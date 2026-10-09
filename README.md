@@ -130,7 +130,8 @@ precisa marcar a reunião para a semana que vem."*
 - Se o LLM falhar, demorar além do prazo (4 s na nuvem, 30 s no local), responder algo
   desproporcional ou engolir um comando de voz, o texto **sem polimento** é colado — o
   polimento nunca trava o ditado. Cada ditado registra o modo, o modelo e o motivo de um
-  fallback; o rodapé do Histórico separa a latência por modo.
+  fallback; o rodapé do Histórico separa a latência por modo e a do polimento por
+  provedor · modelo.
 - O texto polido é guardado junto do áudio (campo `polished`) para alimentar o treino futuro,
   sem virar "verdade" de treino automaticamente.
 - A chave fica em **texto plano** localmente (no `.env` ou em `settings.json` na pasta de dados).
@@ -177,17 +178,22 @@ python scripts/build.py          # → dist/WisprflowLocal/
 
 ```
 src/wisprflow/
-├─ config.py        # constantes, paths e seleção de dispositivo (CUDA/XPU/MPS/CPU)
+├─ config.py        # constantes, DATA_DIR e seleção de dispositivo (CUDA/XPU/MPS/CPU)
+├─ datadir.py       # onde fica cada arquivo da pasta de dados + leitura/gravação de JSON
 ├─ settings.py      # preferências (settings.json) compartilhadas por bandeja e janela
-├─ model.py         # carregamento + transcrição do Whisper (compartilhado)
-├─ storage.py       # histórico (metadata.jsonl + áudios) com lock entre processos
-├─ app.py           # WisprApp: bandeja + atalho + worker (transcreve, salva, cola)
-├─ polish.py        # polimento por LLM via HTTP (OpenRouter ou servidor local)
+├─ ipc.py           # canal bandeja↔janela: estado do app, presença, comandos
+├─ model.py         # carregador de modelos do Hugging Face + transcrição do Whisper
+├─ app.py           # WisprApp: liga bandeja, atalho, orb, sessão e worker
+├─ session.py       # sessão de ditado: push-to-talk, mãos-livres e prévia ao vivo
+├─ pipeline.py      # pipeline de ditado: comando > snippet > polimento/dicionário
+├─ polish.py        # provedor de polimento (nuvem ou servidor local via HTTP)
 ├─ polish_local.py  # polimento embarcado (modelo HF dentro do app)
+├─ history.py       # regras da entrada do histórico (versões, entrega)
+├─ storage.py       # histórico (metadata.jsonl + áudios) com lock entre processos
 ├─ commands.py      # comandos de voz  ·  snippets.py: gatilho → texto pronto
 ├─ dictionary.py    # dicionário pessoal + sugestões a partir das correções
-├─ partials.py      # prévia ao vivo  ·  vad.py: segmentação do mãos-livres (Silero)
-├─ telemetry.py     # agrupa a latência por modo e por modelo
+├─ vad.py           # segmentação do mãos-livres (Silero)
+├─ telemetry.py     # agrega a latência por modo e por provedor · modelo
 ├─ ui/              # janela (pywebview): Histórico, Configurações, Dicionário, Snippets
 ├─ platform/        # integração com o SO: atalho, clipboard, orb, terminal, log
 └─ training/        # coleta, análise de erros, geração de frases, leitura, fine-tuning

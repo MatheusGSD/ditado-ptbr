@@ -26,17 +26,17 @@
 - **Indicador visual "● ouvindo"** (`src/wisprflow/platform/indicator.py`): overlay Tk
   sem bordas, topmost, semitransparente e pulsante, exibido durante a gravação. Tk roda em
   thread dedicada; `show`/`hide`/`stop` setam flags conciliadas por um poll (thread-safe).
-  Integrado em `WisprApp._start_recording`/`_stop_recording`/`_quit`. Best-effort: sem
+  Ligado à sessão de ditado (`session.py`, via `IndicatorAdapter`). Best-effort: sem
   Tk/display vira no-op.
 - **UI v1 "Fundação"** — janela `pywebview` (`src/wisprflow/ui/`) com as três telas ligadas ao
   backend **real**: **Shell** (sidebar + roteamento client-side + barra de status
   `offline · device`), **Configurações** (store `settings.json`/`runtime.json`; atalho aplicado a
   quente, device/modelo no próximo start) e **Histórico** (lê `metadata.jsonl` + áudio; "editar"
   grava `ground_truth` preservando a transcrição → flywheel). Foi **além** do escopo: estado ao
-  vivo via `status.json`+PID, onboarding, painel de privacidade (apagar dados), player de áudio e
-  instância única da janela. Ponte `js_api` com fallback a modo mock no navegador puro. Roda em
-  Python 3.14 (pywebview 6.2.1 + pythonnet 3.1.0). Sem a ponte da UI, o app segue 100% funcional
-  só pelo tray.
+  vivo via `status.json` + `app.lock` (hoje em `ipc.py`), onboarding, painel de privacidade
+  (apagar dados), player de áudio e instância única da janela. Ponte `js_api` com fallback a
+  modo mock no navegador puro. Roda em Python 3.14 (pywebview 6.2.1 + pythonnet 3.1.0). Sem a
+  ponte da UI, o app segue 100% funcional só pelo tray.
 - **Push-to-talk validado de ponta a ponta** (segurar atalho → gravar → transcrever → colar),
   incluindo a correção do **AltGr**: em teclados ABNT2/PT-BR a tecla física "Alt direito" é
   reportada como `alt_gr` (não `alt_r`), então `platform/hotkey.py` agora casa **as duas** para
@@ -59,16 +59,17 @@
   (Configurações → *Polimento por LLM*):
   - **`openrouter`** (nuvem, default) — `polish.py`, cliente HTTP via `urllib` da stdlib (**sem**
     SDK). Modelo padrão **`google/gemini-3.1-flash-lite`** (escolhido pelo `bench/`: rápido ~1,7 s,
-    barato, disciplinado). Chave **mascarada** na ponte (settings → env → `.env`).
+    barato, disciplinado). A chave nunca vai à janela (settings → env → `.env`).
   - **`local`** (offline) — qualquer servidor OpenAI-compatível na máquina (Ollama `:11434`,
     llama-server `:8080`) via `local_endpoint`/`local_model`, **sem chave**; mesmo cliente `urllib`.
   - **`embedded`** (offline, in-process) — `polish_local.py`: modelo HF causal carregado **dentro
-    do app** (transformers + torch, reusando `config.get_device()`), **sem servidor, sem chave**.
+    do app** (transformers + torch, no dispositivo escolhido para o Whisper), **sem servidor,
+    sem chave**.
     `generate()` limitado por teto de tokens + deadline de parede (não cola polish truncado).
   Prompt com **few-shot** (cru→limpo) ancorando modelos pequenos. O par é capturado em
   `metadata.jsonl` (campo `polished`, **não** vira `ground_truth`) p/ a destilação. UI inteira
   ligada à ponte (`ui/api.py` get/set_polish, com seletor de provedor + campos por provedor).
-  Testes em `tests/test_polish.py` (dispatch embedded/local/openrouter, few-shot, fallback).
+  Testes em `tests/test_polish*.py` (contrato do provedor, few-shot, fallback).
 - **Bench de polimento (dev-tooling, fora do produto)** — `bench/` mede qualidade + latência de
   candidatos com método *gold-corrector* (Gemini 3.1 Pro como referência) sobre transcrições
   reais. Round 1: validou `gemini-3.1-flash-lite` como default da nuvem e mostrou o embarcado

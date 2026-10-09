@@ -21,10 +21,12 @@ pytest                  # testes
 
 O CI (`.github/workflows/ci.yml`) roda lint + testes em Ubuntu, Windows e macOS nos Pythons
 3.11 e 3.12, e no Windows também no 3.14, o Python do ambiente de uso. Os testes cobrem apenas
-lógica pura (histórico e concorrência entre processos, entrega do ditado, polimento com
-provedores falsos, comandos, dicionário, preferências, seleção de dispositivo) — **não**
-baixam o modelo nem abrem áudio, teclado ou clipboard de verdade. Um teste local em Windows
-não comprova suporte nos três SOs.
+lógica pura (histórico e concorrência entre processos, entrega do ditado, pipeline de ditado,
+polimento e sessão de ditado com adaptadores falsos, comandos, dicionário, preferências,
+seleção de dispositivo) — **não** baixam o modelo nem abrem áudio, teclado ou clipboard de
+verdade. Teste que lê ou grava arquivos usa a fixture `data_dir` (`tests/conftest.py`), que
+aponta o `DATA_DIR` para uma pasta temporária. Um teste local em Windows não comprova suporte
+nos três SOs.
 
 `.github/workflows/modelos.yml` roda toda segunda o `bench/check_models.py --strict` contra o
 catálogo público do OpenRouter (sem chave). Ele falha só se um modelo em uso sumir ou estiver
@@ -62,10 +64,13 @@ separado), e registre um baseline novo depois.
   aponta para ele.
 - Código específico de SO mora em `wisprflow/platform/` — não espalhe `if sys.platform`
   pelo resto do código.
-- Constantes e paths em `wisprflow/config.py`; carregamento/inferência do modelo em
+- Constantes em `wisprflow/config.py`; onde cada arquivo fica sob o `DATA_DIR`, em
+  `wisprflow/datadir.py`; carregamento de modelos HF (`load_pretrained`) e inferência, em
   `wisprflow/model.py`. Evite duplicar essas rotinas.
-- O histórico (`metadata.jsonl`) só é lido e gravado via `wisprflow.storage.HistoryStore`;
-  as preferências, via `wisprflow.settings`.
+- O histórico (`metadata.jsonl`) só é lido e gravado via `wisprflow.storage.HistoryStore`, e
+  as regras de uma entrada ficam em `wisprflow.history`; as preferências, via
+  `wisprflow.settings`; o canal bandeja↔janela (estado do app, locks, comandos), via
+  `wisprflow.ipc`.
 
 ## Adicionando suporte a outra tecla de atalho
 

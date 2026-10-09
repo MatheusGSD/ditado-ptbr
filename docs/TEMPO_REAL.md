@@ -76,14 +76,16 @@ Critérios de sucesso:
 O post inteiro da Cerebras é sobre P95 — e nós não temos um único número. Tudo o que
 vem depois (F2 em especial) precisa de baseline.
 
-- `_stop_recording` enfileira `(audio, t_release)` (monotonic) em vez de só `audio`.
+- O fim da gravação enfileira `(audio, t_release)` (monotonic) em vez de só `audio`
+  (hoje `session.WorkItem`, que também leva a captura).
 - `_process_audio` mede: espera na fila, `transcribe`, `polish` (por provedor!),
   dicionário, `paste_text`. Salva como campo `latency` no `metadata.jsonl`
   (via `DataCollector.save`).
 - Exibição: P50/P95 agregados na tela Histórico (ou um card em Configurações).
 - Bônus imediato: veredito com dados para a pergunta aberta do ROADMAP
   ("latência do polish local vs nuvem").
-- Arquivos: `app.py`, `training/data_collector.py`, `ui/api.py` + `ui/web/index.html`.
+- Arquivos: `app.py`, `training/data_collector.py`, `ui/api.py` + `ui/web/index.html`;
+  hoje a agregação é do `telemetry.summarize` (janela e `bench/latency_report.py`).
 - Testes: lógica pura de agregação (P50/P95) + shape do campo salvo.
 
 ### F1 — Parciais ao vivo no indicador (o recurso visível)
@@ -93,9 +95,10 @@ overlay "● ouvindo". **Display-only**: ao soltar a tecla, o fluxo atual (áudi
 `transcribe` → polish → dicionário → colar) segue intocado — parciais nunca tocam no
 texto final, então não há risco de regressão.
 
-- Nova thread `PartialsLoop`, ativa só durante a gravação: snapshot dos frames
-  (append em list é atômico sob o GIL), janela = últimos ≤ 28 s (evita o caminho
-  long-form), `transcribe()` sob um `_model_lock` compartilhado com o worker.
+- Nova thread `PartialsLoop` (hoje na sessão de ditado, `session.py`), ativa só durante a
+  gravação: snapshot dos frames (append em list é atômico sob o GIL), janela = últimos
+  ≤ 28 s (evita o caminho long-form), `transcribe()` sob um `_model_lock` compartilhado
+  com o worker.
 - **Skip-if-busy**: `acquire(blocking=False)` — se o modelo está ocupado (parcial
   anterior ou transcrição final de um ditado anterior), pula o tick. Degradação
   graciosa em vez de fila.
@@ -167,12 +170,14 @@ delimita cada fala e cada segmento entra no pipeline existente
   bandeja (nada de duplo-toque de combo).
 - Follow-up (jul/2026): ✅ smart spacing entre segmentos — achado do 1º teste real:
   colagens consecutivas da sessão grudavam ("esperava.O deploy"). O item da fila
-  carrega a origem (`handsfree`) e a colagem prefixa espaço via `vad.paste_separator`
-  (puro: sem espaço no 1º segmento da sessão, após quebra/espaço, ou antes de "\n\n");
+  carrega a captura (`session.Capture`, com o fim da última colagem dela) e a colagem
+  prefixa espaço via `vad.paste_separator` (puro: sem espaço no 1º segmento da sessão,
+  após quebra/espaço, ou antes de "\n\n");
   o par cru/polished salvo fica sem o prefixo (flywheel limpo).
 - Follow-up (jul/2026): ✅ parciais ao vivo DENTRO do mãos-livres — o mesmo
-  `_partials_loop` do PTT, parametrizado pela fonte de frames (`Recorder.snapshot`
-  no PTT, `SegmentAssembler.snapshot` no mãos-livres = só a fala em andamento);
+  loop de prévia do PTT (`DictationSession._preview_loop`), parametrizado pela fonte de
+  frames (`Recorder.snapshot` no PTT, `SegmentAssembler.snapshot` no mãos-livres = só a
+  fala em andamento);
   mesmo setting `live_preview`, mesmo skip-if-busy no `_model_lock`. O balão limpa
   quando o segmento fecha, com recheque da fonte pós-inferência para o tick
   atrasado não ressuscitar texto velho.
