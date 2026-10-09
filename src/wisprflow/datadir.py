@@ -44,7 +44,7 @@ class DataDir:
 
     def __init__(self, root: str | Path | None = None):
         self.root = Path(root) if root is not None else config.DATA_DIR
-        # Preferências e coordenação entre a bandeja e a janela (settings.py).
+        # Preferências (settings.py) e canal entre a bandeja e a janela (ipc.py).
         self.settings_file = self.root / "settings.json"
         self.settings_lock = self.root / "settings.lock"
         self.runtime_file = self.root / "runtime.json"

@@ -2,8 +2,8 @@
 real → back (``polish.polish_dictation``, a porta de polimento do worker), **sem mockar o
 módulo ``settings``**.
 
-Diferente de ``test_polish_dictation.py`` (que mocka ``settings.load_settings`` p/ isolar
-só o dispatch), aqui a UI grava o ``settings.json`` de verdade e o back o relê. Isso prova
+Diferente de ``test_polish_provider.py`` (que troca os adaptadores por um falso p/ testar
+só o contrato), aqui a UI grava o ``settings.json`` de verdade e o back o relê. Isso prova
 que ligar/desligar/trocar provedor na janela vale no **próximo ditado** cruzando o arquivo
 compartilhado: a UI e a bandeja rodam em processos separados, mas ambos passam pelo mesmo
 módulo ``settings`` (fonte de verdade única). Só o limite real de rede/modelo é mockado.

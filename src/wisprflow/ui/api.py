@@ -8,8 +8,8 @@ abrir a pasta de dados e refletir o dispositivo/versão reais.
 
 Roda no PROCESSO da janela (separado da bandeja), que tem acesso a arquivos mas
 NÃO carrega o modelo Whisper. Por isso tudo aqui é I/O de disco, clipboard ou
-enumeração de dispositivos — nada de transcrição/estado de gravação ao vivo
-(isso viria do processo da bandeja via IPC, fora deste escopo).
+enumeração de dispositivos — nada de transcrição; o estado ao vivo da bandeja chega
+por arquivos, lidos pelo ``wisprflow.ipc`` (``get_status``).
 
 Imports pesados (sounddevice, soundfile, pyperclip, pynput) são lazy dentro dos
 métodos, seguindo a convenção do projeto — importar este módulo segue barato.
