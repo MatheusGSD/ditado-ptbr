@@ -1,53 +1,84 @@
-"""Testes do store de settings e da validação de hotkey — só lógica pura.
+"""Testes do store de preferências e da validação de hotkey — só lógica pura.
 
 Seguem a convenção do repo: nada de modelo, áudio ou GUI. A fixture ``data_dir``
 (conftest) aponta o diretório de dados para uma pasta temporária — todos os arquivos.
+A interface é a superfície de teste: ``load_settings``/``save_settings``/
+``without_secrets``/``defaults``/``effective_device`` — o esquema por trás não.
 """
 
+import dataclasses
 import json
 import multiprocessing as mp
 
 import pytest
 
 import _storage_workers as workers
-from wisprflow import settings
+from wisprflow import polish, polish_local, settings, vad
 from wisprflow.platform import hotkey
+
+# Escolhas do polimento: "" = o padrão do provedor (resolvido pelo polish.CATALOG).
+POLISH_TEXT = (
+    "polish_provider",
+    "openrouter_model",
+    "openrouter_api_key",
+    "local_endpoint",
+    "local_model",
+    "embedded_model",
+)
+
+
+def _arquivo(data_dir):
+    return json.loads((data_dir / "settings.json").read_text(encoding="utf-8"))
+
+
+def _grava(data_dir, conteudo):
+    (data_dir / "settings.json").write_text(json.dumps(conteudo), encoding="utf-8")
+
+
+# --- padrões: declarados uma vez, referenciando o dono ---------------------------------
 
 
 def test_defaults_quando_sem_arquivo(data_dir):
     cfg = settings.load_settings()
-    assert cfg == dict(settings.DEFAULTS)
+    assert cfg == settings.defaults()
     assert cfg["device"] == "auto"
-
-
-def test_polish_defaults_e_round_trip(data_dir):
-    cfg = settings.load_settings()
+    assert cfg["microphone"] is None  # auto-detectar
+    assert cfg["autostart"] is None  # ainda não definido pelo usuário
     assert cfg["polish_enabled"] is False  # offline por padrão
-    assert cfg["openrouter_model"] == "google/gemini-3.1-flash-lite"  # default do bench
-    assert cfg["openrouter_api_key"] == ""
-    settings.save_settings({"polish_enabled": True, "openrouter_api_key": "k"})
-    cfg2 = settings.load_settings()
-    assert cfg2["polish_enabled"] is True
-    assert cfg2["openrouter_api_key"] == "k"
-
-
-def test_orb_e_vad_defaults_e_round_trip(data_dir):
-    cfg = settings.load_settings()
+    assert cfg["live_preview"] is True  # prévia ligada por padrão
     assert cfg["orb_enabled"] is True  # widget flutuante ligado por padrão
     assert cfg["orb_x"] is None and cfg["orb_y"] is None  # posição = centro-inferior
-    assert cfg["vad_threshold"] == 0.5
-    assert cfg["vad_min_silence_ms"] == 700
-    assert cfg["vad_min_speech_ms"] == 250
-    settings.save_settings({"orb_x": 120, "orb_y": 340, "vad_min_silence_ms": 900})
-    cfg2 = settings.load_settings()
-    assert (cfg2["orb_x"], cfg2["orb_y"]) == (120, 340)
-    assert cfg2["vad_min_silence_ms"] == 900
 
 
-def test_live_preview_default_e_round_trip(data_dir):
-    assert settings.load_settings()["live_preview"] is True  # prévia ligada por padrão
-    settings.save_settings({"live_preview": False})
-    assert settings.load_settings()["live_preview"] is False
+def test_padroes_do_vad_sao_os_do_vad(data_dir):
+    cfg = settings.load_settings()
+    assert cfg["vad_threshold"] == vad.DEFAULT_THRESHOLD
+    assert cfg["vad_min_silence_ms"] == vad.DEFAULT_MIN_SILENCE_MS
+    assert cfg["vad_min_speech_ms"] == vad.DEFAULT_MIN_SPEECH_MS
+
+
+def test_padroes_do_polimento_sao_os_do_catalogo(data_dir):
+    cfg = settings.load_settings()
+    assert {key: cfg[key] for key in POLISH_TEXT} == dict.fromkeys(POLISH_TEXT, "")
+    assert polish.current(cfg).id == polish.DEFAULT_PROVIDER
+    assert polish.current(cfg, provider_id="openrouter").model == polish.DEFAULT_MODEL
+    local = polish.current(cfg, provider_id="local")
+    assert (local.endpoint, local.model) == (
+        polish.DEFAULT_LOCAL_ENDPOINT,
+        polish.DEFAULT_LOCAL_MODEL,
+    )
+    embedded = polish.current(cfg, provider_id="embedded")
+    assert embedded.model == polish_local.DEFAULT_EMBEDDED_MODEL
+
+
+def test_todo_padrao_passa_na_propria_checagem(data_dir):
+    _grava(data_dir, settings.defaults())
+    assert settings.load_settings() == settings.defaults()
+    settings.save_settings(settings.defaults())  # gravar os padrões não levanta…
+    assert _arquivo(data_dir) == {}  # …nem deixa nada no arquivo
+
+
+# --- gravar e reler ---------------------------------------------------------------------
 
 
 def test_save_load_round_trip(data_dir):
@@ -59,16 +90,164 @@ def test_save_load_round_trip(data_dir):
     assert cfg["microphone"] is None
 
 
+def test_polish_round_trip(data_dir):
+    settings.save_settings(
+        {"polish_enabled": True, "polish_provider": "local", "openrouter_api_key": "k"}
+    )
+    cfg = settings.load_settings()
+    assert cfg["polish_enabled"] is True
+    assert cfg["polish_provider"] == "local"
+    assert cfg["openrouter_api_key"] == "k"
+
+
+def test_orb_e_vad_round_trip(data_dir):
+    settings.save_settings({"orb_x": -120, "orb_y": 340, "vad_min_silence_ms": 900})
+    cfg = settings.load_settings()
+    assert (cfg["orb_x"], cfg["orb_y"]) == (-120, 340)  # monitor à esquerda: negativo vale
+    assert cfg["vad_min_silence_ms"] == 900
+
+
+def test_live_preview_round_trip(data_dir):
+    settings.save_settings({"live_preview": False})
+    assert settings.load_settings()["live_preview"] is False
+
+
+def test_microfone_e_autostart_round_trip(data_dir):
+    settings.save_settings({"microphone": 0, "autostart": False})
+    cfg = settings.load_settings()
+    assert cfg["microphone"] == 0  # índice 0 é um microfone, não "auto"
+    assert cfg["autostart"] is False  # escolha feita, diferente de None
+    settings.save_settings({"microphone": None})  # volta ao auto-detectar
+    assert settings.load_settings()["microphone"] is None
+
+
+def test_gravar_normaliza(data_dir):
+    out = settings.save_settings(
+        {
+            "device": " CPU ",
+            "polish_provider": "Local ",
+            "openrouter_model": "  vendor/x  ",
+            "openrouter_api_key": " sk-ui ",
+            "vad_threshold": 1,
+            "local_model": None,  # vazio = o padrão do provedor
+        }
+    )
+    assert out["device"] == "cpu"
+    assert out["polish_provider"] == "local"
+    assert out["openrouter_model"] == "vendor/x"
+    assert out["openrouter_api_key"] == "sk-ui"
+    assert out["vad_threshold"] == 1.0 and isinstance(out["vad_threshold"], float)
+    assert out["local_model"] == ""
+    assert settings.load_settings() == out
+
+
 def test_save_ignora_chaves_desconhecidas(data_dir):
     out = settings.save_settings({"lixo": 123, "device": "xpu"})
     assert "lixo" not in out
     assert out["device"] == "xpu"
     assert "lixo" not in settings.load_settings()
+    assert "lixo" not in _arquivo(data_dir)
+
+
+# --- valor inválido: na gravação rejeita tudo; na leitura vale o padrão ------------------
+
+
+@pytest.mark.parametrize(
+    ("key", "valor"),
+    [
+        ("device", "banana"),
+        ("hotkey", ""),
+        ("hotkey", 5),
+        ("microphone", "2"),
+        ("microphone", -1),
+        ("microphone", True),
+        ("autostart", "sim"),
+        ("live_preview", 1),
+        ("orb_enabled", None),
+        ("orb_x", 1.5),
+        ("vad_threshold", 0),
+        ("vad_threshold", 1.5),
+        ("vad_threshold", float("nan")),
+        ("vad_threshold", True),
+        ("vad_min_silence_ms", 0),
+        ("vad_min_speech_ms", "250"),
+        ("polish_enabled", "true"),
+        ("polish_provider", "foo"),
+        ("openrouter_model", 3),
+        ("local_endpoint", ["http://x"]),
+        ("openrouter_api_key", 42),
+    ],
+)
+def test_valor_invalido_rejeita_a_gravacao_inteira(data_dir, key, valor):
+    settings.save_settings({"hotkey": "f9"})
+    antes = (data_dir / "settings.json").read_bytes()
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"orb_y": 7, key: valor})
+    assert exc.value.key == key
+    assert isinstance(exc.value, ValueError)
+    assert f"'{key}'" in str(exc.value)  # a mensagem nomeia a chave
+    assert (data_dir / "settings.json").read_bytes() == antes  # nada gravado, nem o orb_y
+
+
+def test_mensagem_diz_o_que_vale(data_dir):
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"device": "banana"})
+    assert str(exc.value) == (
+        "Valor inválido para 'device': use auto, cpu, xpu, cuda ou mps (recebido: 'banana')."
+    )
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"polish_provider": "foo"})
+    assert "use embedded, local ou openrouter" in str(exc.value)
+
+
+def test_mensagem_de_segredo_nao_mostra_o_valor(data_dir):
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"openrouter_api_key": ["sk-vazada"]})
+    assert "sk-vazada" not in str(exc.value)
+
+
+def test_valor_gravado_invalido_vale_o_padrao(data_dir):
+    # Arquivo editado à mão ou gravado por outra versão do app.
+    _grava(
+        data_dir,
+        {
+            "hotkey": "f9",
+            "device": "banana",
+            "vad_threshold": "0.6",
+            "microphone": -3,
+            "polish_provider": "foo",
+            "live_preview": "não",
+            "lixo": 1,
+        },
+    )
+    assert settings.load_settings() == {**settings.defaults(), "hotkey": "f9"}
+
+
+def test_valor_que_esta_versao_nao_entende_fica_no_arquivo(data_dir):
+    # Ex.: uma versão mais nova gravou um provedor que esta não conhece; a bandeja desta
+    # versão, ao gravar a posição do orb, não apaga a escolha (para ela, vale o padrão).
+    _grava(data_dir, {"polish_provider": "novo", "lixo": 1})
+    out = settings.save_settings({"orb_x": 10})
+    assert _arquivo(data_dir) == {"polish_provider": "novo", "orb_x": 10}  # chave desconhecida sai
+    assert out["polish_provider"] == ""
+    assert settings.load_settings()["polish_provider"] == ""
 
 
 def test_load_tolera_json_corrompido(data_dir):
     (data_dir / "settings.json").write_text("{ não é json", encoding="utf-8")
-    assert settings.load_settings() == dict(settings.DEFAULTS)
+    assert settings.load_settings() == settings.defaults()
+
+
+# --- segredos -----------------------------------------------------------------------------
+
+
+def test_without_secrets_tira_a_chave_do_openrouter(data_dir):
+    settings.save_settings({"openrouter_api_key": "sk-x", "device": "cpu"})
+    cfg = settings.without_secrets(settings.load_settings())
+    assert "openrouter_api_key" not in cfg
+    assert cfg["device"] == "cpu"
+    assert set(cfg) == set(settings.defaults()) - {"openrouter_api_key"}
+    assert settings.without_secrets({"openrouter_api_key": "", "hotkey": "f9"}) == {"hotkey": "f9"}
 
 
 def test_effective_device(data_dir):
@@ -93,29 +272,47 @@ def test_is_valid_hotkey():
 
 def test_arquivo_guarda_so_o_que_difere_do_padrao(data_dir):
     out = settings.save_settings({"polish_enabled": True, "device": "auto"})
-    assert json.loads((data_dir / "settings.json").read_text(encoding="utf-8")) == {
-        "polish_enabled": True
-    }
-    assert out == {**settings.DEFAULTS, "polish_enabled": True}  # devolve o efetivo
+    assert _arquivo(data_dir) == {"polish_enabled": True}
+    assert out == {**settings.defaults(), "polish_enabled": True}  # devolve o efetivo
 
 
 def test_valor_da_epoca_nao_congela_o_padrao(data_dir, monkeypatch):
-    # Arquivo antigo gravava todas as chaves: um padrão novo nunca chegava ao usuário.
-    antigo = dict(settings.DEFAULTS, hotkey="f9")
-    (data_dir / "settings.json").write_text(json.dumps(antigo), encoding="utf-8")
-    settings.save_settings({"orb_x": 10})  # qualquer gravação limpa os valores padrão
-    assert json.loads((data_dir / "settings.json").read_text(encoding="utf-8")) == {
+    # Arquivo antigo gravava todas as chaves — inclusive o provedor e os modelos padrão
+    # da época, por extenso: um padrão novo nunca chegava ao usuário.
+    antigo = {
+        **settings.defaults(),
+        "polish_provider": polish.DEFAULT_PROVIDER,
+        "openrouter_model": polish.DEFAULT_MODEL,
+        "local_endpoint": polish.DEFAULT_LOCAL_ENDPOINT,
+        "local_model": polish.DEFAULT_LOCAL_MODEL,
+        "embedded_model": polish_local.DEFAULT_EMBEDDED_MODEL,
         "hotkey": "f9",
-        "orb_x": 10,
     }
-    monkeypatch.setitem(settings.DEFAULTS, "openrouter_model", "vendor/modelo-novo")
-    assert settings.load_settings()["openrouter_model"] == "vendor/modelo-novo"
+    _grava(data_dir, antigo)
+    settings.save_settings({"orb_x": 10})  # qualquer gravação limpa os valores padrão
+    assert _arquivo(data_dir) == {"hotkey": "f9", "orb_x": 10}
+    novo = dataclasses.replace(polish.CATALOG["openrouter"], default_model="vendor/modelo-novo")
+    monkeypatch.setitem(polish.CATALOG, "openrouter", novo)
+    assert polish.current(settings.load_settings()).model == "vendor/modelo-novo"
+
+
+def test_escolher_o_padrao_do_catalogo_nao_o_congela(data_dir):
+    settings.save_settings(
+        {
+            "polish_provider": polish.DEFAULT_PROVIDER,
+            "openrouter_model": polish.DEFAULT_MODEL,
+            "local_endpoint": polish.DEFAULT_LOCAL_ENDPOINT,
+            "local_model": polish.DEFAULT_LOCAL_MODEL,
+            "embedded_model": polish_local.DEFAULT_EMBEDDED_MODEL,
+        }
+    )
+    assert _arquivo(data_dir) == {}
 
 
 def test_voltar_ao_padrao_tira_a_chave_do_arquivo(data_dir):
     settings.save_settings({"live_preview": False})
     settings.save_settings({"live_preview": True})
-    assert json.loads((data_dir / "settings.json").read_text(encoding="utf-8")) == {}
+    assert _arquivo(data_dir) == {}
 
 
 def test_arquivo_preso_nao_apaga_as_outras_escolhas(data_dir, monkeypatch):

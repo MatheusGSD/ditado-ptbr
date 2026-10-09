@@ -110,7 +110,10 @@ def test_rotulo_do_provedor_e_estado_do_menu(data_dir):
     app = _app()
     assert app._polish_label() == "servidor local"
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "local")
-    settings.save_settings({"polish_provider": "foo"})  # desconhecido: vale o padrão
+    # Provedor desconhecido no arquivo (outra versão do app, edição à mão): vale o padrão.
+    (data_dir / "settings.json").write_text(
+        '{"polish_enabled": true, "polish_provider": "foo"}', encoding="utf-8"
+    )
     assert app._polish_label() == "OpenRouter"
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "openrouter")
 
