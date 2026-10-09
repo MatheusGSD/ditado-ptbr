@@ -7,11 +7,17 @@ O cliente OpenAI-compatível é sempre um falso injetado; as exceções são as 
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
 import openai
 import pytest
 
 from wisprflow.training import adaptive_generator as ag
+
+# As exceções do SDK recebem Request/Response do cliente HTTP dele: ``httpx2`` no openai 3,
+# ``httpx`` no 2.x. O pyproject não fixa a versão, então o teste acompanha a instalada.
+try:
+    import httpx2 as httpx
+except ImportError:
+    import httpx
 
 WORDS = ["exceção", "paralelepípedo"]
 GOOD = [
