@@ -51,64 +51,38 @@ def _read_metadata() -> list[dict]:
     return _snapshot().entries
 
 
-# Versões do texto de um ditado, na ordem do pipeline (A3). A exibida por padrão é a mais
-# adiante que existir: correção humana > final (o que foi colado) > polido > original.
-_VERSIONS = (
-    ("transcription", "Original"),
-    ("polished", "Polido"),
-    ("final_text", "Final"),
-    ("ground_truth", "Correção"),
-)
+def _find_entry(entry_id: str) -> dict | None:
+    """A entrada com esse ID (comparado como string), ou ``None``."""
+    return next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
 
 
-def _text_field(entry: dict, field: str) -> str | None:
-    """Texto do campo, ou ``None`` se ausente/vazio. Sem ``strip``: o "\\n\\n" de um
-    comando de parágrafo é conteúdo, não um campo vazio."""
-    value = entry.get(field)
-    return value if isinstance(value, str) and value != "" else None
+def _history_item(entry: dict) -> dict:
+    """Uma entrada do histórico no formato que o JS pinta.
 
-
-def _display_version(entry: dict) -> tuple[str, str]:
-    """(rótulo, texto) da versão exibida por padrão."""
-    for field, label in reversed(_VERSIONS):
-        value = _text_field(entry, field)
-        if value is not None:
-            return label, value
-    return "Original", ""
-
-
-def _display_text(entry: dict) -> str:
-    return _display_version(entry)[1]
-
-
-def _versions(entry: dict) -> list[dict]:
-    """Versões disponíveis, na ordem do pipeline. Valores iguais em sequência se juntam
-    ("Polido · Final" quando dicionário e comandos não mudaram nada)."""
-    out: list[dict] = []
-    for field, label in _VERSIONS:
-        value = _text_field(entry, field)
-        if value is None:
-            continue
-        if out and out[-1]["texto"] == value:
-            out[-1]["rotulo"] += " · " + label
-        else:
-            out.append({"rotulo": label, "texto": value})
-    return out
-
-
-def _editable_text(entry: dict) -> str:
-    """Base da correção: a correção anterior ou a transcrição original — nunca o polido.
-
-    A correção vira ``ground_truth``, rótulo de treino do ASR e das sugestões do
-    dicionário; partir do texto polido tiraria o rótulo do que foi dito no áudio.
+    As decisões vêm prontas do ``history`` — qual versão está exibida, qual delas é o
+    texto final (o selo da entrega vai nela) e se a entrada é recolável; o JS não
+    reconstrói nenhuma regra.
     """
-    return _text_field(entry, "ground_truth") or entry.get("transcription") or ""
-
-
-def _delivery(entry: dict) -> dict:
-    """Campo ``delivery`` da entrada (``{}`` nas antigas ou se estiver malformado)."""
-    value = entry.get("delivery")
-    return value if isinstance(value, dict) else {}
+    v = history.view(entry)
+    return {
+        "id": str(entry.get("id")),
+        "texto": v.text,
+        "versao": v.label,  # rótulo da versão exibida (A3)
+        "versoes": [{"rotulo": x.label, "texto": x.text, "final": x.final} for x in v.versions],
+        "versao_exibida": v.shown,  # índice em ``versoes`` (-1 sem nenhuma)
+        "editavel": v.edit_base,  # base da correção: a anterior ou a transcrição crua
+        # Nas entradas antigas o texto exato colado não foi registrado.
+        "final_registrado": v.final_recorded,
+        "ts": entry.get("timestamp"),  # epoch (segundos)
+        "audio": bool(entry.get("audio")),
+        "source": entry.get("source", history.SOURCE_DICTATION),
+        "editado": v.corrected,
+        # Tempo soltar→colar (s); None em entradas antigas, sem telemetria.
+        "lat_total": (entry.get("latency") or {}).get("total"),
+        # Estado da entrega (A2): pending/sent/failed/unknown; None nas antigas.
+        "entrega": v.delivery,
+        "recolavel": v.retryable,  # mostra "Tentar colar novamente"
+    }
 
 
 def _human_size(n: int) -> str:
@@ -224,36 +198,13 @@ class Api:
     # ------------------------------------------------------------------- histórico
     def list_history(self) -> list[dict]:
         """Entradas do histórico, mais recentes primeiro, no formato que o JS espera."""
-        out = []
-        for e in _read_metadata():
-            eid = e.get("id")
-            if eid is None:
-                continue
-            # O Histórico mostra o ditado livre. Entradas de leitura guiada
-            # (read_aloud) pertencem ao fluxo de treino: seu ground_truth é a
-            # frase de referência, não uma transcrição editável — não entram aqui.
-            if e.get("source") == "read_aloud":
-                continue
-            label, text = _display_version(e)
-            out.append(
-                {
-                    "id": str(eid),
-                    "texto": text,
-                    "versao": label,  # qual versão está exibida (A3)
-                    "versoes": _versions(e),
-                    "editavel": _editable_text(e),
-                    # Nas entradas antigas o texto exato colado não foi registrado.
-                    "final_registrado": _text_field(e, "final_text") is not None,
-                    "ts": e.get("timestamp"),  # epoch (segundos)
-                    "audio": bool(e.get("audio")),
-                    "source": e.get("source", "free"),
-                    "editado": bool(e.get("ground_truth")) and e.get("source") == "free",
-                    # Tempo soltar→colar (s); None em entradas antigas, sem telemetria.
-                    "lat_total": (e.get("latency") or {}).get("total"),
-                    # Estado da colagem (A2): pending/sent/failed/unknown; None nas antigas.
-                    "entrega": _delivery(e).get("state"),
-                }
-            )
+        # A leitura guiada pertence ao treino (o ground_truth dela é a frase de
+        # referência) e não aparece no Histórico.
+        out = [
+            _history_item(e)
+            for e in _read_metadata()
+            if e.get("id") is not None and not history.is_guided_reading(e)
+        ]
         out.sort(key=lambda x: x["ts"] or 0, reverse=True)
         return out
 
@@ -289,29 +240,29 @@ class Api:
     def update_entry(self, entry_id: str, texto: str) -> dict:
         """Persiste uma correção sem perder o par de treino.
 
-        Grava a correção em ``ground_truth`` e PRESERVA ``transcription`` (a saída
-        crua do Whisper). Assim a correção do usuário vira matéria-prima do
-        flywheel em vez de sobrescrever o sinal original.
+        Grava a correção em ``ground_truth`` e PRESERVA ``transcription`` (a transcrição
+        crua). Assim a correção do usuário vira matéria-prima do flywheel em vez de
+        sobrescrever o sinal original. Devolve a entrada já pronta para o JS (``item``):
+        a versão exibida passa a ser a correção sem o JS decidir isso.
         """
         entry_id = str(entry_id)
         texto = (texto or "").strip()
         if not texto:
             return {"ok": False, "error": "Texto vazio."}
-        current = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
+        current = _find_entry(entry_id)
         if current is None:
             return {"ok": False, "error": "Entrada não encontrada."}
-        # Não sobrescrever a referência de treino de uma leitura guiada.
-        if current.get("source") == "read_aloud":
+        if not history.is_editable(current):
             return {"ok": False, "error": "Entradas de leitura guiada não são editáveis."}
         try:
             # Relê sob o lock: um ditado salvo pela bandeja enquanto isso não se perde.
-            _store().update(entry_id, {"ground_truth": texto})
+            updated = _store().update(entry_id, {"ground_truth": texto})
         except storage.EntryNotFound:
             return {"ok": False, "error": "Entrada não encontrada."}
         except storage.StorageError as exc:
             logger.exception("Falha ao gravar correção")
             return {"ok": False, "error": str(exc)}
-        return {"ok": True, "texto": texto}
+        return {"ok": True, "texto": texto, "item": _history_item(updated)}
 
     def delete_entry(self, entry_id: str) -> dict:
         """Remove a entrada do metadata.jsonl e apaga o .wav correspondente."""
@@ -328,8 +279,7 @@ class Api:
     def play_audio(self, entry_id: str) -> dict:
         """Toca o .wav da entrada (não bloqueante). Interrompe qualquer reprodução anterior."""
         entry_id = str(entry_id)
-        entry = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
-        wav = _store().audio_path(entry or {"id": entry_id})
+        wav = _store().audio_path(_find_entry(entry_id) or {"id": entry_id})
         if wav is None or not wav.exists():
             return {"ok": False, "error": "Áudio não encontrado."}
         try:
@@ -398,22 +348,24 @@ class Api:
     def retry_paste(self, entry_id: str) -> dict:
         """Cola de novo um ditado que não chegou ao app — só por clique do usuário.
 
-        Usa o resultado entregue da primeira vez (``final_text``; nas entradas antigas,
-        o texto exibido) e o mesmo caminho do "Reusar". A nova tentativa entra em
-        ``delivery``; nada é recolado sozinho, nem depois de reiniciar o app.
+        Cola o texto final entregue da primeira vez (``history.repaste_text``) pelo
+        mesmo caminho do "Reusar". A nova tentativa entra na entrega; nada é recolado
+        sozinho, nem depois de reiniciar o app. Devolve a entrada pronta para o JS
+        (``item``), com o estado da entrega e o "recolável" já atualizados.
         """
         entry_id = str(entry_id)
-        entry = next((e for e in _read_metadata() if str(e.get("id")) == entry_id), None)
+        entry = _find_entry(entry_id)
         if entry is None:
             return {"ok": False, "error": "Entrada não encontrada."}
-        result = self.reuse(entry.get("final_text") or _display_text(entry))
+        result = self.reuse(history.repaste_text(entry))
         pasted = result.get("mode") == "pasted"
         delivery = history.delivery_retried(entry, sent=pasted, error=result.get("error"))
         try:
             _store().update(entry_id, {"delivery": delivery})
         except storage.StorageError:  # a colagem aconteceu; só o registro dela falhou
             logger.exception("Falha ao registrar a nova tentativa de colagem")
-        return {**result, "entrega": delivery["state"]}
+        item = _history_item({**entry, "delivery": delivery})
+        return {**result, "entrega": delivery["state"], "item": item}
 
     # ---------------------------------------------------------------- microfones
     def list_microphones(self) -> list[dict]:

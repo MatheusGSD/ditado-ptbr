@@ -1209,13 +1209,15 @@ function mockEntries() {
   ];
   // Exemplos para a maquete: um ditado que não foi colado (A2) e um com versões (A3).
   const cru = "oi tudo bem é consegui terminar a parte do relatório que faltava né depois te mando por email";
+  // Mesmo formato do Api.list_history: as decisões (exibida, final, recolável) já vêm prontas.
   return seed.map(([ts, texto], i) => ({
     id: "mock-" + i, texto, ts, audio: true, source: "free", editado: false,
-    entrega: i === 1 ? "failed" : null, versao: "Final", final_registrado: true,
+    entrega: i === 1 ? "failed" : null, recolavel: i === 1, versao: "Final", final_registrado: true,
     editavel: i === 0 ? cru : texto,
     versoes: i === 0
-      ? [{ rotulo: "Original", texto: cru }, { rotulo: "Polido · Final", texto }]
-      : [{ rotulo: "Original · Final", texto }],
+      ? [{ rotulo: "Original", texto: cru, final: false }, { rotulo: "Polido · Final", texto, final: true }]
+      : [{ rotulo: "Original · Final", texto, final: true }],
+    versao_exibida: i === 0 ? 1 : 0,
   }));
 }
 
@@ -1432,14 +1434,16 @@ function paintText(textEl, item) {
   textEl.textContent = isSymbolic(text) ? symbolicLabel(text) : text;
 }
 
-// Painel de versões (A3): só as que existem; a exibida fica destacada.
+// Painel de versões (A3): só as que existem; a exibida fica destacada. Qual é a
+// exibida (versao_exibida) e qual leva o selo da entrega (v.final) vêm decididos
+// do Python (history.view) — aqui só se pinta.
 function versionsHTML(t) {
   const vs = t.versoes || [];
   const ent = ENTREGA[t.entrega];
-  const shownIdx = vs.map(v => v.texto).lastIndexOf(t.texto);
+  const shownIdx = t.versao_exibida;
   const rows = vs.map((v, i) => {
     let label = v.rotulo;
-    if (ent && label.includes("Final")) label += ` (${ent.label.toLowerCase()})`;
+    if (ent && v.final) label += ` (${ent.label.toLowerCase()})`;
     const sym = isSymbolic(v.texto);
     return `
             <div class="ver${i === shownIdx ? " is-shown" : ""}">
@@ -1455,7 +1459,7 @@ function versionsHTML(t) {
 
 function entryHTML(t) {
   const ent = ENTREGA[t.entrega];
-  const retry = t.entrega === "failed" || t.entrega === "unknown";
+  const retry = !!t.recolavel;  // decidido no Python (history.is_retryable)
   const text = t.texto || "";
   const sym = isSymbolic(text);
   const multi = (t.versoes || []).length > 1;
@@ -1585,9 +1589,13 @@ function startEdit(entry, item) {
         toast(res && res.error ? res.error : "Falha ao salvar");
         return;
       }
+      // A entrada volta pronta do Python (a correção passa a ser a exibida); o painel
+      // de versões se redesenha na recarga ao vivo.
+      Object.assign(item, res.item);
+    } else {
+      // Maquete (sem backend): a correção que o usuário acabou de salvar é a exibida.
+      Object.assign(item, { texto: novo, editavel: novo, versao: "Correção" });
     }
-    // A correção passa a ser a versão exibida; o painel se atualiza na recarga ao vivo.
-    item.texto = novo; item.editavel = novo; item.editado = true; item.versao = "Correção";
     paintText(textEl, item);
     toast("Transcrição corrigida");
   };
@@ -1686,7 +1694,7 @@ listEl.addEventListener("click", async e => {
     if (state.live && API && API.retry_paste) {
       const r = await API.retry_paste(item.id);
       if (!r || !r.ok) { toast((r && r.error) || "Não foi possível tentar de novo"); return; }
-      item.entrega = r.entrega;
+      Object.assign(item, r.item);  // entrega e "recolável" atualizados pelo Python
       render();
       toast(r.mode === "pasted"
         ? "Colado no app anterior"

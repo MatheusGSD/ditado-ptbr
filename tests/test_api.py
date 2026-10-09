@@ -204,31 +204,17 @@ def test_latency_stats_registro_antigo_sem_modelo(api, tmp_path):
     assert "polish_providers" not in st
 
 
-def test_list_history_prefere_ground_truth(api, tmp_path):
-    _seed(
-        tmp_path,
-        [
-            {
-                "id": "1",
-                "transcription": "cru",
-                "ground_truth": "corrigido",
-                "source": "free",
-                "timestamp": 1.0,
-            }
-        ],
-    )
-    hist = api.list_history()
-    assert hist[0]["texto"] == "corrigido"
-    assert hist[0]["editado"] is True
-
-
 def test_update_entry_preserva_transcription(api, tmp_path):
     _seed(tmp_path, [{"id": "1", "transcription": "errado", "source": "free", "timestamp": 1.0}])
-    res = api.update_entry("1", "certo")
+    res = api.update_entry("1", " certo ")
     assert res["ok"] is True
     saved = json.loads((tmp_path / "metadata.jsonl").read_text(encoding="utf-8").strip())
     assert saved["transcription"] == "errado"  # original do Whisper preservado (flywheel)
     assert saved["ground_truth"] == "certo"
+    # A janela recebe a entrada pronta: quem decide que a correção passa a ser exibida
+    # é o history, não o JS.
+    assert res["item"] == api.list_history()[0]
+    assert (res["item"]["texto"], res["item"]["versao"]) == ("certo", "Correção")
 
 
 def test_list_history_oculta_read_aloud(api, tmp_path):
@@ -555,24 +541,46 @@ def _entregas(tmp_path):
     return {e["id"]: e.get("delivery") for e in map(json.loads, lines)}
 
 
-def test_list_history_expoe_estado_da_entrega(api, tmp_path):
+def test_list_history_traz_as_decisoes_prontas_para_o_js(api, tmp_path):
+    # A janela só pinta: versão exibida, qual versão é a final (o selo da entrega vai
+    # nela) e se a entrada é recolável vêm decididos pelo history.
     _seed(
         tmp_path,
         [
-            {"id": "1", "transcription": "antiga", "source": "free", "timestamp": 1.0},
             {
-                "id": "2",
-                "transcription": "cru",
-                "final_text": "Final.",
+                "id": "1",
+                "transcription": "é o deploy é sexta né",
+                "polished": "O deploy é sexta.",
+                "final_text": "O deploy é sexta.",
                 "source": "free",
-                "timestamp": 2.0,
-                "delivery": {"state": "failed", "attempts": 1, "at": 2.0},
+                "timestamp": 1.0,
+                "delivery": {"state": "failed", "attempts": 1, "at": 1.0},
             },
-            {"id": "3", "transcription": "x", "source": "free", "timestamp": 3.0, "delivery": "?"},
+            {"id": "2", "transcription": "antiga", "timestamp": 2.0, "delivery": "?"},
         ],
     )
-    entrega = {h["id"]: h["entrega"] for h in api.list_history()}
-    assert entrega == {"1": None, "2": "failed", "3": None}  # malformado não quebra
+    h = {item["id"]: item for item in api.list_history()}
+    assert h["1"]["versoes"] == [
+        {"rotulo": "Original", "texto": "é o deploy é sexta né", "final": False},
+        {"rotulo": "Polido · Final", "texto": "O deploy é sexta.", "final": True},
+    ]
+    assert (h["1"]["versao_exibida"], h["1"]["versao"], h["1"]["texto"]) == (
+        1,
+        "Final",
+        "O deploy é sexta.",
+    )
+    assert (h["1"]["editavel"], h["1"]["final_registrado"], h["1"]["editado"]) == (
+        "é o deploy é sexta né",
+        True,
+        False,
+    )
+    assert (h["1"]["entrega"], h["1"]["recolavel"]) == ("failed", True)
+    # Entrada antiga, entrega malformada: não quebra e não é recolável.
+    assert (h["2"]["entrega"], h["2"]["recolavel"], h["2"]["final_registrado"]) == (
+        None,
+        False,
+        False,
+    )
 
 
 def test_retry_paste_cola_o_final_e_conta_a_tentativa(api, tmp_path, monkeypatch):
@@ -600,6 +608,8 @@ def test_retry_paste_cola_o_final_e_conta_a_tentativa(api, tmp_path, monkeypatch
     delivery = _entregas(tmp_path)["2"]
     assert delivery["state"] == "sent" and delivery["attempts"] == 2
     assert "error" not in delivery
+    # A janela repinta pela entrada devolvida: entregue, sai o "Tentar colar novamente".
+    assert (res["item"]["entrega"], res["item"]["recolavel"]) == ("sent", False)
 
 
 def test_retry_paste_que_falha_de_novo_fica_failed(api, tmp_path, monkeypatch):
@@ -632,94 +642,6 @@ def test_retry_paste_nao_cria_correcao(api, tmp_path, monkeypatch):
     api.retry_paste("1")
     saved = json.loads((tmp_path / "metadata.jsonl").read_text(encoding="utf-8").strip())
     assert "ground_truth" not in saved  # exibir/recuperar nunca vira rótulo de treino
-
-
-# --- histórico fiel ao resultado (A3) ---
-
-
-def _hist(api):
-    return {h["id"]: h for h in api.list_history()}
-
-
-def test_exibe_correcao_depois_final_depois_polido_depois_original(api, tmp_path):
-    base = {"source": "free", "timestamp": 1.0, "transcription": "cru"}
-    _seed(
-        tmp_path,
-        [
-            {**base, "id": "antiga"},
-            {**base, "id": "polida", "polished": "Polido."},
-            {**base, "id": "nova", "polished": "Polido.", "final_text": "Final."},
-            {**base, "id": "corrigida", "final_text": "Final.", "ground_truth": "Correção."},
-        ],
-    )
-    h = _hist(api)
-    assert [h[k]["texto"] for k in ("antiga", "polida", "nova", "corrigida")] == [
-        "cru",
-        "Polido.",
-        "Final.",
-        "Correção.",
-    ]
-    assert [h[k]["versao"] for k in ("antiga", "polida", "nova", "corrigida")] == [
-        "Original",
-        "Polido",
-        "Final",
-        "Correção",
-    ]
-    # só as novas registram o texto exato colado
-    assert [h[k]["final_registrado"] for k in ("antiga", "polida", "nova")] == [
-        False,
-        False,
-        True,
-    ]
-
-
-def test_final_so_de_quebra_de_linha_nao_cai_no_original(api, tmp_path):
-    _seed(
-        tmp_path,
-        [{"id": "1", "transcription": "Parágrafo.", "final_text": "\n\n", "timestamp": 1.0}],
-    )
-    assert api.list_history()[0]["texto"] == "\n\n"  # nada de strip genérico
-
-
-def test_versoes_na_ordem_do_pipeline_juntando_iguais(api, tmp_path):
-    _seed(
-        tmp_path,
-        [
-            {
-                "id": "1",
-                "transcription": "é o deploy é sexta né",
-                "polished": "O deploy é sexta.",
-                "final_text": "O deploy é sexta.",
-                "timestamp": 1.0,
-            },
-            {"id": "2", "transcription": "igual", "final_text": "igual", "timestamp": 2.0},
-        ],
-    )
-    h = _hist(api)
-    assert h["1"]["versoes"] == [
-        {"rotulo": "Original", "texto": "é o deploy é sexta né"},
-        {"rotulo": "Polido · Final", "texto": "O deploy é sexta."},
-    ]
-    assert h["2"]["versoes"] == [{"rotulo": "Original · Final", "texto": "igual"}]
-
-
-def test_edicao_parte_da_transcricao_original_ou_da_correcao(api, tmp_path):
-    _seed(
-        tmp_path,
-        [
-            {"id": "1", "transcription": "cru", "final_text": "Final.", "timestamp": 1.0},
-            {
-                "id": "2",
-                "transcription": "cru",
-                "final_text": "Final.",
-                "ground_truth": "corrigido",
-                "timestamp": 2.0,
-            },
-        ],
-    )
-    h = _hist(api)
-    assert h["1"]["editavel"] == "cru"  # nunca o polido: a correção treina o ASR
-    assert h["2"]["editavel"] == "corrigido"
 
 
 def test_listar_nao_escreve_nada(api, tmp_path):
