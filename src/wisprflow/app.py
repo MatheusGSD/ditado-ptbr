@@ -39,13 +39,13 @@ import sounddevice as sd
 from . import (
     config,
     dictionary,
+    history,
     ipc,
     partials,
     pipeline,
     polish,
     settings,
     snippets,
-    storage,
     vad,
 )
 from .datadir import DataDir
@@ -460,8 +460,7 @@ class WisprApp:
             # Só um envio bem-sucedido vira referência de espaçamento: um segmento que
             # não colou não pode grudar o espaço do próximo nele.
             self._handsfree_tail = payload
-        state = storage.DELIVERY_FAILED if error else storage.DELIVERY_SENT
-        delivery = storage.delivery_record(state, attempts=1, error=error)
+        delivery = history.delivery_pasted(sent=error is None, error=error)
         saved = self._finish_entry(entry_id, audio, record, lat, delivery)
         self._report_delivery(final, sent=error is None, saved=saved)
 
@@ -482,7 +481,7 @@ class WisprApp:
                 final_text=record["final"],
                 paste_payload=record["payload"],
                 model_info=record["model_info"],
-                delivery=storage.delivery_record(storage.DELIVERY_PENDING, attempts=1),
+                delivery=history.delivery_pending(),
                 timeout=PENDING_SAVE_TIMEOUT_S,
             )
         except Exception as exc:  # disco, lock ocupado... o ditado segue para a colagem

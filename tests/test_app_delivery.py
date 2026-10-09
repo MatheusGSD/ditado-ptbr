@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
-from wisprflow import polish, settings, snippets, storage  # noqa: E402
+from wisprflow import history, polish, settings, snippets, storage  # noqa: E402
 from wisprflow.app import PENDING_SAVE_TIMEOUT_S, WisprApp  # noqa: E402
 
 
@@ -85,11 +85,11 @@ def test_salva_pendente_antes_de_colar_e_atualiza_a_mesma_entrada(pipe):
     assert pipe.events == ["save", ("paste", "um ditado comum"), "update"]
     saved = app._collector.saves[0]
     assert saved["final_text"] == "um ditado comum"
-    assert saved["delivery"]["state"] == storage.DELIVERY_PENDING
+    assert saved["delivery"]["state"] == history.DELIVERY_PENDING
     assert saved["timeout"] == PENDING_SAVE_TIMEOUT_S  # prazo curto antes da colagem
     entry_id, fields = app._collector.updates[0]
     assert entry_id == "id-1"
-    assert fields["delivery"]["state"] == storage.DELIVERY_SENT
+    assert fields["delivery"]["state"] == history.DELIVERY_SENT
     assert fields["delivery"]["attempts"] == 1
     assert "persist" in fields["latency"] and "total" in fields["latency"]
     assert pipe.notes == []  # sucesso não gera aviso
@@ -100,7 +100,7 @@ def test_falha_na_colagem_fica_salva_como_failed_e_avisa(pipe):
     app._process_audio(object())  # não levanta: o worker segue vivo
 
     fields = app._collector.updates[0][1]
-    assert fields["delivery"]["state"] == storage.DELIVERY_FAILED
+    assert fields["delivery"]["state"] == history.DELIVERY_FAILED
     assert "OpenClipboard" in fields["delivery"]["error"]
     assert pipe.notes == ["Texto salvo. Não foi possível colar."]
     assert pipe.copied == []  # o texto está no histórico; o clipboard do usuário fica
@@ -134,7 +134,7 @@ def test_lock_ocupado_antes_da_colagem_salva_depois(pipe):
 
     assert pipe.events == ["save", ("paste", "ditado"), "save"]
     depois = app._collector.saves[1]
-    assert depois["delivery"]["state"] == storage.DELIVERY_SENT
+    assert depois["delivery"]["state"] == history.DELIVERY_SENT
     assert "timeout" not in depois  # a segunda tentativa usa a espera normal
     assert pipe.notes == []
 

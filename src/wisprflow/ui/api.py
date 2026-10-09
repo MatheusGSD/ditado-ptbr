@@ -21,7 +21,7 @@ import logging
 import os
 import sys
 
-from .. import config, dictionary, ipc, settings, storage
+from .. import config, dictionary, history, ipc, settings, storage
 from ..datadir import DataDir
 
 try:
@@ -109,13 +109,6 @@ def _delivery(entry: dict) -> dict:
     """Campo ``delivery`` da entrada (``{}`` nas antigas ou se estiver malformado)."""
     value = entry.get("delivery")
     return value if isinstance(value, dict) else {}
-
-
-def _attempts(delivery: dict) -> int:
-    try:
-        return max(0, int(delivery.get("attempts") or 0))
-    except (TypeError, ValueError):
-        return 0
 
 
 def _human_size(n: int) -> str:
@@ -415,11 +408,7 @@ class Api:
             return {"ok": False, "error": "Entrada não encontrada."}
         result = self.reuse(entry.get("final_text") or _display_text(entry))
         pasted = result.get("mode") == "pasted"
-        delivery = storage.delivery_record(
-            storage.DELIVERY_SENT if pasted else storage.DELIVERY_FAILED,
-            attempts=_attempts(_delivery(entry)) + 1,
-            error=result.get("error"),
-        )
+        delivery = history.delivery_retried(entry, sent=pasted, error=result.get("error"))
         try:
             _store().update(entry_id, {"delivery": delivery})
         except storage.StorageError:  # a colagem aconteceu; só o registro dela falhou

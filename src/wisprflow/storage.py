@@ -15,9 +15,9 @@ milissegundos, e um leitor com o arquivo aberto faria o ``os.replace`` falhar.
 * WAV e linha do mesmo ditado são gravados sob o mesmo lock: "apagar tudo" nunca pega
   um áudio "em voo" e nunca apaga o de um ditado salvo depois.
 * IDs novos ``<ms>-<8 hex>``, únicos entre processos; os antigos (só ms) seguem valendo.
-* Entrega (A2): a bandeja salva o ditado com ``delivery.state = "pending"`` ANTES de
-  colar e atualiza a mesma entrada depois (``sent``/``failed``). ``pending`` que sobrou
-  de um processo morto vira ``unknown`` na partida seguinte (``mark_interrupted``).
+* Entrega (A2): a bandeja salva o ditado com a entrega pendente ANTES de colar e
+  atualiza a mesma entrada depois. A pendente que sobrou de um processo morto vira
+  incerta na partida seguinte (``mark_interrupted``, com a regra de ``history``).
 
 Só I/O de arquivo acontece sob o lock; transcrição, polimento e rede ficam de fora. O
 lock não é reentrante: os métodos públicos não chamam uns aos outros.
@@ -39,7 +39,7 @@ from pathlib import Path
 
 import portalocker
 
-from . import config
+from . import config, history
 from .datadir import DataDir, retry_permission
 
 logger = logging.getLogger(__name__)
@@ -47,13 +47,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_S = 5.0
 _CHECK_INTERVAL_S = 0.01  # o padrão do portalocker (0,25 s) faria quem espera dormir demais
 _BUSY_MSG = "o histórico está ocupado por outro processo; tente de novo em instantes"
-
-# Estados da entrega de um ditado (campo ``delivery.state``). ``sent`` = atalho de colar
-# enviado sem exceção — não confirma que o app externo inseriu o texto.
-DELIVERY_PENDING = "pending"  # salvo, colagem em andamento
-DELIVERY_SENT = "sent"
-DELIVERY_FAILED = "failed"  # a colagem levantou exceção; o texto está salvo
-DELIVERY_UNKNOWN = "unknown"  # o processo morreu durante a colagem
 
 
 class StorageError(RuntimeError):
@@ -93,14 +86,6 @@ class _Record:
 def new_entry_id() -> str:
     """ID novo: milissegundos + 8 hex aleatórios (ordenável e sem colisão entre processos)."""
     return f"{int(time.time() * 1000)}-{secrets.token_hex(4)}"
-
-
-def delivery_record(state: str, attempts: int, error: str | None = None) -> dict:
-    """Valor do campo ``delivery``: estado, tentativas, horário e, se houver, o erro."""
-    record = {"state": state, "attempts": attempts, "at": round(time.time(), 3)}
-    if error:
-        record["error"] = error[:300]
-    return record
 
 
 def _split_lines(text: str) -> list[str]:
@@ -318,12 +303,12 @@ class HistoryStore:
             return dict(record.entry)
 
     def mark_interrupted(self) -> int:
-        """Entregas que ficaram ``pending`` passam a ``unknown``; devolve quantas mudaram.
+        """Entregas que ficaram pendentes passam a incertas; devolve quantas mudaram.
 
-        Só a bandeja cria ``pending`` (salva antes de colar e atualiza logo depois). Se o
-        processo morreu entre as duas escritas, não dá para saber se o texto chegou ao
-        app — a entrada fica ``unknown`` e nada é colado de novo sozinho. Chame na
-        partida da bandeja, antes de o worker processar algum ditado.
+        Só a bandeja cria a entrega pendente (salva antes de colar e atualiza logo
+        depois). Se o processo morreu entre as duas escritas, vale a regra de
+        ``history.delivery_interrupted``. Chame na partida da bandeja, antes de o worker
+        processar algum ditado.
         """
         if not self.metadata_file.exists():
             return 0
@@ -331,9 +316,11 @@ class HistoryStore:
             records = _records(self._read_raw())
             changed = 0
             for record in records:
-                delivery = record.entry.get("delivery") if record.entry else None
-                if isinstance(delivery, dict) and delivery.get("state") == DELIVERY_PENDING:
-                    record.entry["delivery"] = {**delivery, "state": DELIVERY_UNKNOWN}
+                if record.entry is None:
+                    continue
+                delivery = history.delivery_interrupted(record.entry)
+                if delivery is not None:
+                    record.entry["delivery"] = delivery
                     record.changed = True
                     changed += 1
             if changed:
