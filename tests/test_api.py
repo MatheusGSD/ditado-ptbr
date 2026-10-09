@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from wisprflow import config, settings, snippets
+from wisprflow import config, settings
 from wisprflow.ui.api import Api
 
 
@@ -129,13 +129,11 @@ def test_list_history_expoe_lat_total(api, tmp_path):
 # --- snippets (ponte, espelho do dicionário) ---
 
 
-def test_get_snippets_vazio(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+def test_get_snippets_vazio(api):
     assert api.get_snippets() == []
 
 
-def test_save_snippets_round_trip_saneado(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+def test_save_snippets_round_trip_saneado(api):
     r = api.save_snippets(
         [
             {"trigger": " minha assinatura ", "text": " Abraços,\nMatheus "},
@@ -147,8 +145,7 @@ def test_save_snippets_round_trip_saneado(api, tmp_path, monkeypatch):
     assert api.get_snippets() == r["entries"]
 
 
-def test_save_snippets_none_nao_quebra(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+def test_save_snippets_none_nao_quebra(api):
     r = api.save_snippets(None)
     assert r == {"ok": True, "entries": []}
 
@@ -456,10 +453,7 @@ def test_get_polish_sem_chave(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- dicionário
 
 
-def test_get_save_dictionary_round_trip(api, tmp_path, monkeypatch):
-    from wisprflow import dictionary
-
-    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
+def test_get_save_dictionary_round_trip(api):
     assert api.get_dictionary() == []
     res = api.save_dictionary(
         [
@@ -476,22 +470,11 @@ def test_get_save_dictionary_round_trip(api, tmp_path, monkeypatch):
     assert api.get_dictionary() == res["entries"]  # persistiu e relê saneado
 
 
-def test_save_dictionary_tolera_entrada_invalida(api, tmp_path, monkeypatch):
-    from wisprflow import dictionary
-
-    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
+def test_save_dictionary_tolera_entrada_invalida(api):
     assert api.save_dictionary(None)["entries"] == []  # None → lista vazia, sem quebrar
 
 
-def _redirect_dict(tmp_path, monkeypatch):
-    from wisprflow import dictionary
-
-    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
-    monkeypatch.setattr(dictionary, "DISMISSED_FILE", tmp_path / "dictionary_dismissed.json")
-
-
-def test_dictionary_suggestions_e_accept(api, tmp_path, monkeypatch):
-    _redirect_dict(tmp_path, monkeypatch)
+def test_dictionary_suggestions_e_accept(api, tmp_path):
     # mesma correção (cru → corrigido) em 2 transcrições do Histórico
     _seed(
         tmp_path,
@@ -521,8 +504,7 @@ def test_dictionary_suggestions_e_accept(api, tmp_path, monkeypatch):
     assert api.get_dictionary_suggestions() == []
 
 
-def test_dictionary_suggestion_dismiss(api, tmp_path, monkeypatch):
-    _redirect_dict(tmp_path, monkeypatch)
+def test_dictionary_suggestion_dismiss(api, tmp_path):
     _seed(
         tmp_path,
         [

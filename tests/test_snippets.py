@@ -87,15 +87,8 @@ def test_match_vazios():
 # ------------------------------------------------------------------------ store
 
 
-def test_load_arquivo_ausente_ou_corrompido(tmp_path, monkeypatch):
-    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
-    assert snippets.load() == []
-    (tmp_path / "snippets.json").write_text("{lixo", encoding="utf-8")
-    assert snippets.load() == []
-
-
-def test_save_load_round_trip_saneado(tmp_path, monkeypatch):
-    monkeypatch.setattr(snippets, "SNIPPETS_FILE", tmp_path / "snippets.json")
+def test_save_load_round_trip_saneado(data_dir):
+    assert snippets.load() == []  # sem arquivo
     saved = snippets.save(
         [
             {"trigger": " meu email ", "text": " helena@exemplo.com "},
@@ -104,3 +97,4 @@ def test_save_load_round_trip_saneado(tmp_path, monkeypatch):
     )
     assert saved == [{"trigger": "meu email", "text": "helena@exemplo.com"}]
     assert snippets.load() == saved
+    assert (data_dir / "snippets.json").exists()

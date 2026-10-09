@@ -14,25 +14,19 @@ Modelo de dado — uma **lista** de entradas, com dois tipos (como o print deles
     {"from": "git rab", "to": "git rebase"}        # mapeamento → substitui E entra no vocabulário
     {"from": "",        "to": "Helena Prado"}  # termo puro  → só vocabulário do polish
 
-O store espelha ``settings.py`` (gravação atômica + leitura tolerante a falha) e só
-depende de ``config`` (barato; nada de torch/áudio aqui). ``apply_replacements`` e
-``vocabulary_terms`` são puros — recebem ``entries`` e não tocam disco — então o
-``app`` pode ler o dicionário fresco a cada transcrição (edição na janela vale ao vivo).
+O I/O fica com ``wisprflow.datadir`` (onde o arquivo mora, leitura tolerante a falha e
+gravação atômica — a janela grava enquanto a bandeja lê a cada ditado); aqui só a regra
+do domínio, nada de torch/áudio. ``apply_replacements`` e ``vocabulary_terms`` são puros
+— recebem ``entries`` e não tocam disco — então o ``app`` pode ler o dicionário fresco a
+cada transcrição (edição na janela vale ao vivo).
 """
 
 from __future__ import annotations
 
 import difflib
-import json
-import os
 import re
-from pathlib import Path
 
-from . import config
-
-DICTIONARY_FILE: Path = config.DATA_DIR / "dictionary.json"
-# Sugestões (fase 2) que o usuário dispensou — não voltam a ser sugeridas.
-DISMISSED_FILE: Path = config.DATA_DIR / "dictionary_dismissed.json"
+from .datadir import DataDir, read_json, write_json
 
 # Tetos defensivos: um arquivo editado à mão (ou de versão futura) não deve inflar o
 # regex de substituição nem o prompt do polish. Entradas além do teto de itens são
@@ -43,30 +37,6 @@ MAX_TERM_LEN = 100
 # Auto-sugestão (fase 2): só trechos curtos viram sugestão de dicionário — uma
 # substituição maior que isto é reescrita de frase (domínio do polish), não termo.
 MAX_SUGGESTION_WORDS = 4
-
-
-# ---------------------------------------------------------------------------
-# IO (espelha wisprflow.settings: leitura tolerante + gravação atômica)
-# ---------------------------------------------------------------------------
-
-
-def _read_list(path: Path) -> list:
-    """Lê um JSON de lista; devolve [] em qualquer falha (arquivo/parse/tipo)."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return []
-
-
-def _write_json_atomic(path: Path, data) -> None:
-    """Grava JSON de forma atômica (tmp + os.replace) para não corromper o arquivo."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------------------
@@ -117,13 +87,13 @@ def normalize_entries(entries) -> list[dict]:
 
 def load() -> list[dict]:
     """Lê ``dictionary.json`` e devolve entradas saneadas ([] se ausente/corrompido)."""
-    return normalize_entries(_read_list(DICTIONARY_FILE))
+    return normalize_entries(read_json(DataDir().dictionary_file, list))
 
 
 def save(entries) -> list[dict]:
     """Sanea ``entries``, grava de forma atômica e devolve o resultado salvo."""
     clean = normalize_entries(entries)
-    _write_json_atomic(DICTIONARY_FILE, clean)
+    write_json(DataDir().dictionary_file, clean)
     return clean
 
 
@@ -133,7 +103,7 @@ def load_dismissed() -> list[dict]:
     Reusa ``normalize_entries`` (mesmo trim/dedupe/descarte de ``to`` vazio + tetos) — a
     lista de dispensados quer exatamente a mesma forma, e os tetos a protegem de inflar.
     """
-    return normalize_entries(_read_list(DISMISSED_FILE))
+    return normalize_entries(read_json(DataDir().dismissed_file, list))
 
 
 def add_dismissed(frm, to) -> list[dict]:
@@ -143,7 +113,7 @@ def add_dismissed(frm, to) -> list[dict]:
     current = load_dismissed()
     if to and not any(d["from"].casefold() == frm.casefold() and d["to"] == to for d in current):
         current.append({"from": frm, "to": to})
-        _write_json_atomic(DISMISSED_FILE, current)
+        write_json(DataDir().dismissed_file, current)
     return current
 
 

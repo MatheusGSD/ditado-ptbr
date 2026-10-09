@@ -120,8 +120,7 @@ def test_normalize_nao_lista():
 # --- store (load/save round-trip) -------------------------------------------
 
 
-def test_load_save_round_trip(tmp_path, monkeypatch):
-    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", tmp_path / "dictionary.json")
+def test_load_save_round_trip(data_dir):
     assert dictionary.load() == []  # sem arquivo
     saved = dictionary.save(
         [
@@ -134,13 +133,7 @@ def test_load_save_round_trip(tmp_path, monkeypatch):
         {"from": "", "to": "Helena Prado"},
     ]
     assert dictionary.load() == saved  # persistiu e relê igual
-
-
-def test_load_tolera_json_corrompido(tmp_path, monkeypatch):
-    f = tmp_path / "dictionary.json"
-    monkeypatch.setattr(dictionary, "DICTIONARY_FILE", f)
-    f.write_text("{não é lista", encoding="utf-8")
-    assert dictionary.load() == []
+    assert (data_dir / "dictionary.json").exists()
 
 
 # --- suggest_from_corrections (fase 2: auto-sugestão do Histórico) -----------

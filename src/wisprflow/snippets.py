@@ -7,7 +7,8 @@ DIZ o gatilho para colar o texto completo. Regra do v1: o snippet dispara quando
 ``commands.normalize_utterance``) — nada de expansão no meio da frase.
 
 Estrutura clonada de ``dictionary.py``: funções puras (recebem ``entries``) + store
-fino em ``snippets.json`` (DATA_DIR), sanitização server-side, escrita atômica.
+fino em ``snippets.json`` (DATA_DIR), sanitização server-side; o I/O (leitura
+tolerante, gravação atômica) fica com ``wisprflow.datadir``.
 Precedência no pipeline: comando de voz > snippet > ditado normal (um gatilho igual a
 um comando, ex. "desfazer", nunca dispara). O texto do snippet é AUTORAL (nunca passou
 pelo Whisper), então cola verbatim — sem polish e sem replace do dicionário.
@@ -15,11 +16,8 @@ pelo Whisper), então cola verbatim — sem polish e sem replace do dicionário.
 
 from __future__ import annotations
 
-from . import config
 from .commands import normalize_utterance
-from .dictionary import _read_list, _write_json_atomic
-
-SNIPPETS_FILE = config.DATA_DIR / "snippets.json"
+from .datadir import DataDir, read_json, write_json
 
 MAX_SNIPPETS = 200  # teto defensivo (mesmo espírito do MAX_ENTRIES do dicionário)
 MAX_TRIGGER_LEN = 100  # gatilho é curto, como um termo do dicionário
@@ -56,13 +54,13 @@ def normalize_snippets(entries) -> list[dict]:
 
 def load() -> list[dict]:
     """Snippets salvos, já sanitizados (``[]`` se o arquivo não existe/é inválido)."""
-    return normalize_snippets(_read_list(SNIPPETS_FILE))
+    return normalize_snippets(read_json(DataDir().snippets_file, list))
 
 
 def save(entries) -> list[dict]:
     """Sanitiza, grava atômico e devolve o que foi salvo."""
     data = normalize_snippets(entries)
-    _write_json_atomic(SNIPPETS_FILE, data)
+    write_json(DataDir().snippets_file, data)
     return data
 
 
