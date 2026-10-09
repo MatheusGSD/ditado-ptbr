@@ -520,16 +520,13 @@ class Api:
     def get_dictionary_suggestions(self) -> list[dict]:
         """Sugestões de mapeamento a partir das correções do Histórico (fase 2).
 
-        Monta pares (``transcription`` cru → ``ground_truth`` corrigido) do
-        ``metadata.jsonl`` e delega a ``dictionary.suggest_from_corrections``, excluindo
-        o que já é mapeamento no dicionário ou foi dispensado.
+        Os pares (transcrição crua → correção) vêm de ``history.correction_pair`` — só
+        ditado livre corrigido de verdade; a leitura guiada fica de fora (a frase de
+        referência não é uma correção do usuário). Delega a
+        ``dictionary.suggest_from_corrections``, excluindo o que já é mapeamento no
+        dicionário ou foi dispensado.
         """
-        pairs = []
-        for e in _read_metadata():
-            cru = (e.get("transcription") or "").strip()
-            corr = (e.get("ground_truth") or "").strip()
-            if cru and corr and cru != corr:
-                pairs.append((cru, corr))
+        pairs = [p for e in _read_metadata() if (p := history.correction_pair(e)) is not None]
         dismissed = [(d["from"], d["to"]) for d in dictionary.load_dismissed()]
         return dictionary.suggest_from_corrections(
             pairs, existing=dictionary.load(), dismissed=dismissed

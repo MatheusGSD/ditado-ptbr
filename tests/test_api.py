@@ -486,6 +486,19 @@ def test_dictionary_suggestions_e_accept(api, tmp_path):
     assert api.get_dictionary_suggestions() == []
 
 
+def test_dictionary_suggestions_ignoram_leitura_guiada(api, tmp_path):
+    # A frase de referência da leitura guiada não é uma correção escrita pelo usuário.
+    lida = {"transcription": "fiz git rab", "ground_truth": "fiz git rebase"}
+    _seed(
+        tmp_path,
+        [
+            {**lida, "id": "1", "source": "read_aloud", "timestamp": 1.0, "wer": 0.3},
+            {**lida, "id": "2", "source": "read_aloud", "timestamp": 2.0, "wer": 0.3},
+        ],
+    )
+    assert api.get_dictionary_suggestions() == []
+
+
 def test_dictionary_suggestion_dismiss(api, tmp_path):
     _seed(
         tmp_path,
