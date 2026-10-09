@@ -1858,18 +1858,36 @@ async function refreshDataSize() {
   } catch (e) {}
 }
 
+// Grava preferências pelo caminho genérico (Api.save_settings). O backend checa cada
+// valor e recusa a gravação inteira se algum for inválido (ou se o arquivo estiver
+// ocupado); o motivo vem em PT-BR e aparece no toast. true = gravado.
+async function saveSettings(partial) {
+  let r = null;
+  try { r = await API.save_settings(partial); } catch (e) {}
+  if (r && r.ok) return true;
+  toast((r && r.error) || "Não foi possível salvar");
+  return false;
+}
+
 // Microfone: a bandeja relê o settings.json e usa o novo na próxima gravação.
 // Dispositivo: só no próximo início do app de ditado (o modelo já está carregado).
+// Recusado: a tela volta ao que está gravado.
 const selMic = document.getElementById("sel-mic");
-if (selMic) selMic.addEventListener("change", () => {
+if (selMic) selMic.addEventListener("change", async () => {
   if (!(state.live && API)) return;
-  API.save_settings({ microphone: selMic.value === "" ? null : Number(selMic.value) });
+  if (!(await saveSettings({ microphone: selMic.value === "" ? null : Number(selMic.value) }))) {
+    loadSettings();
+    return;
+  }
   toast("Microfone salvo — vale na próxima gravação");
 });
 const selDev = document.getElementById("sel-device");
-if (selDev) selDev.addEventListener("change", () => {
+if (selDev) selDev.addEventListener("change", async () => {
   if (!(state.live && API)) return;
-  API.save_settings({ device: selDev.value });
+  if (!(await saveSettings({ device: selDev.value }))) {
+    loadSettings();
+    return;
+  }
   toast("Dispositivo salvo — vale ao reiniciar o Flow PT");
 });
 
@@ -1904,13 +1922,9 @@ if (swLive) {
     const on = swLive.getAttribute("aria-checked") === "true";
     const next = !on;
     swLive.setAttribute("aria-checked", String(next));  // otimista
-    if (state.live && API) {
-      try { await API.save_settings({ live_preview: next }); }
-      catch (e) {
-        swLive.setAttribute("aria-checked", String(on));  // reverte
-        toast("Não foi possível alterar");
-        return;
-      }
+    if (state.live && API && !(await saveSettings({ live_preview: next }))) {
+      swLive.setAttribute("aria-checked", String(on));  // reverte (o motivo já foi ao toast)
+      return;
     }
     toast(next ? "Prévia ao vivo ligada" : "Prévia ao vivo desligada");
   };
@@ -1927,13 +1941,9 @@ if (swOrb) {
     const on = swOrb.getAttribute("aria-checked") === "true";
     const next = !on;
     swOrb.setAttribute("aria-checked", String(next));  // otimista
-    if (state.live && API) {
-      try { await API.save_settings({ orb_enabled: next }); }
-      catch (e) {
-        swOrb.setAttribute("aria-checked", String(on));  // reverte
-        toast("Não foi possível alterar");
-        return;
-      }
+    if (state.live && API && !(await saveSettings({ orb_enabled: next }))) {
+      swOrb.setAttribute("aria-checked", String(on));  // reverte (o motivo já foi ao toast)
+      return;
     }
     toast(next ? "Widget ligado — vale ao reiniciar o app" : "Widget desligado — vale ao reiniciar o app");
   };

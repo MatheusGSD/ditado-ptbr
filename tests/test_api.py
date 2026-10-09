@@ -391,9 +391,77 @@ def test_set_polish_persiste_e_mascara_a_chave(data_dir, monkeypatch):
     assert "openrouter_api_key" not in r  # get_polish NUNCA expõe a chave
     # o disco guarda a chave real…
     assert settings.load_settings()["openrouter_api_key"] == "sk-secreta"
-    # …mas a ponte JS a mascara em get_settings E save_settings
-    assert api.get_settings()["openrouter_api_key"] == ""
-    assert api.save_settings({"polish_enabled": True})["openrouter_api_key"] == ""
+    # …mas a ponte JS nunca a devolve, nem em get_settings nem em save_settings
+    assert "openrouter_api_key" not in api.get_settings()
+    r = api.save_settings({"polish_enabled": True})
+    assert r["ok"] is True and "openrouter_api_key" not in r["settings"]
+
+
+def test_gravacao_generica_ignora_segredos(data_dir, monkeypatch):
+    _isolate_key(data_dir, monkeypatch)
+    api = Api()
+    api.set_polish({"openrouter_api_key": "sk-secreta"})
+    # O JS devolvendo o que leu (ou mandando a chave vazia) não apaga nem troca a chave.
+    assert api.save_settings(api.get_settings())["ok"] is True
+    assert api.save_settings({"openrouter_api_key": "", "device": "cpu"})["ok"] is True
+    cfg = settings.load_settings()
+    assert cfg["openrouter_api_key"] == "sk-secreta"
+    assert cfg["device"] == "cpu"
+    # Apagar é um pedido explícito, e só pelo set_polish.
+    assert api.set_polish({"polish_enabled": True})["key_set"] is True  # campo ausente: fica
+    assert api.set_polish({"openrouter_api_key": ""})["key_set"] is False
+    assert settings.load_settings()["openrouter_api_key"] == ""
+
+
+def test_gravacao_generica_recusa_valor_invalido_sem_gravar_nada(data_dir):
+    api = Api()
+    r = api.save_settings({"live_preview": False, "device": "banana"})
+    assert r["ok"] is False
+    assert "'device'" in r["error"] and "banana" in r["error"]
+    assert settings.load_settings() == settings.defaults()  # nem o live_preview
+    assert not (data_dir / "settings.json").exists()
+
+
+def test_gravacao_generica_com_arquivo_ocupado_avisa(data_dir, monkeypatch):
+    def ocupado(partial):
+        raise TimeoutError("preferências ocupadas por outro processo")
+
+    monkeypatch.setattr(settings, "save_settings", ocupado)
+    r = Api().save_settings({"live_preview": False})
+    assert r == {"ok": False, "error": "Não foi possível gravar as preferências; tente de novo."}
+
+
+def test_set_hotkey_valida_e_grava(data_dir, monkeypatch):
+    api = Api()
+    assert api.set_hotkey("ctrl + a")["ok"] is False  # checagem fina: platform.hotkey
+    assert api.set_hotkey(5)["ok"] is False
+    r = api.set_hotkey("  F9 ")
+    assert r["ok"] is True and r["hotkey"] == "f9"
+    assert settings.load_settings()["hotkey"] == "f9"
+
+    def ocupado(partial):
+        raise TimeoutError("preferências ocupadas por outro processo")
+
+    monkeypatch.setattr(settings, "save_settings", ocupado)
+    r = api.set_hotkey("f10")
+    assert r["ok"] is False and r["error"]
+
+
+def test_set_autostart_registra_e_nao_falha_se_a_gravacao_falhar(data_dir, monkeypatch):
+    from wisprflow import autostart
+
+    monkeypatch.setattr(autostart, "install", lambda: None)
+    monkeypatch.setattr(autostart, "is_installed", lambda: True)
+    api = Api()
+    assert api.set_autostart(True) == {"ok": True, "autostart": True}
+    assert settings.load_settings()["autostart"] is True
+
+    def ocupado(partial):
+        raise TimeoutError("preferências ocupadas por outro processo")
+
+    monkeypatch.setattr(settings, "save_settings", ocupado)
+    # O sistema já trocou: a preferência é só registro, a falha dela não vira erro na tela.
+    assert api.set_autostart(True) == {"ok": True, "autostart": True}
 
 
 def test_set_polish_ignora_chaves_fora_do_allowlist(data_dir, monkeypatch):
@@ -422,7 +490,9 @@ def test_polish_provedores_e_padroes_vem_do_catalogo(data_dir, monkeypatch):
     _isolate_key(data_dir, monkeypatch)
     api = Api()
     assert api.set_polish({"polish_provider": "Embedded"})["provider"] == "embedded"
-    assert api.set_polish({"polish_provider": "foo"})["provider"] == "embedded"  # ignorado
+    r = api.set_polish({"polish_provider": "foo", "polish_enabled": True})
+    assert r["provider"] == "embedded" and r["enabled"] is False  # pedido inteiro recusado
+    assert "'polish_provider'" in r["error"]
     # campo apagado na janela = o padrão do provedor (resolvido pelo provedor de polimento)
     p = api.set_polish({"local_endpoint": "  ", "local_model": "", "embedded_model": ""})
     assert p["local_endpoint"] == polish.DEFAULT_LOCAL_ENDPOINT

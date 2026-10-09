@@ -85,6 +85,33 @@ def _history_item(entry: dict) -> dict:
     }
 
 
+# As preferências que ``Api.set_polish`` grava (inclusive o segredo, a chave do OpenRouter).
+_POLISH_KEYS = (
+    "polish_enabled",
+    "polish_provider",
+    "openrouter_model",
+    "openrouter_api_key",
+    "local_endpoint",
+    "local_model",
+    "embedded_model",
+)
+
+
+def _save_preferences(partial: dict) -> dict | str:
+    """``settings.save_settings``: as preferências efetivas, ou o motivo (PT-BR) da recusa.
+
+    Valor inválido → a mensagem do esquema (nomeia a chave); lock ocupado ou arquivo
+    preso → um aviso genérico (detalhe no log). Em qualquer recusa nada foi gravado.
+    """
+    try:
+        return settings.save_settings(partial)
+    except settings.InvalidPreference as exc:
+        return str(exc)
+    except OSError:  # inclui TimeoutError (lock ocupado pela bandeja)
+        logger.exception("Falha ao gravar settings.json")
+        return "Não foi possível gravar as preferências; tente de novo."
+
+
 def _human_size(n: int) -> str:
     """Formata bytes de forma legível (B/KB/MB/GB)."""
     size = float(n)
@@ -110,14 +137,22 @@ class Api:
 
     # ----------------------------------------------------------------- settings
     def get_settings(self) -> dict:
-        cfg = settings.load_settings()
-        cfg["openrouter_api_key"] = ""  # nunca devolve a chave ao JS (use get_polish.key_set)
-        return cfg
+        """Preferências efetivas, SEM segredos (a chave do OpenRouter nunca vai ao JS;
+        ``get_polish`` diz só se há chave)."""
+        return settings.without_secrets(settings.load_settings())
 
     def save_settings(self, partial: dict) -> dict:
-        result = settings.save_settings(partial or {})
-        result["openrouter_api_key"] = ""  # idem: não ecoa a chave de volta
-        return result
+        """Grava preferências pela tela de Configurações (o caminho genérico).
+
+        Segredos são ignorados aqui — a chave do OpenRouter muda só por ``set_polish``,
+        então devolver o que ``get_settings`` leu nunca a apaga. Um valor inválido recusa
+        a gravação inteira. Devolve ``{"ok": True, "settings": efetivas sem segredos}`` ou
+        ``{"ok": False, "error": mensagem PT-BR}``, que a janela mostra.
+        """
+        saved = _save_preferences(settings.without_secrets(partial or {}))
+        if isinstance(saved, str):
+            return {"ok": False, "error": saved}
+        return {"ok": True, "settings": settings.without_secrets(saved)}
 
     # --------------------------------------------------------------- capabilities
     def capabilities(self) -> dict:
@@ -462,16 +497,19 @@ class Api:
         Aceita uma tecla única (ex.: "right ctrl", "f9") ou uma combinação de
         modificadores (ex.: "ctrl + shift"). O app de ditado observa o settings.json
         e re-registra o listener sozinho (~1 s), então a troca vale sem reiniciar.
+        A checagem de formato do esquema de preferências também vale ao gravar.
         """
         from ..platform.hotkey import is_valid_hotkey
 
-        name = (name or "").strip().lower()
+        name = (name or "").strip().lower() if isinstance(name, str) else ""
         if not is_valid_hotkey(name):
             return {
                 "ok": False,
                 "error": "Use Ctrl/Shift/Alt (pode combinar), F1–F12 ou uma única tecla.",
             }
-        settings.save_settings({"hotkey": name})
+        saved = _save_preferences({"hotkey": name})
+        if isinstance(saved, str):
+            return {"ok": False, "error": saved}
         return {"ok": True, "hotkey": name, "aplicar": "Vale na hora (sem reiniciar)."}
 
     # ---------------------------------------------------------------- autostart
@@ -495,7 +533,11 @@ class Api:
             logger.exception("Falha no autostart")
             return {"ok": False, "error": str(exc)}
         installed = autostart.is_installed()
-        settings.save_settings({"autostart": installed})
+        # Só registro: quem manda é o sistema (``get_autostart``). Se a gravação falhar, a
+        # troca já valeu — não vira erro na tela.
+        saved = _save_preferences({"autostart": installed})
+        if isinstance(saved, str):
+            logger.warning("Autostart %s, mas a preferência não foi gravada: %s", installed, saved)
         return {"ok": True, "autostart": installed}
 
     # ------------------------------------------------------------- dicionário
@@ -613,29 +655,18 @@ class Api:
 
         Aceita ``polish_enabled`` / ``polish_provider`` (um id do catálogo) /
         ``openrouter_model`` / ``openrouter_api_key`` / ``local_endpoint`` / ``local_model``
-        / ``embedded_model`` (campos ausentes não mudam; texto vazio = o padrão do
-        provedor). Recebe um dict porque é assim que o pywebview repassa os argumentos
-        do JS (como ``save_settings``).
+        / ``embedded_model``; as outras chaves são ignoradas. Campos ausentes não mudam;
+        texto vazio = o padrão do provedor — e, na chave do OpenRouter, apagá-la: este é o
+        único caminho que muda o segredo, e só quando o campo vem no pedido. A checagem é a
+        do esquema de preferências: um valor inválido recusa o pedido inteiro e o retorno
+        traz ``error`` (mensagem PT-BR) junto do estado, que segue o gravado. Recebe um
+        dict porque é assim que o pywebview repassa os argumentos do JS.
         """
-        from .. import polish
-
         partial = partial or {}
-        allowed: dict = {}
-        if "polish_enabled" in partial:
-            allowed["polish_enabled"] = bool(partial["polish_enabled"])
-        if "polish_provider" in partial:
-            prov = str(partial["polish_provider"] or "").strip().lower()
-            if prov in polish.PROVIDERS:
-                allowed["polish_provider"] = prov
-        for key in (
-            "openrouter_model",
-            "openrouter_api_key",
-            "local_endpoint",
-            "local_model",
-            "embedded_model",
-        ):
-            if key in partial:
-                allowed[key] = str(partial[key] or "").strip()
+        allowed = {key: partial[key] for key in _POLISH_KEYS if key in partial}
         if allowed:
-            settings.save_settings(allowed)
+            try:
+                settings.save_settings(allowed)
+            except settings.InvalidPreference as exc:
+                return {**self.get_polish(), "error": str(exc)}
         return self.get_polish()
