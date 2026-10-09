@@ -348,15 +348,24 @@ class Api:
     def retry_paste(self, entry_id: str) -> dict:
         """Cola de novo um ditado que não chegou ao app — só por clique do usuário.
 
-        Cola o texto final entregue da primeira vez (``history.repaste_text``) pelo
-        mesmo caminho do "Reusar". A nova tentativa entra na entrega; nada é recolado
-        sozinho, nem depois de reiniciar o app. Devolve a entrada pronta para o JS
-        (``item``), com o estado da entrega e o "recolável" já atualizados.
+        Só vale para uma entrada recolável (a entrega falhou ou ficou incerta); as
+        demais são recusadas sem colar nada — para colar de novo um ditado entregue
+        existe o "Reusar". Cola o texto final entregue da primeira vez
+        (``history.repaste_text``) pelo mesmo caminho do "Reusar". A nova tentativa
+        entra na entrega; nada é recolado sozinho, nem depois de reiniciar o app.
+        Devolve a entrada pronta para o JS (``item``), com o estado da entrega e o
+        "recolável" já atualizados.
         """
         entry_id = str(entry_id)
         entry = _find_entry(entry_id)
         if entry is None:
             return {"ok": False, "error": "Entrada não encontrada."}
+        if not history.is_retryable(entry):
+            return {
+                "ok": False,
+                "error": "“Tentar colar novamente” vale só para ditado não colado ou com "
+                "colagem incerta. Use Reusar para colar de novo.",
+            }
         result = self.reuse(history.repaste_text(entry))
         pasted = result.get("mode") == "pasted"
         delivery = history.delivery_retried(entry, sent=pasted, error=result.get("error"))

@@ -613,18 +613,51 @@ def test_retry_paste_cola_o_final_e_conta_a_tentativa(api, tmp_path, monkeypatch
 
 
 def test_retry_paste_que_falha_de_novo_fica_failed(api, tmp_path, monkeypatch):
-    _seed(tmp_path, [{"id": "1", "transcription": "antiga", "source": "free", "timestamp": 1.0}])
+    _seed(
+        tmp_path,
+        [
+            {
+                "id": "1",
+                "transcription": "cru",
+                "final_text": "Final.",
+                "timestamp": 1.0,
+                "delivery": {"state": "unknown", "attempts": 1, "at": 1.0},
+            }
+        ],
+    )
     monkeypatch.setattr(
         api, "reuse", lambda text: {"ok": True, "mode": "copied", "error": "sem foco"}
     )
-    res = api.retry_paste("1")  # entrada antiga: usa o texto exibido
+    res = api.retry_paste("1")  # colagem incerta também é recolável
     assert res["mode"] == "copied" and res["entrega"] == "failed"
+    assert res["item"]["recolavel"] is True  # segue com "Tentar colar novamente"
     assert _entregas(tmp_path)["1"] == {
         "state": "failed",
-        "attempts": 1,
+        "attempts": 2,
         "at": _entregas(tmp_path)["1"]["at"],
         "error": "sem foco",
     }
+
+
+@pytest.mark.parametrize(
+    "delivery",
+    [
+        None,  # entrada antiga, sem registro da entrega
+        {"state": "sent", "attempts": 1, "at": 1.0},
+        {"state": "pending", "attempts": 1, "at": 1.0},  # a bandeja ainda está colando
+    ],
+)
+def test_retry_paste_recusa_entrada_que_nao_e_recolavel(api, tmp_path, monkeypatch, delivery):
+    entry = {"id": "1", "transcription": "cru", "final_text": "Final.", "timestamp": 1.0}
+    if delivery is not None:
+        entry["delivery"] = delivery
+    _seed(tmp_path, [entry])
+    antes = (tmp_path / "metadata.jsonl").read_bytes()
+    monkeypatch.setattr(api, "reuse", lambda text: pytest.fail("não cola nada"))
+
+    res = api.retry_paste("1")
+    assert res["ok"] is False and "Reusar" in res["error"]
+    assert (tmp_path / "metadata.jsonl").read_bytes() == antes  # nenhuma tentativa registrada
 
 
 def test_retry_paste_entrada_inexistente(api, tmp_path, monkeypatch):
@@ -635,7 +668,15 @@ def test_retry_paste_entrada_inexistente(api, tmp_path, monkeypatch):
 def test_retry_paste_nao_cria_correcao(api, tmp_path, monkeypatch):
     _seed(
         tmp_path,
-        [{"id": "1", "transcription": "cru", "final_text": "Final.", "timestamp": 1.0}],
+        [
+            {
+                "id": "1",
+                "transcription": "cru",
+                "final_text": "Final.",
+                "timestamp": 1.0,
+                "delivery": {"state": "failed", "attempts": 1, "at": 1.0},
+            }
+        ],
     )
     monkeypatch.setattr(api, "reuse", lambda text: {"ok": True, "mode": "pasted"})
     api.list_history()
