@@ -118,6 +118,25 @@ def test_rotulo_do_provedor_e_estado_do_menu(data_dir):
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "openrouter")
 
 
+@pytest.mark.parametrize(
+    "erro",
+    [
+        settings.InvalidPreference("polish_enabled", "Valor inválido para 'polish_enabled'."),
+        TimeoutError("preferências ocupadas por outro processo"),
+    ],
+)
+def test_bandeja_segue_de_pe_quando_a_gravacao_e_recusada(data_dir, monkeypatch, quiet, erro):
+    def recusa(partial):
+        raise erro
+
+    monkeypatch.setattr(settings, "save_settings", recusa)
+    app = _app()
+    app._menu_mode_polish(None, None)  # modo de ditado: avisa e segue
+    assert quiet[-1] == "Não foi possível trocar o modo de ditado."
+    app._save_orb_position(10, 20)  # fim do arraste do orb: só o log, sem exceção no Tk
+    assert not (data_dir / "settings.json").exists()
+
+
 def test_servidor_local_dispensa_a_chave(data_dir, monkeypatch, quiet):
     monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: None)
     settings.save_settings({"polish_provider": "local"})
