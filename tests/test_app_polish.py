@@ -25,9 +25,9 @@ def _app(saved=None, updated=None):
     app._processor = app._model = app._device = None
     app._model_lock = threading.Lock()
 
-    def _save(audio, text, **kw):
+    def _save(audio, fields, **kw):
         if saved is not None:
-            saved.append({"text": text, **kw})
+            saved.append(fields)
         return "id-1"
 
     app._collector = types.SimpleNamespace(
@@ -116,7 +116,7 @@ def test_polimento_que_levanta_ainda_cola_e_salva_o_cru(monkeypatch, worker):
     _app(saved, updated)._process_audio(object())
 
     assert worker.pasted == ["texto cru"]
-    assert saved[0]["text"] == "texto cru" and saved[0]["polished"] is None
+    assert saved[0]["transcription"] == "texto cru" and "polished" not in saved[0]
     assert saved[0]["model_info"]["polish"] == {
         "mode": "polimento",
         "outcome": "fallback",

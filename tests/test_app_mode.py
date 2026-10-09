@@ -62,7 +62,7 @@ def test_troca_de_modo_vale_no_proximo_item_da_fila(monkeypatch, quiet):
     app = _app()
     app._asr_info = {"asr": "whisper-x", "device": "cpu", "adapter": False}
     app._collector = types.SimpleNamespace(
-        save=lambda audio, text, **kw: saved.append(kw) or "id",
+        save=lambda audio, fields, **kw: saved.append(fields) or "id",
         update=lambda entry_id, fields: None,
     )
     app._process_audio(object())

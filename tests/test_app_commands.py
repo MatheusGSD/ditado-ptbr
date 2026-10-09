@@ -37,8 +37,8 @@ def _wire(monkeypatch, appmod, *, transcribed, saved, pasted):
     monkeypatch.setattr(appmod.dictionary, "load", lambda: [])
     app = _app()
 
-    def _save(audio, text, source=None, polished=None, latency=None, **kw):
-        saved.update(text=text, polished=polished, final_text=kw.get("final_text"))
+    def _save(audio, fields, **kw):
+        saved.update(fields)
         return "id-1"
 
     app._collector = types.SimpleNamespace(save=_save, update=lambda entry_id, fields: None)
@@ -94,7 +94,7 @@ def test_falha_ao_ler_dicionario_ou_snippets_nao_derruba_o_ditado(monkeypatch, q
     monkeypatch.setattr(alvo, "load", lambda: 1 / 0)
     app._process_audio(object())
     assert pasted["t"] == "um ditado comum"  # segue como ditado normal
-    assert saved["text"] == "um ditado comum"
+    assert saved["transcription"] == "um ditado comum"
 
 
 def test_maos_livres_smart_spacing_entre_segmentos(monkeypatch):
@@ -116,4 +116,4 @@ def test_maos_livres_smart_spacing_entre_segmentos(monkeypatch):
     for _ in range(4):
         app._process_audio(object(), handsfree=True)
     assert pasted_all == ["Primeiro segmento.", " Segundo segmento.", "\n\n", "Terceiro."]
-    assert saved["text"] == "Terceiro."  # par cru do flywheel sem o espaço da colagem
+    assert saved["transcription"] == "Terceiro."  # par cru sem o espaço da colagem

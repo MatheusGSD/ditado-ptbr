@@ -427,19 +427,19 @@ class WisprApp:
         # transcription = saída crua do Whisper; polished = texto do LLM (só quando mudou)
         # — par para o flywheel de destilação. O replace do dicionário é determinístico e
         # reaplicável, então NÃO entra como "polished" (não contamina o sinal do LLM).
-        record = {
-            "text": text,
-            "polished": polished,
-            "final": final,
-            "payload": payload,
+        dictation = history.Dictation(
+            text,
+            final_text=final,
+            polished=polished,
+            paste_payload=payload,
             # Quem produziu o texto (A3/A4): ASR, dispositivo, adapter e o polimento
             # (modo, provedor, modelo, desfecho) — separa a latência por modo e modelo.
-            "model_info": {
+            model_info={
                 **(getattr(self, "_asr_info", None) or {}),
                 "polish": result.polish_info,
             },
-        }
-        entry_id = self._save_pending(audio, record, lat)
+        )
+        entry_id = self._save_pending(audio, dictation, lat)
         t_paste = time.perf_counter()
         error = None
         try:
@@ -461,29 +461,20 @@ class WisprApp:
             # não colou não pode grudar o espaço do próximo nele.
             self._handsfree_tail = payload
         delivery = history.delivery_pasted(sent=error is None, error=error)
-        saved = self._finish_entry(entry_id, audio, record, lat, delivery)
+        saved = self._finish_entry(entry_id, audio, dictation, lat, delivery)
         self._report_delivery(final, sent=error is None, saved=saved)
 
-    def _save_pending(self, audio, record: dict, lat: dict) -> str | None:
-        """Salva o ditado com entrega ``pending`` ANTES de colar; ``None`` se falhar.
+    def _save_pending(self, audio, dictation: history.Dictation, lat: dict) -> str | None:
+        """Salva o ditado com a entrega pendente ANTES de colar; ``None`` se falhar.
 
         Prazo curto no lock (a janela o segura por milissegundos): se passar disso, a
         colagem não espera e o salvamento é refeito depois dela (``_finish_entry``).
         """
         t = time.perf_counter()
         try:
-            return self._collector.save(
-                audio,
-                record["text"],
-                source="free",
-                polished=record["polished"],
-                latency=dict(lat),  # parcial; a entrada recebe a completa depois da colagem
-                final_text=record["final"],
-                paste_payload=record["payload"],
-                model_info=record["model_info"],
-                delivery=history.delivery_pending(),
-                timeout=PENDING_SAVE_TIMEOUT_S,
-            )
+            # Latência parcial: a entrada recebe a completa depois da colagem.
+            fields = dictation.entry(delivery=history.delivery_pending(), latency=lat)
+            return self._collector.save(audio, fields, timeout=PENDING_SAVE_TIMEOUT_S)
         except Exception as exc:  # disco, lock ocupado... o ditado segue para a colagem
             print(
                 f"[historico] não salvou antes de colar ({exc}); nova tentativa depois", flush=True
@@ -493,7 +484,7 @@ class WisprApp:
             lat["persist"] = time.perf_counter() - t
 
     def _finish_entry(
-        self, entry_id: str | None, audio, record: dict, lat: dict, delivery: dict
+        self, entry_id: str | None, audio, dictation: history.Dictation, lat: dict, delivery: dict
     ) -> bool:
         """Registra o resultado da colagem; devolve se o ditado está no histórico."""
         if entry_id is not None:
@@ -503,17 +494,7 @@ class WisprApp:
                 print(f"[historico] não registrou a entrega ({exc})", flush=True)
             return True
         try:  # o salvamento antes da colagem falhou: nova tentativa, com a espera normal
-            self._collector.save(
-                audio,
-                record["text"],
-                source="free",
-                polished=record["polished"],
-                latency=lat,
-                final_text=record["final"],
-                paste_payload=record["payload"],
-                model_info=record["model_info"],
-                delivery=delivery,
-            )
+            self._collector.save(audio, dictation.entry(delivery=delivery, latency=lat))
             return True
         except Exception as exc:
             print(f"[historico] ditado NÃO salvo: {exc}", flush=True)

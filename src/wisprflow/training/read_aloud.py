@@ -11,7 +11,7 @@ import numpy as np
 import sounddevice as sd
 from jiwer import wer as compute_wer
 
-from .. import config
+from .. import config, history
 from ..model import load_model, transcribe
 from .adaptive_generator import pop_sentences, queue_size
 from .data_collector import DataCollector
@@ -126,11 +126,7 @@ def run_session() -> None:
             print(f"  WER: {error_rate:.1%}\n")
 
         collector.save(
-            audio=audio,
-            text=transcription,
-            source="read_aloud",
-            ground_truth=sentence,
-            wer=error_rate,
+            audio, history.guided_reading_entry(transcription, reference=sentence, wer=error_rate)
         )
         results.append({"sentence": sentence, "transcription": transcription, "wer": error_rate})
 

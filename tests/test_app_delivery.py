@@ -27,9 +27,9 @@ class _Collector:
         self._update_fails = update_fails
         self.store = types.SimpleNamespace(mark_interrupted=lambda: 0)
 
-    def save(self, audio, text, **kw):
+    def save(self, audio, fields, **kw):
         self.events.append("save")
-        self.saves.append({"text": text, **kw})
+        self.saves.append({**fields, **kw})
         if self._save_fails:
             self._save_fails -= 1
             raise storage.StorageBusy("ocupado")
@@ -171,7 +171,7 @@ def test_snippet_tambem_passa_pela_entrega(pipe, monkeypatch):
     app._process_audio(object())
 
     assert app._collector.saves[0]["final_text"] == "Att."
-    assert app._collector.saves[0]["text"] == "Minha assinatura."  # cru preservado
+    assert app._collector.saves[0]["transcription"] == "Minha assinatura."  # cru preservado
 
 
 def test_paragrafo_sozinho_salva_a_quebra_como_final(pipe):
@@ -180,7 +180,7 @@ def test_paragrafo_sozinho_salva_a_quebra_como_final(pipe):
 
     saved = app._collector.saves[0]
     assert saved["final_text"] == "\n\n"  # o que foi colado
-    assert saved["text"] == "Parágrafo."  # o cru segue sendo o do Whisper
+    assert saved["transcription"] == "Parágrafo."  # o cru segue sendo o do Whisper
 
 
 def test_final_reflete_polish_dicionario_e_comandos_inline(pipe, monkeypatch):
@@ -199,7 +199,7 @@ def test_final_reflete_polish_dicionario_e_comandos_inline(pipe, monkeypatch):
     app._process_audio(object())
 
     saved = app._collector.saves[0]
-    assert saved["text"] == "fiz git rab novo parágrafo amanhã tem mais"  # cru intacto
+    assert saved["transcription"] == "fiz git rab novo parágrafo amanhã tem mais"  # cru
     assert saved["polished"] == "Fiz git rab novo parágrafo amanhã tem mais."  # só o LLM
     assert saved["final_text"] == "Fiz git rebase\n\namanhã tem mais."  # dicionário + inline
     assert saved["model_info"]["polish"] == info

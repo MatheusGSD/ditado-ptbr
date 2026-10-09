@@ -1,12 +1,29 @@
+"""DataCollector: grava a entrada montada pelo ``history`` com o áudio, sob o lock.
+
+Os campos (e a ordem deles) são do ``history`` — testados em test_history.py; aqui fica
+o que é do coletor: ID novo, caminho do áudio na frente, WAV no disco, contagem e
+atualização da mesma entrada.
+"""
+
+import json
+
 import numpy as np
 
+from wisprflow import history
 from wisprflow.training.data_collector import DataCollector
+
+AUDIO = np.zeros(1600, dtype=np.float32)
+
+
+def _ditado(text="olá mundo", **kw):
+    return history.Dictation(text, final_text=text, **kw).entry(
+        delivery=history.delivery_pending(), latency={"transcribe": 0.5}
+    )
 
 
 def test_save_load_count(tmp_path):
     dc = DataCollector(dataset_dir=tmp_path)
-    audio = np.zeros(1600, dtype=np.float32)
-    entry_id = dc.save(audio, "olá mundo", source="free")
+    entry_id = dc.save(AUDIO, _ditado())
 
     assert (tmp_path / "audio" / f"{entry_id}.wav").exists()
 
@@ -18,10 +35,22 @@ def test_save_load_count(tmp_path):
     assert dc.count() == {"total": 1, "free": 1, "read_aloud": 0}
 
 
-def test_read_aloud_metadata(tmp_path):
+def test_id_e_audio_na_frente_dos_campos_do_history(tmp_path):
     dc = DataCollector(dataset_dir=tmp_path)
-    audio = np.zeros(1600, dtype=np.float32)
-    dc.save(audio, "transcrito", source="read_aloud", ground_truth="alvo", wer=0.25)
+    fields = _ditado(polished="Olá, mundo.")
+    entry_id = dc.save(AUDIO, fields)
+
+    line = (tmp_path / "metadata.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    saved = json.loads(line)
+    assert list(saved) == ["id", "audio", *fields]
+    assert (saved["id"], saved["audio"]) == (entry_id, f"audio/{entry_id}.wav")
+    assert saved["polished"] == "Olá, mundo."
+    assert "ground_truth" not in saved  # polido NÃO vira alvo de treino
+
+
+def test_leitura_guiada(tmp_path):
+    dc = DataCollector(dataset_dir=tmp_path)
+    dc.save(AUDIO, history.guided_reading_entry("transcrito", reference="alvo", wer=0.25))
 
     entry = dc.load_all()[0]
     assert entry["ground_truth"] == "alvo"
@@ -29,50 +58,11 @@ def test_read_aloud_metadata(tmp_path):
     assert dc.count()["read_aloud"] == 1
 
 
-def test_polished_capturado_preserva_transcricao(tmp_path):
+def test_update_registra_a_entrega_na_mesma_entrada(tmp_path):
     dc = DataCollector(dataset_dir=tmp_path)
-    audio = np.zeros(1600, dtype=np.float32)
-    dc.save(audio, "texto cru", source="free", polished="Texto polido.")
+    a = dc.save(AUDIO, _ditado("primeiro"))
+    b = dc.save(AUDIO, _ditado("segundo"))
 
-    entry = dc.load_all()[0]
-    assert entry["transcription"] == "texto cru"  # saída crua do Whisper preservada
-    assert entry["polished"] == "Texto polido."
-    assert "ground_truth" not in entry  # polido NÃO vira alvo de treino
-
-
-def test_polished_ausente_quando_none(tmp_path):
-    dc = DataCollector(dataset_dir=tmp_path)
-    dc.save(np.zeros(1600, dtype=np.float32), "x", source="free")
-    assert "polished" not in dc.load_all()[0]
-
-
-def test_latency_salvo_quando_presente(tmp_path):
-    dc = DataCollector(dataset_dir=tmp_path)
-    lat = {"total": 3.412, "queue": 0.021, "transcribe": 1.85, "paste": 0.052}
-    dc.save(np.zeros(1600, dtype=np.float32), "x", source="free", latency=lat)
-    assert dc.load_all()[0]["latency"] == lat
-
-
-def test_latency_ausente_quando_none(tmp_path):
-    dc = DataCollector(dataset_dir=tmp_path)
-    dc.save(np.zeros(1600, dtype=np.float32), "x", source="free")
-    assert "latency" not in dc.load_all()[0]
-
-
-def test_entrega_grava_final_e_so_o_payload_diferente(tmp_path):
-    dc = DataCollector(dataset_dir=tmp_path)
-    audio = np.zeros(1600, dtype=np.float32)
-    pendente = {"state": "pending", "attempts": 1, "at": 1.0}
-    a = dc.save(audio, "cru", polished="Polido.", final_text="Polido.", paste_payload="Polido.")
-    b = dc.save(audio, "cru", final_text="Segundo.", paste_payload=" Segundo.", delivery=pendente)
-
-    ea, eb = dc.load_all()
-    assert ea["final_text"] == "Polido." and "paste_payload" not in ea  # igual ao final
-    assert "delivery" not in ea
-    assert eb["paste_payload"] == " Segundo."  # espaço de emenda do mãos-livres
-    assert eb["delivery"] == pendente
-    assert "ground_truth" not in eb  # resultado entregue não vira rótulo de treino
-
-    dc.update(b, {"delivery": {"state": "sent", "attempts": 1, "at": 2.0}})
+    dc.update(b, {"delivery": history.delivery_pasted(sent=True)})
     assert dc.load_all()[1]["delivery"]["state"] == "sent"
     assert [e["id"] for e in dc.load_all()] == [a, b]  # atualizou, não duplicou
