@@ -15,25 +15,55 @@ PID_MORTO = 2**31 - 1  # PID improvável de existir
 # --- estado do app ----------------------------------------------------------------
 
 
+def _status_json(data_dir) -> dict:
+    return json.loads((data_dir / "status.json").read_text(encoding="utf-8"))
+
+
 def test_status_write_read_clear(data_dir):
-    assert ipc.read_status() == {}
-    ipc.write_status(ipc.GRAVANDO, "detalhe")
-    s = ipc.read_status()
-    assert s["state"] == "gravando"
-    assert s["detail"] == "detalhe"
-    assert s["pid"] == os.getpid()
+    ipc.write_app_lock()  # a bandeja é este processo (vivo)
+    ipc.write_status(ipc.ERRO, "detalhe")
+    assert _status_json(data_dir)["pid"] == os.getpid()
+    assert ipc.read_status() == {"state": "erro", "detail": "detalhe"}
     ipc.clear_status()
-    assert ipc.read_status() == {}
+    assert ipc.read_status()["state"] == ipc.PARADO
 
 
 def test_status_leva_so_o_progresso_do_contrato(data_dir):
+    ipc.write_app_lock()
     ipc.write_status(
         ipc.CARREGANDO, progress={"phase": "download", "progress": 0.5, "state": "x", "lixo": 1}
     )
+    assert "lixo" not in _status_json(data_dir)
     s = ipc.read_status()
     assert s["state"] == "carregando"  # o progresso não sobrescreve o estado
     assert s["phase"] == "download" and s["progress"] == 0.5
-    assert "lixo" not in s
+
+
+# Regra de vida única: "bandeja viva" = app.lock com PID vivo (a da instância única).
+
+
+def test_sem_bandeja_viva_o_estado_e_parado(data_dir):
+    ipc.write_status(ipc.GRAVANDO)  # status de um PID vivo, mas sem app.lock
+    assert ipc.read_status() == {"state": "parado", "detail": ""}
+
+
+def test_lock_orfao_vale_parado_mesmo_com_status(data_dir):
+    (data_dir / "app.lock").write_text(str(PID_MORTO), encoding="utf-8")
+    ipc.write_status(ipc.GRAVANDO)
+    assert ipc.read_status()["state"] == ipc.PARADO
+
+
+def test_status_da_bandeja_anterior_nao_vale_para_a_viva(data_dir):
+    ipc.write_app_lock()  # bandeja nova, viva, que ainda não publicou
+    (data_dir / "status.json").write_text(
+        json.dumps({"state": "gravando", "pid": PID_MORTO}), encoding="utf-8"
+    )
+    assert ipc.read_status()["state"] == ipc.PARADO
+
+
+def test_bandeja_viva_sem_status_publicado_e_parado(data_dir):
+    ipc.write_app_lock()
+    assert ipc.read_status()["state"] == ipc.PARADO
 
 
 def test_vocabulario_dos_estados():

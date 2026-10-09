@@ -179,8 +179,9 @@ class Api:
     def get_status(self) -> dict:
         """Estado ao vivo do app de ditado (para polling da janela).
 
-        Verifica o PID publicado: se o app não está mais rodando, devolve
-        "offline" em vez de um estado obsoleto.
+        O estado do app vem de ``ipc.read_status``: ``state``, ``detail`` e o progresso
+        do preparo do modelo, com a regra de vida da bandeja já aplicada (sem bandeja
+        viva, ``"parado"`` em vez de um estado obsoleto).
 
         Inclui ``hist_token`` — o carimbo de mudança (``ipc.change_token``) do
         ``metadata.jsonl``. A janela recarrega o histórico quando ele muda, em vez de
@@ -190,24 +191,11 @@ class Api:
         DATA_DIR). ``settings_token`` é o mesmo carimbo do ``settings.json``: a janela
         reflete o modo de ditado trocado pela bandeja (A4).
         """
-        tokens = {
+        return {
+            **ipc.read_status(),
             "hist_token": self.hist_token(),
             "settings_token": ipc.change_token(DataDir().settings_file),
         }
-        s = ipc.read_status()
-        if not s:
-            return {"state": "offline", **tokens}
-        pid = s.get("pid")
-        if pid and not ipc.pid_alive(pid):
-            return {"state": "offline", **tokens}
-        out = {
-            "state": s.get("state", "offline"),
-            "detail": s.get("detail", ""),
-            **tokens,
-        }
-        # Progresso do preparo do modelo (só publicado durante "carregando").
-        out.update({k: s[k] for k in ipc.PROGRESS_KEYS if k in s})
-        return out
 
     def hist_token(self) -> str:
         """Carimbo de mudança do histórico (``ipc.change_token``), exposto ao JS.

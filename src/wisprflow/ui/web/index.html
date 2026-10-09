@@ -2535,7 +2535,7 @@ function applyStatus(s) {
   const word = document.getElementById("stat-word");
   const dot = document.querySelector(".status .dot");
   if (!word || !dot) return;
-  const st = (s && s.state) || "offline";
+  const st = (s && s.state) || "parado";
   dot.classList.remove("is-rec", "is-busy", "is-off");
   if (st === "gravando")           { word.textContent = "gravando";      dot.classList.add("is-rec"); }
   else if (st === "transcrevendo") { word.textContent = "transcrevendo"; dot.classList.add("is-busy"); }
@@ -2543,13 +2543,13 @@ function applyStatus(s) {
   else if (st === "carregando")   { word.textContent = "carregando";    dot.classList.add("is-busy"); }
   else if (st === "maos-livres")   { word.textContent = "mãos-livres";   dot.classList.add("is-rec"); }
   else if (st === "erro")          { word.textContent = "erro";          dot.classList.add("is-rec"); }
-  else if (st === "offline")       { word.textContent = "parado";        dot.classList.add("is-off"); }  // app não está rodando
+  else if (st === "parado")        { word.textContent = "parado";        dot.classList.add("is-off"); }  // bandeja não está rodando
   else                             { word.textContent = "offline"; }  // aguardando (rodando) → verde; "offline" = local/privacidade
 
   // Banner de onboarding guiado pelo estado real do app de ditado.
   if (st === "carregando") {
     renderModelPrep(s);
-  } else if (st === "offline") {
+  } else if (st === "parado") {
     setBanner("warn", "O app de ditado não está ativo. Se o ditado não funcionar, confira a permissão do atalho — Windows: rodar como Administrador · macOS: Acessibilidade/Monitoramento de Entrada · Linux: usar X11.");
   } else if (st === "erro") {
     setBanner("warn", "Algo deu errado na última transcrição" + (s && s.detail ? `: ${s.detail}` : "") + ".");

@@ -7,11 +7,12 @@ módulo é o único que sabe o que vai em cada arquivo e o que ele significa:
 * **Estado do app** (``status.json``) — a bandeja publica um dos ``PUBLISHED_STATES`` a
   cada transição (``write_status``), com o detalhe e, enquanto o modelo é preparado, o
   progresso (``PROGRESS_KEYS``); a janela lê por polling (``read_status``). ``PARADO``
-  nunca é publicado: é o que a janela mostra quando a bandeja não está rodando.
+  nunca é publicado: é o estado que a janela lê quando a bandeja não está viva.
 * **Retrato do runtime** (``runtime.json``) — o dispositivo que a bandeja carregou no
   último início, para a janela exibir sem importar torch (``write_runtime``/``read_runtime``).
 * **Presença** (``app.lock``/``window.lock``) — instância única da bandeja e da janela: o
-  PID do dono num arquivo, vivo ou não (``app_is_running``/``window_is_open``).
+  PID do dono num arquivo (``app_is_running``/``window_is_open``). "Bandeja viva" é uma
+  regra só — ``app.lock`` com PID vivo —, para a instância única e para o estado do app.
 * **Comandos para a janela** (``window_cmd.json``) — mostrar uma tela e vir à frente, ou
   fechar (``write_window_command``/``write_window_close``/``read_window_command``).
 * **Carimbo de mudança** — ``change_token(path)``: quem faz polling de um arquivo que o
@@ -48,16 +49,13 @@ PARADO = "parado"  # a bandeja não está rodando — derivado pela janela, nunc
 PUBLISHED_STATES = (AGUARDANDO, GRAVANDO, MAOS_LIVRES, TRANSCREVENDO, POLINDO, CARREGANDO, ERRO)
 STATES = (*PUBLISHED_STATES, PARADO)
 
-# O que o status.json carrega: o estado, o detalhe (a mensagem do ERRO), o PID de quem
-# publicou, o instante e o progresso do preparo do modelo.
-_STATUS_KEYS = ("state", "detail", "pid", "ts", *PROGRESS_KEYS)
-
 
 def write_status(state: str, detail: str = "", progress: dict | None = None) -> None:
     """Publica o estado do app (bandeja). Best-effort: nunca derruba o ditado.
 
-    ``progress`` é o preparo do modelo (``LoadProgress.snapshot``), publicado junto de
-    ``CARREGANDO``; só as ``PROGRESS_KEYS`` entram.
+    O status.json leva o estado, o detalhe (a mensagem do ``ERRO``), o PID da bandeja, o
+    instante e — junto de ``CARREGANDO`` — o preparo do modelo (``progress``, o
+    ``LoadProgress.snapshot``; só as ``PROGRESS_KEYS`` entram).
     """
     data = {"state": state, "detail": detail, "pid": os.getpid(), "ts": time.time()}
     if progress:
@@ -69,8 +67,24 @@ def write_status(state: str, detail: str = "", progress: dict | None = None) -> 
 
 
 def read_status() -> dict:
-    """O status publicado (só as chaves do contrato); {} se nada foi publicado."""
-    return {k: v for k, v in read_json(DataDir().status_file).items() if k in _STATUS_KEYS}
+    """O estado do app como a janela mostra: ``state``, ``detail`` e o progresso do preparo.
+
+    Uma regra só para "a bandeja está viva": ``app.lock`` com PID vivo — a mesma da
+    instância única (``app_is_running``). Sem bandeja viva o estado é ``PARADO``, diga o
+    status.json o que disser; um status.json de outro PID (a bandeja anterior, que caiu)
+    também vale ``PARADO`` até a bandeja viva publicar o dela.
+    """
+    files = DataDir()
+    pid = _lock_pid(files.app_lock)
+    published = read_json(files.status_file)
+    if pid is None or published.get("pid") != pid:
+        return {"state": PARADO, "detail": ""}
+    out = {
+        "state": str(published.get("state") or PARADO),
+        "detail": str(published.get("detail") or ""),
+    }
+    out.update({k: published[k] for k in PROGRESS_KEYS if k in published})
+    return out
 
 
 def clear_status() -> None:
@@ -157,13 +171,13 @@ def _clear_lock(path: Path) -> None:
         pass
 
 
-def _lock_alive(path: Path) -> bool:
-    """True se ``path`` existe e contém o PID de um processo vivo."""
+def _lock_pid(path: Path) -> int | None:
+    """O PID gravado em ``path``, se o processo estiver vivo; senão ``None``."""
     try:
         pid = int(path.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
-        return False
-    return pid_alive(pid)
+        return None
+    return pid if pid_alive(pid) else None
 
 
 def write_app_lock(pid: int | None = None) -> None:
@@ -176,8 +190,12 @@ def clear_app_lock() -> None:
 
 
 def app_is_running() -> bool:
-    """True se há uma bandeja viva (``app.lock`` com PID vivo)."""
-    return _lock_alive(DataDir().app_lock)
+    """True se há uma bandeja viva (``app.lock`` com PID vivo).
+
+    É a regra de vida da bandeja em todo lugar: a instância única e o estado que a
+    janela mostra (``read_status``).
+    """
+    return _lock_pid(DataDir().app_lock) is not None
 
 
 def write_window_lock(pid: int | None = None) -> None:
@@ -195,7 +213,7 @@ def clear_window_lock() -> None:
 
 def window_is_open() -> bool:
     """True se há uma janela viva (``window.lock`` com PID vivo)."""
-    return _lock_alive(DataDir().window_lock)
+    return _lock_pid(DataDir().window_lock) is not None
 
 
 # ---------------------------------------------------------------------------

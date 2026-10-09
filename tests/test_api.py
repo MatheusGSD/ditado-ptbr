@@ -356,20 +356,20 @@ def test_delete_all(api, tmp_path):
     assert api.data_stats()["bytes"] == 0
 
 
-def test_get_status_offline_sem_arquivo(api):
-    assert api.get_status()["state"] == "offline"
+def test_get_status_parado_sem_bandeja(api):
+    assert api.get_status()["state"] == "parado"
 
 
-def test_get_status_reflete_estado_com_pid_vivo(api):
-    ipc.write_status(ipc.GRAVANDO)  # grava com o PID deste processo (vivo)
+def test_get_status_reflete_estado_da_bandeja_viva(api):
+    ipc.write_app_lock()  # a bandeja é este processo (vivo)
+    ipc.write_status(ipc.GRAVANDO)
     assert api.get_status()["state"] == "gravando"
 
 
-def test_get_status_offline_com_pid_morto(api, tmp_path):
-    (tmp_path / "status.json").write_text(
-        json.dumps({"state": "gravando", "pid": 2**31 - 1}), encoding="utf-8"
-    )
-    assert api.get_status()["state"] == "offline"
+def test_get_status_parado_com_lock_orfao(api, tmp_path):
+    (tmp_path / "app.lock").write_text(str(2**31 - 1), encoding="utf-8")  # bandeja morta
+    ipc.write_status(ipc.GRAVANDO)  # status com PID vivo não basta
+    assert api.get_status()["state"] == "parado"
 
 
 def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
@@ -525,6 +525,7 @@ def test_dictionary_suggestion_dismiss(api, tmp_path):
 
 
 def test_get_status_repassa_progresso_do_carregamento(api):
+    ipc.write_app_lock()
     ipc.write_status(
         ipc.CARREGANDO,
         progress={
