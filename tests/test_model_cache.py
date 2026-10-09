@@ -4,6 +4,7 @@ import os
 
 import huggingface_hub
 import huggingface_hub.constants as hf_constants
+import pytest
 
 from wisprflow import model
 
@@ -27,6 +28,29 @@ def test_online_liga_rede_e_restaura(monkeypatch):
         # a constante lida pelo hub precisa mudar — só o env não basta
         assert hf_constants.is_offline_mode() is False
         assert os.environ["HF_HUB_OFFLINE"] == "0"
+    assert hf_constants.HF_HUB_OFFLINE is True
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+
+
+def test_online_restaura_mesmo_quando_o_download_falha(monkeypatch):
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setattr(hf_constants, "HF_HUB_OFFLINE", True)
+    with pytest.raises(OSError), model._online():
+        raise OSError("queda de rede")
+    assert hf_constants.HF_HUB_OFFLINE is True
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+
+
+def test_online_sobreposto_so_volta_ao_offline_quando_o_ultimo_sai(monkeypatch):
+    """Dois downloads em threads distintas: o 1º a terminar não desliga a rede do outro."""
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setattr(hf_constants, "HF_HUB_OFFLINE", True)
+    a, b = model._online(), model._online()
+    a.__enter__()
+    b.__enter__()
+    a.__exit__(None, None, None)
+    assert hf_constants.is_offline_mode() is False  # o outro download segue online
+    b.__exit__(None, None, None)
     assert hf_constants.HF_HUB_OFFLINE is True
     assert os.environ["HF_HUB_OFFLINE"] == "1"
 

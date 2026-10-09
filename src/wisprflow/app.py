@@ -280,20 +280,15 @@ class WisprApp:
     def _load_model(self) -> None:
         print("Carregando modelo...", flush=True)
         progress = LoadProgress(self._publish_load_progress)
-        self._processor, self._model, self._device = load_model(
-            device=settings.effective_device(), progress=progress
-        )
+        loaded = load_model(device=settings.effective_device(), progress=progress)
+        self._processor, self._model, self._device = loaded
         progress.stage_progress("warmup")
         warmup(self._processor, self._model, self._device)
         progress.stage_progress("warmup", 1.0)
         name = config.get_device_name(self._device)
-        # Identificação do ASR gravada em cada ditado (model_info): o adapter pessoal
-        # carregado vira um PeftModel por cima do Whisper.
-        self._asr_info = {
-            "asr": config.MODEL_ID,
-            "device": self._device,
-            "adapter": type(self._model).__name__.startswith("Peft"),
-        }
+        # Identificação do ASR gravada em cada ditado (model_info); o carregador diz se
+        # o adapter pessoal entrou por cima do Whisper.
+        self._asr_info = {"asr": config.MODEL_ID, "device": self._device, "adapter": loaded.adapter}
         # Retrato do runtime para a janela (processo separado) exibir o device
         # real sem importar torch nem carregar o modelo.
         settings.write_runtime(

@@ -1,7 +1,9 @@
-"""Carregamento e inferência do modelo Whisper.
+"""Carregamento de modelos da Hugging Face e inferência do Whisper.
 
-Módulo compartilhado pelo app de ditado (`wisprflow.app`) e pelo pipeline de
-treino (`wisprflow.training`), eliminando a rotina de carregamento duplicada.
+UM carregador (``load_pretrained``) para todo modelo HF do app — o Whisper do ditado
+(``load_model``, também usado pelo treino e pelos benches) e o LLM do polimento
+embarcado (``wisprflow.polish_local``): cache primeiro, download com a rede ligada só
+durante a busca, progresso opcional, device/dtype do ``config`` e adapter PEFT.
 """
 
 from __future__ import annotations
@@ -10,8 +12,12 @@ import os
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")  # evita rate-limit (429) usando o cache
 
+import threading
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal
 
 import numpy as np
 
@@ -30,9 +36,38 @@ _REQUIRED_FILES = (
     "model.safetensors",
 )
 
+# Tipos de modelo que o carregador conhece → (pré-processador, modelo) do transformers.
+ModelKind = Literal["speech-seq2seq", "causal-lm"]
+_KINDS: dict[str, tuple[str, str]] = {
+    "speech-seq2seq": ("AutoProcessor", "AutoModelForSpeechSeq2Seq"),  # Whisper (ASR)
+    "causal-lm": ("AutoTokenizer", "AutoModelForCausalLM"),  # LLM do polimento embarcado
+}
+
+
+@dataclass(frozen=True)
+class LoadedModel:
+    """Modelo pronto para inferência: em ``eval()`` e já no ``device``.
+
+    ``preprocessor`` é o ``AutoProcessor`` (Whisper) ou o ``AutoTokenizer`` (LLM);
+    ``adapter`` diz se um adapter PEFT foi aplicado por cima do modelo base. Desempacota
+    como ``(preprocessor, model, device)`` — a forma de sempre do ``load_model``.
+    """
+
+    preprocessor: Any
+    model: Any
+    device: str
+    adapter: bool = False
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter((self.preprocessor, self.model, self.device))
+
 
 def is_model_cached(model_id: str | None = None) -> bool:
-    """True se os arquivos essenciais do modelo já estão no cache do Hugging Face."""
+    """True se os arquivos essenciais do Whisper já estão no cache do Hugging Face.
+
+    Só um aviso antecipado ("baixando" × "carregando"); quem decide se baixa é o
+    ``load_pretrained``, tentando o cache de fato.
+    """
     from huggingface_hub import try_to_load_from_cache
 
     model_id = model_id or config.MODEL_ID
@@ -44,39 +79,42 @@ def is_model_cached(model_id: str | None = None) -> bool:
         return False
 
 
+# Seções online abertas agora (downloads em threads distintas) e o estado a restaurar.
+_online_lock = threading.Lock()
+_online_depth = 0
+_online_saved: tuple[str | None, bool] = (None, True)
+
+
 @contextmanager
 def _online():
-    """Liga o acesso à rede temporariamente (o módulo roda com HF_HUB_OFFLINE=1).
+    """Liga o acesso à rede temporariamente (o processo roda com HF_HUB_OFFLINE=1).
 
     O ``huggingface_hub`` lê a variável uma única vez, ao ser importado — mudar só
-    ``os.environ`` depois não tem efeito. Por isso atualiza também a constante.
+    ``os.environ`` depois não tem efeito. Por isso atualiza também a constante, e
+    restaura as duas ao sair, mesmo em erro. Seções sobrepostas (um download em outra
+    thread) dividem a mesma janela online: só a última a sair restaura o modo offline.
     """
     import huggingface_hub.constants as hf_constants
 
-    prev_env = os.environ.get("HF_HUB_OFFLINE")
-    prev_const = hf_constants.HF_HUB_OFFLINE
-    os.environ["HF_HUB_OFFLINE"] = "0"
-    hf_constants.HF_HUB_OFFLINE = False
+    global _online_depth, _online_saved
+    with _online_lock:
+        if _online_depth == 0:
+            _online_saved = (os.environ.get("HF_HUB_OFFLINE"), hf_constants.HF_HUB_OFFLINE)
+            os.environ["HF_HUB_OFFLINE"] = "0"
+            hf_constants.HF_HUB_OFFLINE = False
+        _online_depth += 1
     try:
         yield
     finally:
-        hf_constants.HF_HUB_OFFLINE = prev_const
-        if prev_env is None:
-            os.environ.pop("HF_HUB_OFFLINE", None)
-        else:
-            os.environ["HF_HUB_OFFLINE"] = prev_env
-
-
-def download_model(progress: LoadProgress | None = None, model_id: str | None = None) -> None:
-    """Baixa (ou completa) o modelo no cache, reportando bytes ao ``progress``."""
-    from huggingface_hub import snapshot_download
-
-    print("Cache não encontrado, baixando modelo (~3 GB)...", flush=True)
-    tqdm_class = make_tqdm(progress.download, unit="B") if progress else None
-    with _online():
-        snapshot_download(
-            model_id or config.MODEL_ID, allow_patterns=MODEL_FILES, tqdm_class=tqdm_class
-        )
+        with _online_lock:
+            _online_depth -= 1
+            if _online_depth == 0:
+                prev_env, prev_const = _online_saved
+                hf_constants.HF_HUB_OFFLINE = prev_const
+                if prev_env is None:
+                    os.environ.pop("HF_HUB_OFFLINE", None)
+                else:
+                    os.environ["HF_HUB_OFFLINE"] = prev_env
 
 
 @contextmanager
@@ -107,21 +145,32 @@ def _weights_progress(progress: LoadProgress | None):
         cml.tqdm = original
 
 
-def load_model(
-    adapter_dir: str | Path | None = None,
+def load_pretrained(
+    model_id: str,
+    kind: ModelKind,
+    *,
     device: str | None = None,
     progress: LoadProgress | None = None,
-):
-    """Carrega processor + modelo, com download na 1ª vez e adapter PEFT opcional.
+    files: Sequence[str] | None = None,
+    adapter_dir: str | Path | None = None,
+) -> LoadedModel:
+    """Carrega pré-processador + modelo da Hugging Face, pronto para inferência.
 
-    Carrega do cache local (HF_HUB_OFFLINE=1). Se o modelo ainda não estiver no
-    cache — ou o cache estiver incompleto/corrompido — baixa só os arquivos de
-    inferência (~3 GB) e tenta de novo. Se houver um adapter LoRA em
-    ``adapter_dir``, ele é aplicado sobre o modelo base. ``progress`` (opcional)
-    recebe o avanço do download e de cada etapa do carregamento.
+    Cache primeiro: o processo roda offline (``HF_HUB_OFFLINE=1``, contra rate-limit).
+    Se o cache não basta (vazio, incompleto ou corrompido), baixa com a rede ligada só
+    durante a busca e tenta UMA vez mais; se falhar de novo, lança. O modo offline
+    volta ao sair, mesmo em erro. Com ``files``, o download é
+    ``snapshot_download(allow_patterns=files)``, com bytes reportados ao ``progress``;
+    sem, o próprio ``from_pretrained`` busca o que precisar (sem bytes no progresso).
 
-    Retorna ``(processor, model, device)``.
+    ``kind``: ``"speech-seq2seq"`` (Whisper) ou ``"causal-lm"`` (LLM). ``device``
+    padrão = ``config.get_device()``; dtype = ``config.get_dtype(device)``. Se
+    ``adapter_dir`` tiver um ``adapter_config.json``, aplica o adapter PEFT por cima —
+    falhar nisso só avisa e segue com o modelo base (``adapter=False``). ``progress``
+    (opcional) recebe as etapas libs → processor → weights → device → adapter.
     """
+    if kind not in _KINDS:
+        raise ValueError(f"tipo de modelo desconhecido: {kind!r}")
 
     def stage(name: str, frac: float = 0.0) -> None:
         if progress is not None:
@@ -129,48 +178,76 @@ def load_model(
 
     stage("libs")  # importar torch+transformers leva segundos no 1º uso
     import torch  # noqa: F401  (garante torch carregado antes do transformers)
-    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+    import transformers
 
+    preprocessor_name, model_name = _KINDS[kind]
+    preprocessor_cls = getattr(transformers, preprocessor_name)
+    model_cls = getattr(transformers, model_name)
     if device is None:
         device = config.get_device()
     dtype = config.get_dtype(device)
-    adapter_dir = Path(adapter_dir) if adapter_dir is not None else config.ADAPTER_DIR
 
-    def _from_pretrained():
+    def from_pretrained():
         stage("processor")
-        processor = AutoProcessor.from_pretrained(config.MODEL_ID)
+        preprocessor = preprocessor_cls.from_pretrained(model_id)
         stage("weights")
         with _weights_progress(progress):
-            model = AutoModelForSpeechSeq2Seq.from_pretrained(config.MODEL_ID, dtype=dtype)
-        return processor, model
+            model = model_cls.from_pretrained(model_id, dtype=dtype)
+        return preprocessor, model
 
-    downloaded = False
-    if not is_model_cached():
-        download_model(progress)
-        downloaded = True
     try:
-        processor, model = _from_pretrained()
-    except Exception:
-        if downloaded:
-            raise
-        download_model(progress)  # cache incompleto: completa o que faltar
-        processor, model = _from_pretrained()
+        preprocessor, model = from_pretrained()
+    except Exception as exc:  # fora do cache (ou cache quebrado): baixa e tenta de novo
+        print(f"{model_id} indisponível no cache ({type(exc).__name__}); baixando...", flush=True)
+        if files is None:
+            with _online():  # o from_pretrained baixa o que faltar
+                preprocessor, model = from_pretrained()
+        else:
+            from huggingface_hub import snapshot_download
+
+            tqdm_class = make_tqdm(progress.download, unit="B") if progress else None
+            with _online():
+                snapshot_download(model_id, allow_patterns=list(files), tqdm_class=tqdm_class)
+            preprocessor, model = from_pretrained()
 
     stage("device")
     model.eval()
     model = model.to(device)
 
-    if (adapter_dir / "adapter_config.json").exists():
+    adapter = False
+    if adapter_dir is not None and (Path(adapter_dir) / "adapter_config.json").exists():
         stage("adapter")
         try:
             from peft import PeftModel
 
             model = PeftModel.from_pretrained(model, str(adapter_dir))
+            adapter = True
             print("Adapter pessoal carregado.", flush=True)
         except Exception as exc:
             print(f"Adapter encontrado mas não carregado: {exc}", flush=True)
 
-    return processor, model, device
+    return LoadedModel(preprocessor, model, device, adapter)
+
+
+def load_model(
+    adapter_dir: str | Path | None = None,
+    device: str | None = None,
+    progress: LoadProgress | None = None,
+) -> LoadedModel:
+    """Carrega o Whisper (``config.MODEL_ID``) via ``load_pretrained``.
+
+    Na 1ª vez baixa só os arquivos de inferência (``MODEL_FILES``, ~3 GB). Aplica o
+    adapter LoRA pessoal de ``adapter_dir`` (padrão ``config.ADAPTER_DIR``), se houver.
+    Desempacota como ``(processor, model, device)``; ``.adapter`` diz se o adapter entrou.
+    """
+    return load_pretrained(
+        config.MODEL_ID,
+        "speech-seq2seq",
+        device=device,
+        progress=progress,
+        files=MODEL_FILES,
+        adapter_dir=adapter_dir if adapter_dir is not None else config.ADAPTER_DIR,
+    )
 
 
 def transcribe(
