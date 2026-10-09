@@ -40,6 +40,32 @@ def _run(text, raw, latency=1.0):
     return epc.record({"text": text, "latency": latency, "cost": 0.001}, raw)
 
 
+def test_colado_passa_pelo_pipeline_de_ditado():
+    raw = "resumo novo parágrafo amanhã tem mais"
+    run = _run("Resumo novo parágrafo amanhã tem mais.", raw)
+    assert run["output"] == "Resumo novo parágrafo amanhã tem mais."  # o juiz vê o modelo
+    assert run["pasted"] == "Resumo\n\namanhã tem mais."  # o app cola a quebra
+    assert run["guarded"] is False  # comando inline virar quebra não é guarda
+
+
+def test_guarda_descarta_e_o_app_cola_o_cru():
+    raw = "o relatório fica na pasta de sempre apaga isso"
+    run = _run("O relatório fica na pasta de sempre.", raw)  # comeu o "apaga isso"
+    assert run["guarded"] is True and run["pasted"] == raw
+
+
+def test_erro_e_vazia_colam_o_cru_sem_contar_como_guarda():
+    err = epc.record({"error": "HTTPError: 503", "latency": 1.0}, "um texto")
+    assert err["pasted"] == "um texto" and err["guarded"] is False
+    vazia = _run("", "um texto")
+    assert vazia["pasted"] == "um texto" and vazia["guarded"] is False
+
+
+def test_desfazer_nao_cola_nada():
+    # Fora de uma rodada (intercept_reason tira esses casos antes): ``pasted`` = None.
+    assert _run("Apaga isso.", "apaga isso")["pasted"] is None
+
+
 def test_resumo_separa_vazia_guarda_inalterado_e_estabilidade():
     m = "x/modelo"
     limpo = {"id": "1", "raw": "então o deploy é sexta né"}

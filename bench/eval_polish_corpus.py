@@ -43,7 +43,7 @@ sys.path.insert(0, str(ROOT / "src"))  # importa o wisprflow como biblioteca
 
 import lineup  # noqa: E402  (bench/, mesmo diretório)
 
-from wisprflow import commands, dictionary, polish, snippets  # noqa: E402
+from wisprflow import commands, dictionary, pipeline, polish, snippets  # noqa: E402
 from wisprflow.storage import HistoryStore  # noqa: E402
 
 CORPUS = ROOT / "bench" / "inputs" / "eval_corpus_v1_proposta.jsonl"
@@ -81,7 +81,8 @@ def load_cases(path: Path, limit: int | None) -> list[dict]:
 def intercept_reason(raw: str, snippet_entries: list) -> str | None:
     """Por que o app não mandaria este ditado ao polimento; ``None`` quando manda.
 
-    Espelha os curto-circuitos de ``app._process_audio`` (comando > snippet > ditado).
+    Espelha os curto-circuitos de ``pipeline.run`` (comando > snippet > ditado), mas
+    distingue o motivo.
     """
     if commands.match_full_command(raw):
         return "comando"
@@ -146,17 +147,39 @@ def fidelity_flags(raw: str, out: str) -> list[str]:
     return flags
 
 
+def app_paste(raw: str, polished: str) -> str | None:
+    """O que o app colaria se o polimento devolvesse ``polished``; ``None`` = desfazer.
+
+    Roda o pipeline de ditado de produção (``pipeline.run``) com a porta de polimento fixa
+    em ``polished`` e dicionário pessoal e snippets vazios (o bench mede o polimento, não
+    os dados do usuário): comandos de voz inline já viram quebras. Um ditado inteiro
+    "apaga isso"/"desfazer" não cola nada (``None``); numa rodada isso não ocorre, porque
+    esses casos ficam de fora antes (``intercept_reason``).
+    """
+    result = pipeline.run(
+        raw,
+        dictionary_entries=[],
+        snippet_entries=[],
+        polish_port=lambda text, terms: (polished, {}, {}),
+    )
+    return None if isinstance(result, pipeline.Undo) else result.text
+
+
 def record(res: dict, raw: str) -> dict:
     """Completa o resultado de uma chamada com a leitura do bench e a do app.
 
     ``output`` é o texto do modelo (o cru, em erro ou resposta vazia) — é o que o juiz vê
-    e o que as marcas avaliam. ``pasted`` é o que o app colaria depois das guardas da
-    produção (``polish.guard_output``).
+    e o que as marcas avaliam. ``guarded`` diz se as guardas da produção
+    (``polish.guard_output``) descartariam a resposta. ``pasted`` é o que o app colaria:
+    o pipeline de ditado com a resposta que passou pelas guardas (o cru, se não passou ou
+    veio vazia/erro) — ver :func:`app_paste`.
     """
     out = "" if res.get("error") else polish.clean_output(res.get("text", ""))
     res["empty"] = not res.get("error") and not out
     res["output"] = out or raw
-    res["pasted"] = polish.guard_output(raw, out) if out else raw
+    kept = polish.guard_output(raw, out) if out else raw
+    res["guarded"] = bool(out) and kept != out
+    res["pasted"] = app_paste(raw, kept)
     if res.get("error"):
         res["flags"] = [f"erro: {res['error']}"]
     elif res["empty"]:
@@ -209,7 +232,7 @@ def summarize(model: str, cases: list[dict]) -> dict:
         "errors": len(runs) - len(ok),
         "empty": sum(1 for r in ok if r["empty"]),
         # Respostas que o app descartaria (comando perdido, saída desproporcional).
-        "guarded": sum(1 for r in ok if not r["empty"] and r["pasted"] != r["output"]),
+        "guarded": sum(1 for r in ok if r["guarded"]),
         "latency_p50": round(lat[len(lat) // 2], 2) if lat else None,
         "latency_p95": round(lat[min(len(lat) - 1, int(len(lat) * 0.95))], 2) if lat else None,
         "over_app_timeout": round(sum(v > APP_TIMEOUT_S for v in lat) / len(lat), 3)
