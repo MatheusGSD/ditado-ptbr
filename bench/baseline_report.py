@@ -39,6 +39,7 @@ import lineup  # noqa: E402
 from wisprflow import (  # noqa: E402
     __version__,
     config,
+    history,
     ipc,
     polish,
     polish_local,
@@ -308,7 +309,7 @@ def dataset_info() -> dict:
             "entries": len(entries),
             "invalid_lines": invalid,
             "by_source": dict(Counter(e.get("source") for e in entries)),
-            "with_ground_truth": sum(1 for e in entries if (e.get("ground_truth") or "").strip()),
+            "with_ground_truth": sum(1 for e in entries if history.training_label(e)),
             "with_polished": sum(1 for e in entries if e.get("polished")),
             "with_latency": sum(1 for e in entries if isinstance(e.get("latency"), dict)),
             "audio_referenced": len(refs),

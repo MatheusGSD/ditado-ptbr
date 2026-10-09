@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # importa lineup.py
 
 import lineup  # noqa: E402
 
-from wisprflow import polish  # noqa: E402
+from wisprflow import history, polish  # noqa: E402
 from wisprflow.datadir import DataDir  # noqa: E402
 from wisprflow.storage import HistoryStore  # noqa: E402
 
@@ -76,7 +76,7 @@ def get_raw(args) -> str:
     frees = [
         e
         for e in HistoryStore().snapshot().entries  # sob o lock (o app pode estar gravando)
-        if e.get("source") == "free" and (e.get("transcription") or "").strip()
+        if not history.is_guided_reading(e) and (e.get("transcription") or "").strip()
     ]
     if not frees:
         sys.exit("Sem ditado livre no metadata.jsonl — leia um texto pelo app primeiro.")

@@ -6,7 +6,7 @@ import difflib
 from collections import defaultdict
 from pathlib import Path
 
-from .. import config
+from .. import config, history
 from ..storage import HistoryStore
 
 
@@ -38,10 +38,10 @@ def analyze_errors(dataset_dir: str | Path | None = None) -> dict:
 
     # Retrato sob o lock, sem o corpus de avaliação (as palavras daqui viram frases de treino).
     for entry in HistoryStore(dataset_dir).training_entries():
-        ground_truth = entry.get("ground_truth", "")
-        transcription = entry.get("transcription", "")
-        # Precisa de ambos: o alvo verificado (ground_truth) e a saída do
-        # modelo (transcription). Vale p/ read_aloud e correções de ditado livre.
+        # Precisa de ambos: o rótulo verificado (correção ou frase de referência) e a
+        # transcrição crua. Vale p/ leitura guiada e correções de ditado livre.
+        ground_truth = history.training_label(entry)
+        transcription = (entry.get("transcription") or "").strip()
         if not ground_truth or not transcription:
             continue
 
