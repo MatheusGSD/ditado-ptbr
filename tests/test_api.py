@@ -13,7 +13,7 @@ import json
 import pytest
 
 from wisprflow import config, settings, snippets
-from wisprflow.ui.api import Api, _percentile
+from wisprflow.ui.api import Api
 
 
 @pytest.fixture
@@ -156,13 +156,6 @@ def test_save_snippets_none_nao_quebra(api, tmp_path, monkeypatch):
 # --- telemetria de latência (F0) ---
 
 
-def test_percentile():
-    assert _percentile([], 50) is None
-    assert _percentile([3.0], 95) == 3.0
-    assert _percentile([1.0, 2.0, 3.0], 50) == 2.0
-    assert _percentile([1.0, 2.0], 50) == 1.5  # interpolação linear
-
-
 def test_latency_stats_vazio(api):
     assert api.latency_stats() == {"count": 0}
 
@@ -186,10 +179,10 @@ def test_latency_stats_agrega_p50_p95(api, tmp_path):
     assert st["total"] == {"p50": 11.0, "p95": 20.0}
     assert st["transcribe"] == {"p50": 5.5, "p95": 10.0}
     assert st["polish"] is None  # nenhum entry tem polish
-    assert st["polish_providers"] == {}
+    assert st["polish_models"] == {}
 
 
-def test_latency_stats_split_por_provedor(api, tmp_path):
+def test_latency_stats_registro_antigo_sem_modelo(api, tmp_path):
     _seed(
         tmp_path,
         [
@@ -216,9 +209,11 @@ def test_latency_stats_split_por_provedor(api, tmp_path):
     st = api.latency_stats()
     assert st["count"] == 3
     assert st["polish"] == {"p50": 2.0, "p95": 2.9}
-    prov = st["polish_providers"]["openrouter"]
-    assert prov["count"] == 2
-    assert prov["p50"] == 2.0
+    # Sem model_info: o modelo não é inventado, e o agrupamento só por provedor saiu.
+    assert st["polish_models"] == {
+        "openrouter · modelo não registrado": {"count": 2, "p50": 2.0, "p95": 2.9}
+    }
+    assert "polish_providers" not in st
 
 
 def test_list_history_prefere_ground_truth(api, tmp_path):

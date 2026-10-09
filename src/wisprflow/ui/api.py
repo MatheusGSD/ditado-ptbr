@@ -117,20 +117,6 @@ def _attempts(delivery: dict) -> int:
         return 0
 
 
-def _percentile(values: list[float], q: float) -> float | None:
-    """Percentil ``q`` (0–100) por interpolação linear; ``None`` para lista vazia."""
-    if not values:
-        return None
-    data = sorted(values)
-    if len(data) == 1:
-        return float(data[0])
-    pos = (len(data) - 1) * (q / 100.0)
-    lo = int(pos)
-    hi = min(lo + 1, len(data) - 1)
-    frac = pos - lo
-    return float(data[lo] + (data[hi] - data[lo]) * frac)
-
-
 def _human_size(n: int) -> str:
     """Formata bytes de forma legível (B/KB/MB/GB)."""
     size = float(n)
@@ -312,58 +298,32 @@ class Api:
         return out
 
     def latency_stats(self) -> dict:
-        """Agregado P50/P95 (segundos) da telemetria de latência do ditado (F0).
+        """Agregado P50/P95 (segundos, 3 casas) da telemetria de latência do ditado (F0).
 
-        Considera só entradas com o campo ``latency`` (as antigas não têm).
-        ``{"count": 0}`` quando não há dados — a UI esconde a linha. O corte por
-        estágio + o split por provedor de polish respondem a pergunta aberta do
-        ROADMAP (latência do polish local vs nuvem). A4: total por modo (rápido ×
-        com polimento), polimento por provedor · modelo (candidatos não se misturam) e
-        desfechos (polido, inalterado, fallback com o motivo).
+        A agregação é do ``telemetry.summarize`` (a mesma do ``bench/latency_report.py``);
+        aqui ela só vira JSON. ``{"count": 0}`` quando não há dados — a UI esconde a
+        linha; estágio sem dado → ``None``. A4: total por modo (rápido × com polimento),
+        polimento por provedor · modelo (candidatos não se misturam) e desfechos
+        (polido, inalterado, fallback com o motivo).
         """
         from .. import telemetry
 
-        full = [e for e in _read_metadata() if isinstance(e.get("latency"), dict)]
-        entries = [e["latency"] for e in full]
-        if not entries:
+        summary = telemetry.summarize(_read_metadata())
+        if not summary.count:
             return {"count": 0}
 
-        def stats(values: list[float]) -> dict | None:
-            values = [v for v in values if isinstance(v, (int, float))]
-            if not values:
-                return None
-            return {
-                "p50": round(_percentile(values, 50), 3),
-                "p95": round(_percentile(values, 95), 3),
-            }
+        def pcts(d: telemetry.Distribution) -> dict:
+            return {"p50": round(d.p50, 3), "p95": round(d.p95, 3)}
 
-        out: dict = {"count": len(entries)}
-        for stage in ("total", "queue", "transcribe", "polish", "persist", "paste"):
-            out[stage] = stats([lat[stage] for lat in entries if stage in lat])
-        providers: dict = {}
-        for lat in entries:
-            prov = lat.get("polish_provider")
-            if prov and isinstance(lat.get("polish"), (int, float)):
-                providers.setdefault(prov, []).append(lat["polish"])
-        out["polish_providers"] = {
-            prov: {"count": len(vals), **stats(vals)} for prov, vals in providers.items()
+        out: dict = {"count": summary.count}
+        for stage in telemetry.STAGES:
+            d = summary.stages.get(stage)
+            out[stage] = pcts(d) if d else None
+        out["modes"] = {m: {"count": d.count, "total": pcts(d)} for m, d in summary.modes.items()}
+        out["polish_models"] = {
+            key: {"count": d.count, **pcts(d)} for key, d in summary.polish_models.items()
         }
-        modes: dict = {}
-        models: dict = {}
-        outcomes: dict = {}
-        for e in full:
-            total = e["latency"].get("total")
-            if isinstance(total, (int, float)):
-                modes.setdefault(telemetry.dictation_mode(e), []).append(total)
-            key = telemetry.polish_key(e)
-            if key and isinstance(e["latency"].get("polish"), (int, float)):
-                models.setdefault(key, []).append(e["latency"]["polish"])
-            outcome = telemetry.polish_outcome(e)
-            if outcome:
-                outcomes[outcome] = outcomes.get(outcome, 0) + 1
-        out["modes"] = {m: {"count": len(v), "total": stats(v)} for m, v in modes.items()}
-        out["polish_models"] = {k: {"count": len(v), **stats(v)} for k, v in models.items()}
-        out["polish_outcomes"] = outcomes
+        out["polish_outcomes"] = summary.polish_outcomes
         return out
 
     def update_entry(self, entry_id: str, texto: str) -> dict:
