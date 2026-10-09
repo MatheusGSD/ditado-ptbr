@@ -22,6 +22,7 @@ import os
 import sys
 
 from .. import config, dictionary, settings, storage
+from ..datadir import DataDir
 
 try:
     from .. import __version__ as VERSION
@@ -162,7 +163,8 @@ class Api:
         runtime = settings.read_runtime()
         device = runtime.get("device") or settings.load_settings().get("device") or "auto"
         device_name = runtime.get("device_name") or ""
-        lora = (config.ADAPTER_DIR / "adapter_config.json").exists()
+        files = DataDir()
+        lora = (files.adapter_dir / "adapter_config.json").exists()
         return {
             "device": device,  # "xpu" | "cuda" | "mps" | "cpu" | "auto"
             "device_label": device.upper() if device and device != "auto" else "—",
@@ -170,7 +172,7 @@ class Api:
             "model_id": config.MODEL_ID,
             "lora": lora,
             "version": VERSION,
-            "data_dir": str(config.DATA_DIR),
+            "data_dir": str(files.root),
             "autostart": self.get_autostart(),
         }
 
@@ -224,7 +226,7 @@ class Api:
     def _hist_token() -> str:
         """Carimbo de frescor do metadata.jsonl (mtime_ns+tamanho); "0" se ausente."""
         try:
-            st = config.METADATA_FILE.stat()
+            st = DataDir().metadata_file.stat()
             return f"{st.st_mtime_ns}-{st.st_size}"
         except OSError:
             return "0"
@@ -233,7 +235,7 @@ class Api:
     def _settings_token() -> str:
         """Carimbo do settings.json: a janela reflete o modo trocado pela bandeja (A4)."""
         try:
-            st = settings.SETTINGS_FILE.stat()
+            st = DataDir().settings_file.stat()
             return f"{st.st_mtime_ns}-{st.st_size}"
         except OSError:
             return "0"
@@ -501,9 +503,10 @@ class Api:
         """Tamanho total dos áudios + contagens (para a seção de privacidade)."""
         total_bytes = 0
         audio_count = 0
+        audio_dir = DataDir().audio_dir
         try:
-            if config.AUDIO_DIR.exists():
-                for f in config.AUDIO_DIR.iterdir():
+            if audio_dir.exists():
+                for f in audio_dir.iterdir():
                     if f.is_file():
                         try:
                             total_bytes += f.stat().st_size

@@ -47,6 +47,7 @@ from . import (
     storage,
     vad,
 )
+from .datadir import DataDir
 from .icon import TILE_IDLE, TILE_RECORDING, mic_image
 from .load_progress import LoadProgress
 from .model import is_model_cached, load_model, transcribe, warmup
@@ -677,15 +678,16 @@ class WisprApp:
         durante uma gravação (trocar o listener no meio deixaria o ``on_release``
         órfão e a gravação travada). O microfone novo passa a valer na próxima captura.
         """
+        settings_file = DataDir().settings_file
         try:
-            last = settings.SETTINGS_FILE.stat().st_mtime_ns
+            last = settings_file.stat().st_mtime_ns
         except OSError:
             last = None
         polish_seen = self._polish_menu_state(settings.load_settings())
         while True:
             time.sleep(1.0)
             try:
-                mtime = settings.SETTINGS_FILE.stat().st_mtime_ns
+                mtime = settings_file.stat().st_mtime_ns
             except OSError:
                 continue
             if mtime == last:

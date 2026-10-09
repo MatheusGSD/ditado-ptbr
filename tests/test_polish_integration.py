@@ -16,7 +16,7 @@ import pytest
 # supported"; o importorskip do pytest ≥8.2 re-levanta sem este parâmetro). Ver test_hotkey.
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
-from wisprflow import polish, polish_local, settings  # noqa: E402
+from wisprflow import polish, polish_local  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
 from wisprflow.ui.api import Api  # noqa: E402
 
@@ -42,18 +42,17 @@ def _ok(content: str) -> bytes:
 
 
 @pytest.fixture
-def isolated(tmp_path, monkeypatch):
+def isolated(data_dir, monkeypatch):
     """``settings.json``/``status.json`` reais em tmp_path; sem chave de env/.env vazando.
 
-    Redireciona só os PATHS do módulo (não as funções) — ``save_settings``/``load_settings``
-    seguem reais. ``chdir`` + ``delenv`` garantem que ``resolve_api_key`` não pegue um ``.env``
-    ou variável de ambiente reais do dev (a prioridade é settings, mas isto é determinístico).
+    Redireciona só o diretório de dados (fixture ``data_dir``), não as funções —
+    ``save_settings``/``load_settings`` seguem reais. ``chdir`` + ``delenv`` garantem que
+    ``resolve_api_key`` não pegue um ``.env`` ou variável de ambiente reais do dev (a
+    prioridade é settings, mas isto é determinístico).
     """
-    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
-    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
+    monkeypatch.chdir(data_dir)
+    return data_dir
 
 
 def _app():

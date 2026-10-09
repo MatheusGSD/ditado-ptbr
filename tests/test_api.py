@@ -5,7 +5,7 @@ lógica pura sobre arquivos. Os métodos que dependem de áudio/clipboard/pynput
 (play_audio, reuse, list_microphones) NÃO são testados — seguem a convenção do
 repo de não tocar áudio/GUI.
 
-config.METADATA_FILE / AUDIO_DIR / DATA_DIR são redirecionados para tmp_path.
+A fixture ``data_dir`` (conftest) aponta o diretório de dados inteiro para tmp_path.
 """
 
 import json
@@ -17,13 +17,8 @@ from wisprflow.ui.api import Api
 
 
 @pytest.fixture
-def api(tmp_path, monkeypatch):
-    audio_dir = tmp_path / "audio"
-    audio_dir.mkdir()
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "AUDIO_DIR", audio_dir)
-    monkeypatch.setattr(config, "METADATA_FILE", tmp_path / "metadata.jsonl")
-    monkeypatch.setattr(config, "ADAPTER_DIR", tmp_path / "adapter")
+def api(data_dir):
+    (data_dir / "audio").mkdir()
     return Api()
 
 
@@ -64,9 +59,8 @@ def test_list_history_mapeia_e_ordena(api, tmp_path):
     assert hist[0]["audio"] is True
 
 
-def test_poll_command_close_destroi_a_janela(api, tmp_path, monkeypatch):
+def test_poll_command_close_destroi_a_janela(api):
     """ "Sair" da bandeja → write_window_close → a janela se destrói no poll."""
-    monkeypatch.setattr(settings, "WINDOW_CMD", tmp_path / "window_cmd.json")
 
     class _FakeWindow:
         def __init__(self):
@@ -87,11 +81,8 @@ def test_poll_command_close_destroi_a_janela(api, tmp_path, monkeypatch):
     assert w.destroyed is False
 
 
-def test_poll_command_close_preexistente_ignorado(tmp_path, monkeypatch):
+def test_poll_command_close_preexistente_ignorado(data_dir):
     """Close deixado para trás não mata uma janela recém-aberta (baseline de ts)."""
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "METADATA_FILE", tmp_path / "metadata.jsonl")
-    monkeypatch.setattr(settings, "WINDOW_CMD", tmp_path / "window_cmd.json")
     settings.write_window_close()  # ANTES da janela existir
 
     class _FakeWindow:
@@ -365,25 +356,16 @@ def test_delete_all(api, tmp_path):
     assert api.data_stats()["bytes"] == 0
 
 
-def test_get_status_offline_sem_arquivo(api, tmp_path, monkeypatch):
-    from wisprflow import settings
-
-    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+def test_get_status_offline_sem_arquivo(api):
     assert api.get_status()["state"] == "offline"
 
 
-def test_get_status_reflete_estado_com_pid_vivo(api, tmp_path, monkeypatch):
-    from wisprflow import settings
-
-    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+def test_get_status_reflete_estado_com_pid_vivo(api):
     settings.write_status("gravando")  # grava com o PID deste processo (vivo)
     assert api.get_status()["state"] == "gravando"
 
 
-def test_get_status_offline_com_pid_morto(api, tmp_path, monkeypatch):
-    from wisprflow import settings
-
-    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+def test_get_status_offline_com_pid_morto(api, tmp_path):
     (tmp_path / "status.json").write_text(
         json.dumps({"state": "gravando", "pid": 2**31 - 1}), encoding="utf-8"
     )
@@ -392,10 +374,8 @@ def test_get_status_offline_com_pid_morto(api, tmp_path, monkeypatch):
 
 def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
     # Sem runtime.json, capabilities cai na escolha de settings (default "auto").
-    from wisprflow import autostart, settings
+    from wisprflow import autostart
 
-    monkeypatch.setattr(settings, "RUNTIME_FILE", tmp_path / "runtime.json")
-    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(autostart, "is_installed", lambda: False)  # evita subprocess
     caps = api.capabilities()
     assert caps["device"] == "auto"
@@ -408,15 +388,14 @@ def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
 # ---------------------------------------------------------------- polimento (LLM)
 
 
-def _isolate_settings(tmp_path, monkeypatch):
-    """Redireciona o store e isola a chave (sem env/.env) para os testes de polimento."""
-    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+def _isolate_key(data_dir, monkeypatch):
+    """Isola a chave (sem env/.env) para os testes de polimento; o store já está em data_dir."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.chdir(tmp_path)  # sem .env aqui → chave só vem do settings
+    monkeypatch.chdir(data_dir)  # sem .env aqui → chave só vem do settings
 
 
-def test_set_polish_persiste_e_mascara_a_chave(tmp_path, monkeypatch):
-    _isolate_settings(tmp_path, monkeypatch)
+def test_set_polish_persiste_e_mascara_a_chave(data_dir, monkeypatch):
+    _isolate_key(data_dir, monkeypatch)
     api = Api()
     r = api.set_polish(
         {"polish_enabled": True, "openrouter_model": "vendor/m", "openrouter_api_key": "sk-secreta"}
@@ -430,8 +409,8 @@ def test_set_polish_persiste_e_mascara_a_chave(tmp_path, monkeypatch):
     assert api.save_settings({"polish_enabled": True})["openrouter_api_key"] == ""
 
 
-def test_set_polish_ignora_chaves_fora_do_allowlist(tmp_path, monkeypatch):
-    _isolate_settings(tmp_path, monkeypatch)
+def test_set_polish_ignora_chaves_fora_do_allowlist(data_dir, monkeypatch):
+    _isolate_key(data_dir, monkeypatch)
     api = Api()
     api.set_polish({"hotkey": "f9", "device": "cuda", "polish_enabled": True})
     cfg = settings.load_settings()
@@ -440,8 +419,8 @@ def test_set_polish_ignora_chaves_fora_do_allowlist(tmp_path, monkeypatch):
     assert cfg["device"] != "cuda"
 
 
-def test_get_polish_sem_chave(tmp_path, monkeypatch):
-    _isolate_settings(tmp_path, monkeypatch)
+def test_get_polish_sem_chave(data_dir, monkeypatch):
+    _isolate_key(data_dir, monkeypatch)
     p = Api().get_polish()
     assert p["key_set"] is False
     assert p["enabled"] is False
@@ -529,8 +508,7 @@ def test_dictionary_suggestion_dismiss(api, tmp_path):
     assert api.get_dictionary_suggestions() == []  # dispensada não volta
 
 
-def test_get_status_repassa_progresso_do_carregamento(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
+def test_get_status_repassa_progresso_do_carregamento(api):
     settings.write_status(
         "carregando",
         extra={
@@ -752,10 +730,7 @@ def test_latency_stats_inclui_o_salvamento(api, tmp_path):
 # --- A4: modo de ditado e desfecho do polimento ---
 
 
-def test_status_traz_carimbo_das_preferencias(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "STATUS_FILE", tmp_path / "status.json")
-    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
-    monkeypatch.setattr(settings, "SETTINGS_LOCK", tmp_path / "settings.lock")
+def test_status_traz_carimbo_das_preferencias(api):
     antes = api.get_status()["settings_token"]
     settings.save_settings({"polish_enabled": True})  # ex.: a bandeja trocou o modo
     assert api.get_status()["settings_token"] != antes

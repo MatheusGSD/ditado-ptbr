@@ -166,13 +166,7 @@ def test_snippet_registra_modo_direto(monkeypatch, quiet):
 # --- bandeja: "Modo de ditado" ------------------------------------------------------------
 
 
-def _redirect(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
-    monkeypatch.setattr(settings, "SETTINGS_LOCK", tmp_path / "settings.lock")
-
-
-def test_bandeja_liga_e_desliga_o_polimento(tmp_path, monkeypatch, quiet):
-    _redirect(tmp_path, monkeypatch)
+def test_bandeja_liga_e_desliga_o_polimento(data_dir, monkeypatch, quiet):
     monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
     app = _app()
     app._menu_mode_polish(None, None)
@@ -185,15 +179,13 @@ def test_bandeja_liga_e_desliga_o_polimento(tmp_path, monkeypatch, quiet):
     assert quiet[-1] == "Modo rápido: sem polimento a partir do próximo ditado."
 
 
-def test_bandeja_avisa_quando_falta_a_chave(tmp_path, monkeypatch, quiet):
-    _redirect(tmp_path, monkeypatch)
+def test_bandeja_avisa_quando_falta_a_chave(data_dir, monkeypatch, quiet):
     monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: None)
     _app()._menu_mode_polish(None, None)
     assert "falta a chave do OpenRouter" in quiet[-1]
 
 
-def test_rotulo_do_provedor_e_estado_do_menu(tmp_path, monkeypatch):
-    _redirect(tmp_path, monkeypatch)
+def test_rotulo_do_provedor_e_estado_do_menu(data_dir):
     settings.save_settings({"polish_enabled": True, "polish_provider": "local"})
     app = _app()
     assert app._polish_label() == "servidor local"

@@ -35,9 +35,8 @@ def save_settings_many(data_dir, key, n):
     """Grava ``key`` = 1..n no settings.json de ``data_dir`` (a bandeja e a janela, na A4)."""
     from pathlib import Path
 
-    from wisprflow import settings
+    from wisprflow import config, settings
 
-    settings.SETTINGS_FILE = Path(data_dir) / "settings.json"
-    settings.SETTINGS_LOCK = Path(data_dir) / "settings.lock"
+    config.DATA_DIR = Path(data_dir)  # processo novo (spawn): sem a fixture do pai
     for i in range(n):
         settings.save_settings({key: i + 1})

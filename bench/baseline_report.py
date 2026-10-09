@@ -37,6 +37,7 @@ import latency_report  # noqa: E402  (bench/, mesmo diretório)
 import lineup  # noqa: E402
 
 from wisprflow import __version__, config, polish, polish_local, settings, storage  # noqa: E402
+from wisprflow.datadir import DataDir  # noqa: E402
 from wisprflow.model import MODEL_FILES  # noqa: E402  (liga HF_HUB_OFFLINE: só lê o cache)
 
 PACKAGES = [
@@ -235,7 +236,7 @@ def model_config() -> dict:
     api_key = _explicit("OPENROUTER_API_KEY")
     return {
         "settings_json": prefs,
-        "settings_file_exists": settings.SETTINGS_FILE.exists(),
+        "settings_file_exists": DataDir().settings_file.exists(),
         "code_defaults": {
             "asr_model_id": config.MODEL_ID,
             "polish_openrouter_model": polish.DEFAULT_MODEL,

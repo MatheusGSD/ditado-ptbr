@@ -93,7 +93,8 @@ def used_models() -> dict[str, list[str]]:
     import eval_generator  # bench/; importa o gerador, que carrega o .env
     import lineup
 
-    from wisprflow import polish, settings
+    from wisprflow import polish
+    from wisprflow.datadir import DataDir
     from wisprflow.training import adaptive_generator
 
     used: dict[str, list[str]] = {}
@@ -109,7 +110,7 @@ def used_models() -> dict[str, list[str]]:
     # Só o que está gravado no arquivo é escolha do usuário; load_settings() completaria com
     # o padrão do código (desde a A4 o arquivo guarda só o que difere dele).
     try:
-        stored = json.loads(settings.SETTINGS_FILE.read_text(encoding="utf-8"))
+        stored = json.loads(DataDir().settings_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         stored = {}
     if isinstance(stored, dict) and stored.get("openrouter_model") != polish.DEFAULT_MODEL:
