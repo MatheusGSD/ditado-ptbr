@@ -13,7 +13,8 @@ Origem do "limpo", por prioridade de qualidade (ver também ``training/selection
    do professor).
 
 Exclui leitura guiada (``source="read_aloud"`` — material do treinador do Whisper, não
-do polish) e pares sem edição real (``limpo == cru``). O exemplo de treino usa o MESMO
+do polish) e pares sem edição real (``limpo == cru``). O par verificado é regra da
+entrada do histórico (``history.correction_pair``). O exemplo de treino usa o MESMO
 ``SYSTEM_PROMPT`` do ``polish.py`` em runtime, então o treino casa com a inferência.
 """
 
@@ -22,24 +23,24 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import config, polish
+from .. import config, history, polish
 
 
 def polish_pair(entry: dict, *, include_teacher: bool = False) -> tuple[str, str] | None:
     """Par ``(cru, limpo)`` de treino para ``entry``, ou ``None`` se não deve ser usado.
 
-    ``include_teacher=False`` (padrão): só pares verificados por humano (``ground_truth``).
-    ``include_teacher=True``: aceita também o ``polished`` (saída do LLM, não verificada).
+    ``include_teacher=False`` (padrão): só pares verificados por humano
+    (``history.correction_pair``). ``include_teacher=True``: sem correção, aceita também
+    o ``polished`` (saída do LLM, não verificada).
     """
-    if entry.get("source") == "read_aloud":
+    pair = history.correction_pair(entry)
+    if pair is not None or not include_teacher or history.training_label(entry) is not None:
+        return pair  # a correção manda — mesmo igual ao cru (aí não há par)
+    if history.is_guided_reading(entry):
         return None
     raw = (entry.get("transcription") or "").strip()
-    if not raw:
-        return None
-    clean = (entry.get("ground_truth") or "").strip()
-    if not clean and include_teacher:
-        clean = (entry.get("polished") or "").strip()
-    if not clean or clean == raw:
+    clean = (entry.get("polished") or "").strip()
+    if not raw or not clean or clean == raw:
         return None
     return raw, clean
 
@@ -122,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     verified = sum(
         1
         for e in entries
-        if e.get("source") != "read_aloud" and (e.get("ground_truth") or "").strip()
+        if not history.is_guided_reading(e) and history.training_label(e) is not None
     )
     print(f"{len(records)} pares exportados para {args.output}")
     print(
