@@ -284,7 +284,7 @@ class FakeTimers:
 
 class Harness:
     def __init__(self, monkeypatch, *, cfg=None, model_ready=True, transcribe=None, **overrides):
-        prefs = {"live_preview": False, **FAST_VAD, **(cfg or {})}
+        prefs = {**settings.defaults(), "live_preview": False, **FAST_VAD, **(cfg or {})}
         monkeypatch.setattr(settings, "load_settings", lambda: dict(prefs))
         self.recorder = FakeRecorder()
         self.detector = FakeDetector()

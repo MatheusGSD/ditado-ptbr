@@ -371,7 +371,7 @@ class DictationSession:
             self._publish(status=True, title=True)
         # Prévia ao vivo: setting lido FRESCO a cada gravação → o toggle da janela vale na
         # próxima gravação, sem reiniciar.
-        if settings.load_settings().get("live_preview", True) and self._model_ready():
+        if settings.load_settings()["live_preview"] and self._model_ready():
             self._spawn(self._preview_loop, "PartialsLoop", rec.stop, self._recorder.snapshot)
 
     def ptt_release(self) -> None:
@@ -445,11 +445,13 @@ class DictationSession:
             self._wait_drained(previous)
         try:
             self._detector.load()  # lazy; a 1ª vez carrega o modelo (~2 MB, CPU)
-            cfg = settings.load_settings()  # fresco: thresholds editáveis sem reiniciar
+            # Fresco: thresholds editáveis sem reiniciar. O esquema de preferências garante
+            # cada chave presente e válida (inválida no arquivo = o padrão do vad).
+            cfg = settings.load_settings()
             assembler = vad.SegmentAssembler(
-                threshold=float(cfg.get("vad_threshold") or vad.DEFAULT_THRESHOLD),
-                min_silence_ms=int(cfg.get("vad_min_silence_ms") or vad.DEFAULT_MIN_SILENCE_MS),
-                min_speech_ms=int(cfg.get("vad_min_speech_ms") or vad.DEFAULT_MIN_SPEECH_MS),
+                threshold=cfg["vad_threshold"],
+                min_silence_ms=cfg["vad_min_silence_ms"],
+                min_speech_ms=cfg["vad_min_speech_ms"],
             )
             self._detector.reset()  # o loop anterior já drenou: o Silero é desta sessão
         except Exception as exc:
@@ -478,7 +480,7 @@ class DictationSession:
         self._spawn(self._vad_loop, "VadLoop", run)
         # Prévia ao vivo também no mãos-livres: o mesmo loop do PTT, com a fala em
         # andamento do assembler como fonte; o stop da sessão encerra os dois loops.
-        if cfg.get("live_preview", True):
+        if cfg["live_preview"]:
             self._spawn(self._preview_loop, "PartialsLoop", run.stop, assembler.snapshot)
         self._notify("Mãos-livres ligado: fale e pause — o texto cola sozinho. Clique para parar.")
 

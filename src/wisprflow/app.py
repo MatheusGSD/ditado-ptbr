@@ -180,7 +180,7 @@ class WisprApp:
         # Preferências do usuário (atalho/dispositivo) — fonte de verdade
         # compartilhada com a janela de Configurações.
         self._settings = settings.load_settings()
-        self._hotkey_name = self._settings.get("hotkey") or config.HOTKEY
+        self._hotkey_name = self._settings["hotkey"]  # o esquema garante (padrão: config.HOTKEY)
         self._mic = self._settings.get("microphone")  # índice do sounddevice ou None (auto)
         # Indicador flutuante: orb clicável (default) ou o overlay antigo "● ouvindo"
         # (orb_enabled=False). Ambos falam o mesmo duck-type (set_state/set_text/...).
@@ -562,7 +562,7 @@ class WisprApp:
             if polish_now != polish_seen:  # a janela trocou o modo: a marca da bandeja segue
                 polish_seen = polish_now
                 self._refresh_menu()
-            hk = cfg.get("hotkey") or config.HOTKEY
+            hk = cfg["hotkey"]  # o esquema garante um atalho (padrão: config.HOTKEY)
             if hk != self._hotkey_name and is_valid_hotkey(hk):
                 if self._session.recording:
                     continue  # tenta de novo no próximo tick (não consome o carimbo)

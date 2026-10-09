@@ -163,7 +163,7 @@ class Api:
         settings (ou "auto").
         """
         runtime = ipc.read_runtime()
-        device = runtime.get("device") or settings.load_settings().get("device") or "auto"
+        device = runtime.get("device") or settings.load_settings()["device"]
         device_name = runtime.get("device_name") or ""
         files = DataDir()
         lora = (files.adapter_dir / "adapter_config.json").exists()
