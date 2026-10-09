@@ -110,6 +110,16 @@ def test_rotulo_do_provedor_e_estado_do_menu(data_dir):
     app = _app()
     assert app._polish_label() == "servidor local"
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "local")
+    settings.save_settings({"polish_provider": "foo"})  # desconhecido: vale o padrão
+    assert app._polish_label() == "OpenRouter"
+    assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "openrouter")
+
+
+def test_servidor_local_dispensa_a_chave(data_dir, monkeypatch, quiet):
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: None)
+    settings.save_settings({"polish_provider": "local"})
+    _app()._menu_mode_polish(None, None)
+    assert quiet[-1] == "Com polimento (servidor local) a partir do próximo ditado."
 
 
 def test_copiar_ultimo_ditado_sem_ditado_avisa(quiet):

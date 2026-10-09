@@ -669,36 +669,43 @@ class Api:
 
     # ----------------------------------------------------------- polimento (LLM)
     def get_polish(self) -> dict:
-        """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``."""
-        from .. import polish, polish_local
+        """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``.
+
+        Os três provedores vêm resolvidos pelo provedor de polimento (padrões do catálogo
+        no que o usuário deixou vazio), porque a tela mostra os três.
+        """
+        from .. import polish
 
         cfg = settings.load_settings()
+        cloud = polish.current(cfg, provider_id="openrouter")
+        local = polish.current(cfg, provider_id="local")
+        embedded = polish.current(cfg, provider_id="embedded")
         return {
             "enabled": bool(cfg.get("polish_enabled")),
-            "provider": cfg.get("polish_provider")
-            or "openrouter",  # "embedded" | "local" | "openrouter"
+            "provider": polish.current(cfg).id,  # "embedded" | "local" | "openrouter"
             # OpenRouter (nuvem)
-            "model": cfg.get("openrouter_model") or polish.DEFAULT_MODEL,
-            "models": polish.SUGGESTED_MODELS,
-            "key_set": bool(polish.resolve_api_key(cfg)),  # settings → env → .env
+            "model": cloud.model,
+            "models": list(polish.CATALOG["openrouter"].suggested_models),
+            "key_set": not cloud.missing_key,  # chave: settings → env → .env
             # Servidor local (offline: Ollama/llama-server)
-            "local_endpoint": cfg.get("local_endpoint") or polish.DEFAULT_LOCAL_ENDPOINT,
-            "local_model": cfg.get("local_model") or polish.DEFAULT_LOCAL_MODEL,
-            "local_models": polish.SUGGESTED_LOCAL_MODELS,
+            "local_endpoint": local.endpoint,
+            "local_model": local.model,
+            "local_models": list(polish.CATALOG["local"].suggested_models),
             # Embarcado (modelo HF in-process, como o Whisper)
-            "embedded_model": cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL,
-            "embedded_models": polish_local.SUGGESTED_EMBEDDED_MODELS,
+            "embedded_model": embedded.model,
+            "embedded_models": list(polish.CATALOG["embedded"].suggested_models),
         }
 
     def set_polish(self, partial: dict) -> dict:
         """Persiste config do polimento e devolve ``get_polish()``.
 
-        Aceita ``polish_enabled`` / ``polish_provider`` / ``openrouter_model`` /
-        ``openrouter_api_key`` / ``local_endpoint`` / ``local_model`` (campos ausentes
-        não mudam). Recebe um dict porque é assim que o pywebview repassa os argumentos
+        Aceita ``polish_enabled`` / ``polish_provider`` (um id do catálogo) /
+        ``openrouter_model`` / ``openrouter_api_key`` / ``local_endpoint`` / ``local_model``
+        / ``embedded_model`` (campos ausentes não mudam; texto vazio = o padrão do
+        provedor). Recebe um dict porque é assim que o pywebview repassa os argumentos
         do JS (como ``save_settings``).
         """
-        from .. import polish, polish_local
+        from .. import polish
 
         partial = partial or {}
         allowed: dict = {}
@@ -706,24 +713,17 @@ class Api:
             allowed["polish_enabled"] = bool(partial["polish_enabled"])
         if "polish_provider" in partial:
             prov = str(partial["polish_provider"] or "").strip().lower()
-            if prov in ("embedded", "local", "openrouter"):
+            if prov in polish.PROVIDERS:
                 allowed["polish_provider"] = prov
-        if "openrouter_model" in partial:
-            allowed["openrouter_model"] = str(partial["openrouter_model"] or "").strip()
-        if "openrouter_api_key" in partial:
-            allowed["openrouter_api_key"] = str(partial["openrouter_api_key"] or "").strip()
-        if "local_endpoint" in partial:
-            allowed["local_endpoint"] = (
-                str(partial["local_endpoint"] or "").strip() or polish.DEFAULT_LOCAL_ENDPOINT
-            )
-        if "local_model" in partial:
-            allowed["local_model"] = (
-                str(partial["local_model"] or "").strip() or polish.DEFAULT_LOCAL_MODEL
-            )
-        if "embedded_model" in partial:
-            allowed["embedded_model"] = (
-                str(partial["embedded_model"] or "").strip() or polish_local.DEFAULT_EMBEDDED_MODEL
-            )
+        for key in (
+            "openrouter_model",
+            "openrouter_api_key",
+            "local_endpoint",
+            "local_model",
+            "embedded_model",
+        ):
+            if key in partial:
+                allowed[key] = str(partial[key] or "").strip()
         if allowed:
             settings.save_settings(allowed)
         return self.get_polish()

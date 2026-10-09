@@ -623,7 +623,7 @@ class WisprApp:
     @staticmethod
     def _polish_menu_state(cfg: dict) -> tuple:
         """O que o menu "Modo de ditado" mostra: ligado/desligado e provedor."""
-        return bool(cfg.get("polish_enabled")), cfg.get("polish_provider") or "openrouter"
+        return bool(cfg.get("polish_enabled")), polish.current(cfg).id
 
     def _apply_hotkey(self, hk: str) -> None:
         """Re-registra o listener com o novo atalho (chamado pelo watcher, a quente).
@@ -1003,19 +1003,13 @@ class WisprApp:
 
     # --- Modo de ditado (A4) ---
 
-    _PROVIDER_LABELS = {
-        "openrouter": "OpenRouter",
-        "local": "servidor local",
-        "embedded": "modelo embarcado",
-    }
-
     @staticmethod
     def _polish_enabled() -> bool:
         return bool(settings.load_settings().get("polish_enabled"))
 
-    def _polish_label(self) -> str:
-        provider = settings.load_settings().get("polish_provider") or "openrouter"
-        return self._PROVIDER_LABELS.get(provider, provider)
+    @staticmethod
+    def _polish_label() -> str:
+        return polish.current().label
 
     def _menu_mode_fast(self, icon, item) -> None:
         self._set_polish_mode(False)
@@ -1034,17 +1028,14 @@ class WisprApp:
         if not enabled:
             self._notify("Modo rápido: sem polimento a partir do próximo ditado.")
             return
-        provider = cfg.get("polish_provider") or "openrouter"
-        if provider == "openrouter":
-            from . import polish as _polish  # lazy: core, só stdlib
-
-            if not _polish.resolve_api_key(cfg):
-                self._notify(
-                    "Polimento ligado, mas falta a chave do OpenRouter "
-                    "(Configurações → Polimento). Até lá, o texto sai sem polimento."
-                )
-                return
-        self._notify(f"Com polimento ({self._polish_label()}) a partir do próximo ditado.")
+        provider = polish.current(cfg)
+        if provider.missing_key:
+            self._notify(
+                f"Polimento ligado, mas falta a chave do {provider.label} "
+                "(Configurações → Polimento). Até lá, o texto sai sem polimento."
+            )
+            return
+        self._notify(f"Com polimento ({provider.label}) a partir do próximo ditado.")
 
     def _refresh_menu(self) -> None:
         """Redesenha o menu da bandeja (no Windows, marcas só mudam assim)."""

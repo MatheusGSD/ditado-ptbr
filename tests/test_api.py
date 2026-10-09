@@ -429,6 +429,22 @@ def test_get_polish_sem_chave(data_dir, monkeypatch):
     assert isinstance(p["models"], list) and p["models"]
 
 
+def test_polish_provedores_e_padroes_vem_do_catalogo(data_dir, monkeypatch):
+    from wisprflow import polish
+
+    _isolate_key(data_dir, monkeypatch)
+    api = Api()
+    assert api.set_polish({"polish_provider": "Embedded"})["provider"] == "embedded"
+    assert api.set_polish({"polish_provider": "foo"})["provider"] == "embedded"  # ignorado
+    # campo apagado na janela = o padrão do provedor (resolvido pelo provedor de polimento)
+    p = api.set_polish({"local_endpoint": "  ", "local_model": "", "embedded_model": ""})
+    assert p["local_endpoint"] == polish.DEFAULT_LOCAL_ENDPOINT
+    assert p["local_model"] == polish.DEFAULT_LOCAL_MODEL
+    assert p["embedded_model"] == polish.CATALOG["embedded"].default_model
+    assert p["embedded_models"] == list(polish.CATALOG["embedded"].suggested_models)
+    assert p["local_models"] == list(polish.CATALOG["local"].suggested_models)
+
+
 # ---------------------------------------------------------------- dicionário
 
 
