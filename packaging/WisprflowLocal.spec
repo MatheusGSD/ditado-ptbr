@@ -61,7 +61,8 @@ hiddenimports = [
     "wisprflow",
     "wisprflow.app",
     "wisprflow.icon",  # glifo de microfone da bandeja (importado por app.py)
-    "wisprflow.polish",  # polimento por LLM (online durante o ditado, import lazy em app.py)
+    "wisprflow.pipeline",  # pipeline de ditado: comando > snippet > polimento/dicionário/inline
+    "wisprflow.polish",  # polimento por LLM (porta do pipeline, importado por app.py)
     "wisprflow.config",
     "wisprflow.datadir",  # onde ficam os arquivos do DATA_DIR + leitura/gravação de JSON
     "wisprflow.settings",

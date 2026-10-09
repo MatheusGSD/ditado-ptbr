@@ -1,13 +1,14 @@
-"""Modo de ditado (A4): alternância rápida, registro do desfecho do polimento e bandeja.
+"""Modo de ditado (A4) no app: o modo vale no próximo item da fila, registro em
+``model_info`` e a bandeja.
 
-Instância crua de ``WisprApp`` (sem __init__), provedores e colagem substituídos — sem
-rede, teclado ou modelo. O ``settings.json`` é redirecionado para ``tmp_path`` onde a
-gravação importa.
+O desfecho do polimento por provedor é testado direto na ``polish.polish_dictation``
+(tests/test_polish_dictation.py). Instância crua de ``WisprApp`` (sem __init__),
+provedores e colagem substituídos — sem rede, teclado ou modelo. O ``settings.json`` é
+redirecionado para ``tmp_path`` onde a gravação importa.
 """
 
 import threading
 import types
-import urllib.error
 
 import pytest
 
@@ -34,78 +35,6 @@ def quiet(monkeypatch):
     monkeypatch.setattr(WisprApp, "_set_title", lambda self, msg: None)
     monkeypatch.setattr(settings, "write_status", lambda *a, **k: None)
     return notes
-
-
-def _cfg(monkeypatch, **cfg):
-    monkeypatch.setattr(settings, "load_settings", lambda: dict(cfg))
-
-
-# --- desfecho do polimento --------------------------------------------------------------
-
-
-def test_modo_rapido_registra_so_o_modo(monkeypatch, quiet):
-    _cfg(monkeypatch, polish_enabled=False)
-    info = {}
-    assert _app()._maybe_polish("oi", info=info) == ("oi", None)
-    assert info == {"mode": "rapido"}
-
-
-def test_sem_chave_e_fallback_com_motivo(monkeypatch, quiet):
-    _cfg(monkeypatch, polish_enabled=True, openrouter_model="m")
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: None)
-    info = {}
-    assert _app()._maybe_polish("oi", info=info) == ("oi", None)
-    assert info == {
-        "mode": "polimento",
-        "provider": "openrouter",
-        "model": "m",
-        "outcome": "fallback",
-        "reason": "sem chave",
-    }
-
-
-@pytest.mark.parametrize(
-    ("resposta", "desfecho"),
-    [
-        (("Polido.", None), {"outcome": "changed"}),
-        (("cru", None), {"outcome": "unchanged"}),  # inalterado de verdade ≠ falha
-        (("cru", "prazo total"), {"outcome": "fallback", "reason": "prazo total"}),
-    ],
-)
-def test_desfecho_distingue_inalterado_de_falha(monkeypatch, quiet, resposta, desfecho):
-    _cfg(monkeypatch, polish_enabled=True, openrouter_model="m")
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
-    monkeypatch.setattr(polish, "polish_with_reason", lambda text, **k: resposta)
-    info, lat = {}, {}
-    _app()._maybe_polish("cru", lat=lat, info=info)
-    assert info == {"mode": "polimento", "provider": "openrouter", "model": "m", **desfecho}
-    assert lat["polish_provider"] == "openrouter"
-
-
-def test_servidor_local_fora_do_ar_cola_o_cru(monkeypatch, quiet):
-    # Offline de verdade: o provedor "local" sem servidor rodando → cru, com o motivo.
-    _cfg(monkeypatch, polish_enabled=True, polish_provider="local")
-
-    def recusa(req, timeout=None):
-        raise urllib.error.URLError(ConnectionRefusedError("recusada"))
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", recusa)
-    info = {}
-    assert _app()._maybe_polish("texto cru", info=info) == ("texto cru", None)
-    assert info["outcome"] == "fallback" and info["reason"] == "sem conexão"
-
-
-def test_erro_do_provedor_cola_o_cru(monkeypatch, quiet):
-    _cfg(monkeypatch, polish_enabled=True)
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
-
-    def erro(req, timeout=None):
-        raise urllib.error.HTTPError("u", 503, "indisponível", None, None)
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", erro)
-    info = {}
-    assert _app()._maybe_polish("texto cru", info=info) == ("texto cru", None)
-    assert info["reason"] == "HTTP 503"
 
 
 # --- alternância vale no próximo item, com o que estiver na fila ------------------------
@@ -147,22 +76,6 @@ def test_troca_de_modo_vale_no_proximo_item_da_fila(monkeypatch, quiet):
     assert saved[1]["model_info"]["polish"] == {"mode": "rapido"}
 
 
-def test_snippet_registra_modo_direto(monkeypatch, quiet):
-    from wisprflow import app as appmod
-
-    monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: "Minha assinatura.")
-    monkeypatch.setattr(snippets, "load", lambda: [{"trigger": "minha assinatura", "text": "Att."}])
-    monkeypatch.setattr(appmod, "paste_text", lambda t: None)
-    saved = []
-    app = _app()
-    app._collector = types.SimpleNamespace(
-        save=lambda audio, text, **kw: saved.append(kw) or "id",
-        update=lambda entry_id, fields: None,
-    )
-    app._process_audio(object())
-    assert saved[0]["model_info"] == {"polish": {"mode": "direto"}}  # sem ASR carregado
-
-
 # --- bandeja: "Modo de ditado" ------------------------------------------------------------
 
 
@@ -190,23 +103,6 @@ def test_rotulo_do_provedor_e_estado_do_menu(data_dir):
     app = _app()
     assert app._polish_label() == "servidor local"
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "local")
-
-
-def test_embarcado_nao_espera_o_modelo_carregar(monkeypatch, quiet):
-    from wisprflow import polish_local
-
-    _cfg(monkeypatch, polish_enabled=True, polish_provider="embedded", embedded_model="Org/M")
-    visto = {}
-
-    def fake(text, **kw):
-        visto.update(kw)
-        return text, "carregando modelo"
-
-    monkeypatch.setattr(polish_local, "polish_with_reason", fake)
-    info = {}
-    assert _app()._maybe_polish("cru", info=info) == ("cru", None)
-    assert visto["wait_load"] is False and visto["model"] == "Org/M"
-    assert info["outcome"] == "fallback" and info["reason"] == "carregando modelo"
 
 
 def test_pre_carga_so_com_o_embarcado_ligado(monkeypatch):

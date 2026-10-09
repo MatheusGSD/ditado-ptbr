@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
-from wisprflow import settings, snippets, storage  # noqa: E402
+from wisprflow import polish, settings, snippets, storage  # noqa: E402
 from wisprflow.app import PENDING_SAVE_TIMEOUT_S, WisprApp  # noqa: E402
 
 
@@ -190,12 +190,11 @@ def test_final_reflete_polish_dicionario_e_comandos_inline(pipe, monkeypatch):
     monkeypatch.setattr(
         appmod.dictionary, "load", lambda: [{"from": "git rab", "to": "git rebase"}]
     )
+    info = {"mode": "polimento", "provider": "x", "model": "m", "outcome": "changed"}
     monkeypatch.setattr(
-        WisprApp,
-        "_maybe_polish",
-        lambda self, text, terms=None, lat=None, info=None: (
-            ("Fiz git rab novo parágrafo amanhã tem mais.",) * 2
-        ),
+        polish,
+        "polish_dictation",
+        lambda text, terms, **kw: ("Fiz git rab novo parágrafo amanhã tem mais.", info, {}),
     )
     app._process_audio(object())
 
@@ -203,6 +202,7 @@ def test_final_reflete_polish_dicionario_e_comandos_inline(pipe, monkeypatch):
     assert saved["text"] == "fiz git rab novo parágrafo amanhã tem mais"  # cru intacto
     assert saved["polished"] == "Fiz git rab novo parágrafo amanhã tem mais."  # só o LLM
     assert saved["final_text"] == "Fiz git rebase\n\namanhã tem mais."  # dicionário + inline
+    assert saved["model_info"]["polish"] == info
 
 
 def test_partida_marca_colagens_interrompidas(pipe):

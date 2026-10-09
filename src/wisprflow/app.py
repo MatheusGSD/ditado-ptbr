@@ -38,10 +38,11 @@ import sounddevice as sd
 
 from . import (
     __version__,
-    commands,
     config,
     dictionary,
     partials,
+    pipeline,
+    polish,
     settings,
     snippets,
     storage,
@@ -360,24 +361,21 @@ class WisprApp:
     def _process_audio(
         self, audio, t_release: float | None = None, *, handsfree: bool = False
     ) -> None:
-        """Transcreve um item e executa o pipeline do ditado (levanta em falha real).
+        """Transcreve um ditado, passa pelo pipeline de ditado e entrega o texto final.
 
-        Ordem com short-circuits (precedência: comando > snippet > ditado normal):
+        A decisão sobre o texto (precedência comando de voz > snippet > ditado normal, e a
+        ordem polimento → dicionário pessoal → comandos inline) é do ``pipeline.run``,
+        puro. Aqui ficam a transcrição, o descarte de vazio/silêncio, a leitura FRESCA do
+        dicionário pessoal e dos snippets (edição na janela vale ao vivo), a porta de
+        polimento com as Configurações do momento, e os efeitos:
 
-        1. **Comando de ditado-inteiro** no texto CRU ("apaga isso"/"desfazer") →
-           envia o desfazer e RETORNA — é ação, não conteúdo (não cola nem salva;
-           se um dia quisermos medir uso, a porta é um ``source="command"``).
-        2. **Snippet** (o ditado inteiro é um gatilho) → cola o texto-modelo
-           VERBATIM, pulando polish (latência/risco à toa) e dicionário (o modelo é
-           autoral, nunca passou pelo Whisper). Salva o par cru normalmente.
-        3. Fluxo normal: polish opcional → substituição do dicionário → comandos
-           inline ("novo parágrafo"/"nova linha" → quebras; último passo antes de
-           colar) → cola. Dicionário e snippets são lidos FRESCOS a cada item
-           (edição na janela vale ao vivo).
-
-        Entrega (A2), para 2 e 3: salva o ditado com ``delivery`` ``pending`` → cola →
-        atualiza a MESMA entrada para ``sent`` ou ``failed``. Falha na colagem não perde
-        o resultado nem derruba o worker; nada é colado de novo sem ação do usuário.
+        - **Desfazer** (``pipeline.Undo``) → envia o desfazer e RETORNA — é ação, não
+          conteúdo (não cola nem salva; se um dia quisermos medir uso, a porta é um
+          ``source="command"``).
+        - **Texto final** → espaçamento do mãos-livres → entrega (A2): salva o ditado com
+          ``delivery`` ``pending`` → cola → atualiza a MESMA entrada para ``sent`` ou
+          ``failed``. Falha na colagem não perde o resultado nem derruba o worker; nada é
+          colado de novo sem ação do usuário.
 
         ``t_release`` é o ``perf_counter()`` de quando o usuário soltou a tecla; com ele
         cada estágio é cronometrado e o campo ``latency`` (segundos) vai junto no
@@ -406,8 +404,13 @@ class WisprApp:
             return
         print(f"Transcrito: {text}", flush=True)
 
-        # 1) Comando de ditado-inteiro (checado no CRU; nunca chega ao polish).
-        if commands.match_full_command(text) == "undo":
+        result = pipeline.run(
+            text,
+            dictionary_entries=self._read_user_list(dictionary.load, "dicionario"),
+            snippet_entries=self._read_user_list(snippets.load, "snippets"),
+            polish_port=self._polish_port,
+        )
+        if isinstance(result, pipeline.Undo):
             try:
                 send_undo()
                 self._set_title("desfazer enviado")
@@ -415,33 +418,8 @@ class WisprApp:
             except Exception as exc:  # comando nunca derruba o worker
                 print(f"[comando] desfazer falhou: {exc}", flush=True)
             return
-
-        # 2) Comando de texto ("Parágrafo." sozinho → \n\n) ou snippet (ditado
-        #    inteiro == gatilho) → cola o texto pronto verbatim.
-        snippet_text = commands.match_full_text(text)
-        if snippet_text is None:
-            try:
-                snippet_text = snippets.match(text, snippets.load())  # fresco, como o dicionário
-            except Exception as exc:  # snippets nunca travam o ditado
-                print(f"[snippets] match falhou ({exc}); seguindo como ditado normal", flush=True)
-        polish_info: dict = {"mode": "direto"}  # snippet/comando de texto: colado verbatim
-        if snippet_text is not None:
-            final, polished = snippet_text, None  # autoral: sem polish, sem dicionário
-        else:
-            # 3) Fluxo normal: polish → dicionário → comandos inline → colar.
-            entries = dictionary.load()  # fresco: edição na janela vale ao vivo
-            polish_info = {}
-            final, polished = self._maybe_polish(
-                text, terms=dictionary.vocabulary_terms(entries), lat=lat, info=polish_info
-            )
-            try:
-                final = dictionary.apply_replacements(final, entries)  # autoridade offline
-            except Exception as exc:  # como o polish: o dicionário nunca trava o ditado
-                print(f"[dicionario] substituição falhou ({exc}); colando sem aplicar", flush=True)
-            try:
-                final = commands.apply_inline(final)  # "novo parágrafo"/"nova linha" → \n
-            except Exception as exc:
-                print(f"[comando] inline falhou ({exc}); colando sem aplicar", flush=True)
+        lat.update(result.latency)  # polish/polish_provider, só quando um LLM foi chamado
+        final, polished = result.text, result.polished
         payload = final
         if handsfree:
             # Smart spacing: sem isto, segmentos consecutivos da sessão grudam na
@@ -458,7 +436,10 @@ class WisprApp:
             "payload": payload,
             # Quem produziu o texto (A3/A4): ASR, dispositivo, adapter e o polimento
             # (modo, provedor, modelo, desfecho) — separa a latência por modo e modelo.
-            "model_info": {**(getattr(self, "_asr_info", None) or {}), "polish": polish_info},
+            "model_info": {
+                **(getattr(self, "_asr_info", None) or {}),
+                "polish": result.polish_info,
+            },
         }
         entry_id = self._save_pending(audio, record, lat)
         t_paste = time.perf_counter()
@@ -565,88 +546,21 @@ class WisprApp:
             )
         )
 
-    def _maybe_polish(
-        self,
-        text: str,
-        terms: list[str] | None = None,
-        lat: dict | None = None,
-        info: dict | None = None,
-    ) -> tuple[str, str | None]:
-        """Aplica o polimento por LLM se ligado nas Configurações.
-
-        Retorna ``(texto_a_colar, polido_para_salvar)``. ``polido`` é ``None`` quando
-        o polimento está off, sem provedor utilizável, ou não alterou o texto (não
-        duplica dado). Lê settings a cada chamada → o toggle/provedor da janela ou da
-        bandeja vale no próximo ditado, sem reiniciar o app (uma chamada em andamento
-        segue com o que leu). ``terms`` é o vocabulário do dicionário (nomes/jargão),
-        repassado ao provedor. O provedor "local" (Ollama/llama-server) dispensa chave;
-        "openrouter" exige. Qualquer falha cai no texto cru dentro do provedor.
-
-        ``lat`` (quando passado) é MUTADO com ``polish``/``polish_provider`` SÓ quando
-        um LLM foi de fato chamado. ``info`` (idem) recebe o modo, e com polimento o
-        provedor, o modelo e o desfecho: ``changed``/``unchanged`` ou ``fallback`` com o
-        motivo — texto inalterado de verdade não se confunde com falha ou prazo estourado.
-        """
-        cfg = settings.load_settings()
-        if not cfg.get("polish_enabled"):
-            if info is not None:
-                info["mode"] = "rapido"
-            return text, None
-        provider = cfg.get("polish_provider") or "openrouter"
-
-        if provider == "embedded":  # modelo HF in-process (como o Whisper)
-            from . import polish_local  # lazy: torch/transformers (já são core)
-
-            settings.write_status("polindo")
-            model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
-            t = time.perf_counter()
-            # Sem esperar o carregamento: enquanto o modelo sobe em segundo plano, o
-            # ditado segue com o cru (motivo "carregando modelo").
-            out, reason = polish_local.polish_with_reason(
-                text, model=model, terms=terms, wait_load=False
-            )
-            return self._polish_outcome(text, out, reason, provider, model, t, lat, info)
-
-        from . import polish as _polish  # lazy: core, só stdlib
-
-        if provider == "local":  # servidor OpenAI-compat. na máquina (Ollama/llama-server)
-            endpoint = cfg.get("local_endpoint") or _polish.DEFAULT_LOCAL_ENDPOINT
-            model = cfg.get("local_model") or _polish.DEFAULT_LOCAL_MODEL
-            api_key, timeout = None, _polish.DEFAULT_LOCAL_TIMEOUT
-        else:  # openrouter (nuvem)
-            endpoint = _polish.OPENROUTER_ENDPOINT
-            model = cfg.get("openrouter_model") or _polish.DEFAULT_MODEL
-            api_key = _polish.resolve_api_key(cfg)
-            if not api_key:  # nuvem sem chave → não chama o LLM
-                if info is not None:
-                    info.update(
-                        mode="polimento",
-                        provider=provider,
-                        model=model,
-                        outcome="fallback",
-                        reason="sem chave",
-                    )
-                return text, None
-            timeout = _polish.DEFAULT_TIMEOUT
-        settings.write_status("polindo")
-        t = time.perf_counter()
-        out, reason = _polish.polish_with_reason(
-            text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
-        )
-        return self._polish_outcome(text, out, reason, provider, model, t, lat, info)
+    @staticmethod
+    def _read_user_list(load, label: str) -> list:
+        """Lista do usuário lida na hora (dicionário pessoal/snippets); ``[]`` se falhar."""
+        try:
+            return load()
+        except Exception as exc:  # dicionário/snippets nunca travam o ditado
+            print(f"[{label}] leitura falhou ({exc}); seguindo sem", flush=True)
+            return []
 
     @staticmethod
-    def _polish_outcome(text, out, reason, provider, model, t, lat, info):
-        """Fecha a telemetria de uma chamada ao LLM e devolve ``(texto, polido)``."""
-        if lat is not None:
-            lat["polish"] = time.perf_counter() - t
-            lat["polish_provider"] = provider
-        if info is not None:
-            outcome = "fallback" if reason else ("changed" if out != text else "unchanged")
-            info.update(mode="polimento", provider=provider, model=model, outcome=outcome)
-            if reason:
-                info["reason"] = reason
-        return out, (out if out != text else None)
+    def _polish_port(raw: str, terms: list[str]) -> tuple[str, dict, dict]:
+        """Porta de polimento do pipeline: Configurações do momento + status "polindo"."""
+        return polish.polish_dictation(
+            raw, terms, on_llm_start=lambda: settings.write_status("polindo")
+        )
 
     # --- Atalho global ---
 
