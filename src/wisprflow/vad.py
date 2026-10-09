@@ -9,8 +9,8 @@ Separação deliberada em duas camadas (ver docs/TEMPO_REAL.md §F3):
   padrão do torch em ``config``/``model``), roda na CPU (~0,3 ms por chunk de 32 ms,
   medido no POC; o XPU não entra aqui).
 
-O loop com threads (fila de chunks → prob → assembler → fila de transcrição) vive em
-``app._vad_loop``.
+O loop com threads (fila de chunks → prob → assembler → fila de transcrição) vive na
+sessão de ditado (``wisprflow.session``).
 """
 
 from __future__ import annotations
