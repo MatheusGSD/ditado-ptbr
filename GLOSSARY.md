@@ -38,3 +38,35 @@ _Avoid_: correção, reescrita, limpeza
 **Dicionário pessoal**:
 Os termos do usuário: substituições que sempre valem e vocabulário repassado ao polimento.
 _Avoid_: glossário, vocabulário
+
+### Histórico
+
+**Entrada do histórico**:
+O registro de um ditado: as versões do texto (transcrição crua, polida, texto final, correção), o áudio e a entrega.
+_Avoid_: linha do metadata, registro
+
+**Correção**:
+O texto que o usuário escreve no Histórico para um ditado; é o rótulo de treino e a fonte das sugestões do dicionário pessoal.
+_Avoid_: edição, ground truth
+
+**Entrega**:
+A colagem do texto final no app em uso e o seu desfecho: pendente, enviada, falhou ou incerta.
+_Avoid_: envio, delivery
+
+**Leitura guiada**:
+Sessão de treino em que o usuário lê em voz alta frases geradas para ele; não aparece no Histórico.
+_Avoid_: ditado guiado, read aloud
+
+### Processos
+
+**Bandeja**:
+O processo do ditado em segundo plano — atalho, gravação, transcrição e colagem —, com ícone na área de notificação.
+_Avoid_: app (sozinho), daemon, tray
+
+**Janela**:
+O processo separado com as telas de Histórico, Dicionário, Snippets e Configurações.
+_Avoid_: UI, interface
+
+**Estado do app**:
+O que a bandeja publica para a janela mostrar: aguardando, gravando, mãos-livres, transcrevendo, polindo, carregando, erro — ou parado, quando a bandeja não está rodando.
+_Avoid_: status
