@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 # O bench BAIXA modelos da HF → força online ANTES de importar wisprflow/huggingface_hub
-# (polish_local seta HF_HUB_OFFLINE=1 p/ o app; o setdefault dele não sobrescreve este "0").
+# (wisprflow.model seta HF_HUB_OFFLINE=1 p/ o app; o setdefault dele não sobrescreve este "0").
 os.environ["HF_HUB_OFFLINE"] = "0"
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -118,67 +118,42 @@ def _extract_json(text: str) -> dict:
     return json.loads(m.group(0) if m else text)
 
 
-def _polish_cloud_extra(
-    raw: str, model: str, key: str, extra: dict, *, timeout: float = 120
-) -> str:
-    """Como ``polish.polish``, mas mescla campos extras no payload OpenRouter (roteamento
-    pinado em provedor rápido, reasoning) — recurso só do bench; o produto adota depois
-    se o candidato vencer. Mesmo prompt (``build_messages``) e mesma limpeza de saída."""
-    payload = json.dumps(
-        {
-            "model": model,
-            "messages": polish.build_messages(raw),
-            "temperature": 0.2,
-            **extra,
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        polish.OPENROUTER_ENDPOINT,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "X-Title": "Wisprflow-Bench",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    out = polish.clean_output((data["choices"][0]["message"]["content"] or "").strip())
-    return out or raw
-
-
 # ------------------------------------------------------------------- rodar candidato
 def run_candidate(c: dict, raw: str, key: str) -> dict:
-    """Roda o polish de um candidato; mede latência. Erro vira {'error': ...} (não derruba o bench)."""
-    prov, model = c["provider"], c["model"]
-    try:
-        if prov == "embedded":
-            from wisprflow import polish_local
+    """Roda o polish de um candidato pelo provedor de polimento (mesmo contrato do app:
+    prompt, limpeza e guardas da resposta); mede latência. Erro vira {'error': ...} (não
+    derruba o bench); um fallback (o cru) traz o motivo em 'reason'.
 
-            t0 = time.perf_counter()
-            polish_local._load(model)  # baixa (1ª vez) + carrega no device
-            load_t = time.perf_counter() - t0
+    "extra" do lineup (roteamento pinado, reasoning) entra no payload do OpenRouter."""
+    embedded = c["provider"] == "embedded"
+    try:
+        provider = polish.provider_for(
+            c["provider"],
+            model=c["model"],
+            api_key=key,
+            timeout=None if embedded else 120,
+            max_new_tokens=lineup.EMBEDDED_MAX_NEW_TOKENS,
+            extra=c.get("extra"),
+        )
+        t0 = time.perf_counter()
+        polish.prepare(provider)  # embarcado: baixa (1ª vez) + carrega no device; nuvem: nada
+        load_t = time.perf_counter() - t0
+        if embedded:
             # warmup: a 1ª geração compila kernels (XPU) — descartar p/ medir latência QUENTE
-            polish_local.polish(raw, model=model, max_new_tokens=lineup.EMBEDDED_MAX_NEW_TOKENS)
+            polish.polish_with(provider, raw)
+        # nuvem: mediana de N chamadas; embarcado: 1 chamada quente
+        times, result = [], None
+        for _ in range(1 if embedded else lineup.LATENCY_RUNS):
             t0 = time.perf_counter()
-            out = polish_local.polish(
-                raw, model=model, max_new_tokens=lineup.EMBEDDED_MAX_NEW_TOKENS
-            )
-            return {"output": out, "latency": time.perf_counter() - t0, "load": load_t}
-        # openrouter: mediana de N chamadas
-        times, out = [], raw
-        for _ in range(lineup.LATENCY_RUNS):
-            t0 = time.perf_counter()
-            if c.get("extra"):
-                out = _polish_cloud_extra(raw, model, key, c["extra"])
-            else:
-                out = polish.polish(
-                    raw, model=model, api_key=key, endpoint=polish.OPENROUTER_ENDPOINT, timeout=120
-                )
+            result = polish.polish_with(provider, raw)
             times.append(time.perf_counter() - t0)
         times.sort()
-        return {"output": out, "latency": times[len(times) // 2], "load": None}
+        return {
+            "output": result.text,
+            "latency": times[len(times) // 2],
+            "load": load_t if embedded else None,
+            "reason": result.reason,
+        }
     except Exception as exc:  # noqa: BLE001 — um modelo quebrar não pode derrubar o bench
         return {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -238,6 +213,8 @@ def build_markdown(raw: str, gold: str, rows: list[dict], ts: str) -> str:
         j, m = r["judge"], r["metrics"]
         load = f"{r['load']:.1f}" if r.get("load") is not None else "—"
         flag = " ⚠️=cru" if r["output"].strip() == raw.strip() else ""
+        if r.get("reason"):
+            flag += f" ({r['reason']})"
         out.append(
             f"| {i} | `{r['model']}`{flag} | {r['provider']} | {r['latency']:.2f} | {load} | "
             f"**{j.get('overall')}** | {j.get('fidelidade')} | {j.get('limpeza')} | "
@@ -289,9 +266,8 @@ def main(argv=None) -> int:
     print(f"\n=== TEXTO CRU ({len(raw)} chars) ===\n{raw}\n")
 
     print(f"Gerando gold com {lineup.GOLD}...", flush=True)
-    gold = polish.polish(
-        raw, model=lineup.GOLD, api_key=key, endpoint=polish.OPENROUTER_ENDPOINT, timeout=180
-    )
+    gold_provider = polish.provider_for("openrouter", model=lineup.GOLD, api_key=key, timeout=180)
+    gold = polish.polish_with(gold_provider, raw).text
     print(f"=== GOLD ===\n{gold}\n")
 
     rows = []

@@ -31,7 +31,7 @@ CANDIDATES = [
     {"provider": "openrouter", "model": "google/gemini-3.1-flash-lite"},  # flash-lite mais novo
     # --- Round 3 (jul/2026): candidatos de INFERÊNCIA RÁPIDA (Groq/Cerebras) p/ cortar a
     # latência do polish (F0 mediu polish P50 1,41s > transcrição). "extra" = campos extras
-    # do payload OpenRouter (roteamento pinado + reasoning), mesclados pelo eval_polish.
+    # do payload OpenRouter (roteamento pinado + reasoning), via polish.provider_for(extra=).
     {
         "provider": "openrouter",
         "model": "openai/gpt-oss-120b",

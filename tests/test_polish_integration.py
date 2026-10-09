@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from wisprflow import pipeline, polish, polish_local
+from wisprflow import pipeline, polish
 from wisprflow.ui.api import Api
 
 
@@ -139,21 +139,25 @@ def test_e2e_troca_para_local_dispensa_chave(isolated, monkeypatch):
     assert req.full_url == polish.DEFAULT_LOCAL_ENDPOINT  # endpoint local persistido pela UI
 
 
-# --- provedor embarcado: a UI seleciona, o back roteia p/ polish_local com o modelo escolhido ---
+# --- provedor embarcado: a UI seleciona, o back roteia p/ o adaptador embarcado com o modelo ---
 
 
-def test_e2e_embedded_roteia_para_polish_local(isolated, monkeypatch):
-    visto = {}
+class _Embarcado:
+    """Adaptador embarcado falso: o limite do MODELO (HF), não do settings."""
 
-    def fake_embedded(text, *, model, **kw):  # limite do MODELO (HF), não do settings
-        visto["model"] = model
+    def __init__(self):
+        self.models = []
+
+    def generate(self, provider, messages, text):
+        self.models.append(provider.model)
         return "Embarcado."
 
-    monkeypatch.setattr(
-        polish_local, "polish_with_reason", lambda text, **kw: (fake_embedded(text, **kw), None)
-    )
+
+def test_e2e_embedded_roteia_para_o_adaptador_embarcado(isolated, monkeypatch):
+    embarcado = _Embarcado()
+    monkeypatch.setitem(polish.ADAPTERS, "embedded", embarcado)
     Api().set_polish(
         {"polish_enabled": True, "polish_provider": "embedded", "embedded_model": "Org/Modelo"}
     )
     assert _polish("cru") == ("Embarcado.", "Embarcado.")
-    assert visto["model"] == "Org/Modelo"  # modelo embarcado escolhido na UI chegou ao back
+    assert embarcado.models == ["Org/Modelo"]  # modelo escolhido na UI chegou ao back

@@ -1,10 +1,17 @@
-"""Testes do polimento por LLM (wisprflow.polish) — sem rede real.
+"""Adaptador HTTP do provedor de polimento e as peças puras do contrato — sem rede real.
 
-O ``urllib.request.urlopen`` é mockado. Foco: degradação graciosa (sempre devolve
-o texto cru em falha), forma do payload/headers, e a ordem de resolução da chave.
+O ``urllib.request.urlopen`` é falso. O adaptador é exercitado pela interface do módulo
+(``polish.polish_with`` com um provedor explícito): forma do payload/headers, nuvem x
+servidor local, o motivo de cada falha e o prazo total. Também: prompt (few-shot +
+vocabulário), limpeza e guardas da resposta e a ordem de resolução da chave.
 """
 
 import json
+import threading
+import time
+import urllib.error
+
+import pytest
 
 from wisprflow import polish
 
@@ -25,85 +32,165 @@ class _Resp:
         return False
 
 
-def _ok(content: str) -> bytes:
+def _ok(content) -> bytes:
     return json.dumps({"choices": [{"message": {"content": content}}]}).encode("utf-8")
 
 
-# --- caminho feliz + forma da requisição ---
+def _cloud(**kw):
+    return polish.provider_for("openrouter", api_key="KEY", **kw)
 
 
-def test_polish_sucesso_e_payload(monkeypatch):
+def _urlopen(monkeypatch, fn):
+    monkeypatch.setattr(polish.urllib.request, "urlopen", fn)
+
+
+def _falha(exc):
+    def urlopen(req, timeout=None):
+        raise exc
+
+    return urlopen
+
+
+# --- nuvem: forma da requisição -----------------------------------------------------------
+
+
+def test_nuvem_payload_headers_e_prazo(monkeypatch):
     captured = {}
 
     def fake_urlopen(req, timeout=None):
-        captured["req"] = req
-        captured["timeout"] = timeout
+        captured.update(req=req, timeout=timeout)
         return _Resp(_ok("Texto limpo."))
 
-    monkeypatch.setattr(polish.urllib.request, "urlopen", fake_urlopen)
-    out = polish.polish("ãã texto sujo né", model="vendor/x", api_key="KEY", timeout=5)
-    assert out == "Texto limpo."
+    _urlopen(monkeypatch, fake_urlopen)
+    result = polish.polish_with(_cloud(model="vendor/x", timeout=5), "ãã texto sujo né")
+    assert result.text == "Texto limpo." and result.reason is None
 
     req = captured["req"]
+    assert req.full_url == polish.OPENROUTER_ENDPOINT
     assert req.get_header("Authorization") == "Bearer KEY"
-    assert captured["timeout"] == 5
+    assert captured["timeout"] == 5  # o socket também respeita o prazo
     body = json.loads(req.data)
-    assert body["model"] == "vendor/x"
+    assert body["model"] == "vendor/x" and body["temperature"] == 0.2
     assert body["messages"][0]["role"] == "system"
     assert body["messages"][-1]["content"] == "ãã texto sujo né"
 
 
-# --- degradação graciosa: qualquer problema → texto cru ---
+def test_extra_entra_no_payload(monkeypatch):
+    """Campos extras (roteamento pinado/reasoning do bench) vão junto no payload."""
+    captured = {}
+    _urlopen(monkeypatch, lambda req, timeout=None: captured.update(req=req) or _Resp(_ok("Ok.")))
+    extra = {"provider": {"order": ["groq"]}, "reasoning": {"enabled": False}}
+    polish.polish_with(_cloud(extra=extra), "ok")
+    body = json.loads(captured["req"].data)
+    assert body["provider"] == {"order": ["groq"]} and body["reasoning"] == {"enabled": False}
 
 
-def test_polish_excecao_devolve_cru(monkeypatch):
-    def boom(req, timeout=None):
-        raise OSError("timeout")
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", boom)
-    assert polish.polish("oi cru", api_key="KEY") == "oi cru"
-
-
-def test_polish_json_invalido_devolve_cru(monkeypatch):
-    monkeypatch.setattr(
-        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(b"nao e json")
-    )
-    assert polish.polish("oi cru", api_key="KEY") == "oi cru"
+def test_vocabulario_vai_no_system_do_payload(monkeypatch):
+    captured = {}
+    _urlopen(monkeypatch, lambda req, timeout=None: captured.update(req=req) or _Resp(_ok("ok")))
+    polish.polish_with(_cloud(), "cru", ["GitHub"])
+    body = json.loads(captured["req"].data)
+    assert "GitHub" in body["messages"][0]["content"]  # termo entra no system prompt
 
 
-def test_polish_resposta_sem_choices_devolve_cru(monkeypatch):
-    monkeypatch.setattr(
-        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(json.dumps({}).encode())
-    )
-    assert polish.polish("oi cru", api_key="KEY") == "oi cru"
+# --- servidor local: dispensa chave --------------------------------------------------------
 
 
-def test_polish_resposta_vazia_devolve_cru(monkeypatch):
-    monkeypatch.setattr(
-        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(_ok("   "))
-    )
-    assert polish.polish("oi cru", api_key="KEY") == "oi cru"
+def test_servidor_local_sem_chave_e_sem_authorization(monkeypatch):
+    captured = {}
+
+    def fake_urlopen(req, timeout=None):
+        captured.update(req=req, timeout=timeout)
+        return _Resp(_ok("Limpo local."))
+
+    _urlopen(monkeypatch, fake_urlopen)
+    result = polish.polish_with(polish.provider_for("local"), "ãã texto")
+    assert result.text == "Limpo local."
+    req = captured["req"]
+    assert req.get_header("Authorization") is None  # servidor local não recebe chave
+    assert req.full_url == polish.DEFAULT_LOCAL_ENDPOINT
+    assert captured["timeout"] == polish.DEFAULT_LOCAL_TIMEOUT
+    assert json.loads(req.data)["model"] == polish.DEFAULT_LOCAL_MODEL
 
 
-# --- guarda: sem texto ou sem chave NÃO chama a rede ---
+def test_sem_chave_so_vale_para_fora_da_maquina():
+    assert polish.provider_for("openrouter").missing_key
+    assert not polish.provider_for("openrouter", api_key="KEY").missing_key
+    assert not polish.provider_for("local").missing_key  # localhost:11434
+    assert not polish.provider_for("local", endpoint="http://127.0.0.1:8080/v1").missing_key
+    # "servidor local" apontado para outra máquina, sem chave: não manda o ditado
+    assert polish.provider_for("local", endpoint="https://example.com/v1").missing_key
+    assert not polish.provider_for("embedded").missing_key  # não fala HTTP
 
 
-def test_polish_sem_chamada_quando_vazio_ou_sem_chave(monkeypatch):
-    calls = {"n": 0}
-
-    def counting(req, timeout=None):
-        calls["n"] += 1
-        return _Resp(_ok("x"))
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", counting)
-    assert polish.polish("", api_key="KEY") == ""
-    assert polish.polish("   ", api_key="KEY") == ""
-    assert polish.polish("oi", api_key=None) == "oi"
-    assert polish.polish("oi", api_key="") == "oi"
-    assert calls["n"] == 0
+def test_sem_chave_nao_toca_a_rede(monkeypatch):
+    _urlopen(monkeypatch, lambda req, timeout=None: pytest.fail("não deveria chamar a rede"))
+    remoto = polish.provider_for("local", endpoint="https://example.com/v1")
+    for provider in (polish.provider_for("openrouter"), remoto):
+        result = polish.polish_with(provider, "oi")
+        assert result.text == "oi" and result.reason == "sem chave"
 
 
-# --- resolução da chave: settings → env → .env ---
+# --- falhas: sempre o cru, com o motivo ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("urlopen", "motivo"),
+    [
+        (_falha(urllib.error.HTTPError("u", 401, "x", None, None)), "HTTP 401"),
+        (_falha(urllib.error.HTTPError("u", 500, "x", None, None)), "HTTP 500"),
+        (_falha(TimeoutError("timed out")), "tempo esgotado"),
+        (_falha(urllib.error.URLError(TimeoutError("timed out"))), "tempo esgotado"),
+        (_falha(urllib.error.URLError(ConnectionRefusedError("recusada"))), "sem conexão"),
+        (_falha(ConnectionResetError("caiu")), "erro: ConnectionResetError"),
+        (lambda req, timeout=None: _Resp(b"<html>"), "resposta inesperada"),
+        (lambda req, timeout=None: _Resp(b"{}"), "resposta inesperada"),
+        (lambda req, timeout=None: _Resp(_ok("   ")), "resposta vazia"),
+        (lambda req, timeout=None: _Resp(_ok(None)), "resposta vazia"),
+    ],
+)
+def test_falha_devolve_o_cru_com_o_motivo(monkeypatch, urlopen, motivo):
+    _urlopen(monkeypatch, urlopen)
+    text, info, latency = polish.polish_with(_cloud(), "oi cru")
+    assert text == "oi cru"
+    assert info["outcome"] == "fallback" and info["reason"] == motivo
+    assert latency["polish_provider"] == "openrouter"  # o adaptador foi chamado
+
+
+def test_servidor_local_fora_do_ar_devolve_o_cru(monkeypatch):
+    _urlopen(monkeypatch, _falha(urllib.error.URLError(ConnectionRefusedError("recusada"))))
+    result = polish.polish_with(polish.provider_for("local"), "texto cru")
+    assert result.text == "texto cru" and result.reason == "sem conexão"
+
+
+def test_prazo_total_vale_mesmo_com_o_socket_parado(monkeypatch):
+    solta = threading.Event()
+
+    def lento(req, timeout=None):  # resolução de nome/servidor travado: o socket não expira
+        solta.wait(5)
+        return _Resp(_ok("Tarde demais."))
+
+    _urlopen(monkeypatch, lento)
+    t0 = time.monotonic()
+    result = polish.polish_with(_cloud(timeout=0.2), "oi cru")
+    assert (result.text, result.reason) == ("oi cru", "prazo total")
+    assert time.monotonic() - t0 < 1.5  # o ditado não esperou a chamada
+    solta.set()  # a thread abandonada termina sozinha
+
+
+def test_resposta_passa_pela_limpeza_e_pelas_guardas(monkeypatch):
+    _urlopen(monkeypatch, lambda req, timeout=None: _Resp(_ok("<think>hmm</think>Limpo.")))
+    assert polish.polish_with(_cloud(), "cru").text == "Limpo."  # think removido
+    _urlopen(monkeypatch, lambda req, timeout=None: _Resp(_ok("Testando 1, 2, 3.")))
+    raw = "Testando 1, 2, 3, apague isso."
+    assert polish.polish_with(_cloud(), raw).reason == "comando de voz perdido"
+
+
+def test_preparar_o_http_nao_faz_nada():
+    polish.prepare(_cloud())  # nada a carregar: só não pode levantar
+
+
+# --- resolução da chave: settings → env → .env ---------------------------------------------
 
 
 def test_resolve_key_settings_tem_prioridade(monkeypatch):
@@ -152,58 +239,7 @@ def test_resolve_key_dotenv_bom(monkeypatch, tmp_path):
     assert polish.resolve_api_key({}) == "withbom"
 
 
-# --- modo local (servidor OpenAI-compatível): dispensa chave ---
-
-
-def test_polish_local_sem_chave_funciona(monkeypatch):
-    captured = {}
-
-    def fake_urlopen(req, timeout=None):
-        captured["req"] = req
-        return _Resp(_ok("Limpo local."))
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", fake_urlopen)
-    out = polish.polish(
-        "ãã texto",
-        model="qwen2.5:1.5b-instruct",
-        api_key=None,
-        endpoint=polish.DEFAULT_LOCAL_ENDPOINT,
-    )
-    assert out == "Limpo local."
-    req = captured["req"]
-    assert req.get_header("Authorization") is None  # servidor local não recebe chave
-    assert req.full_url == polish.DEFAULT_LOCAL_ENDPOINT
-
-
-def test_polish_local_falha_devolve_cru(monkeypatch):
-    def boom(req, timeout=None):
-        raise OSError("conn refused")
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", boom)
-    assert polish.polish("oi cru", endpoint=polish.DEFAULT_LOCAL_ENDPOINT) == "oi cru"
-
-
-def test_polish_nuvem_sem_chave_nao_chama(monkeypatch):
-    calls = {"n": 0}
-
-    def counting(req, timeout=None):
-        calls["n"] += 1
-        return _Resp(_ok("x"))
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", counting)
-    # endpoint remoto (padrão) + sem chave → não chama a rede
-    assert polish.polish("oi", api_key=None) == "oi"
-    assert calls["n"] == 0
-
-
-def test_is_local_endpoint():
-    assert polish._is_local_endpoint("http://localhost:11434/v1/chat/completions")
-    assert polish._is_local_endpoint("http://127.0.0.1:8080/v1/chat/completions")
-    assert not polish._is_local_endpoint(polish.OPENROUTER_ENDPOINT)
-    assert not polish._is_local_endpoint("https://example.com/v1")
-
-
-# --- prompt: few-shot + saneamento de saída ---
+# --- prompt: few-shot + vocabulário ---------------------------------------------------------
 
 
 def test_build_messages_few_shot_e_texto_no_fim():
@@ -214,41 +250,30 @@ def test_build_messages_few_shot_e_texto_no_fim():
     assert len(msgs) >= 4
 
 
-def test_few_shot_preserva_comando_inline_novo_paragrafo():
-    """O exemplo ancora o LLM a NÃO comer "novo parágrafo" (vira \\n depois do polish)."""
-    msgs = polish.build_messages("qualquer texto")
-    pares = [
+def _pares(msgs):
+    return [
         (msgs[i]["content"], msgs[i + 1]["content"])
         for i in range(1, len(msgs) - 1, 2)
         if msgs[i]["role"] == "user" and msgs[i + 1]["role"] == "assistant"
     ]
+
+
+def test_few_shot_preserva_comando_inline_novo_paragrafo():
+    """O exemplo ancora o LLM a NÃO comer "novo parágrafo" (vira \\n depois do polish)."""
+    pares = _pares(polish.build_messages("qualquer texto"))
     assert any("novo parágrafo" in cru and "novo parágrafo" in limpo for cru, limpo in pares)
 
 
-def test_clean_output_tira_think_e_aspas():
-    assert polish.clean_output("<think>deixa eu ver</think>Texto limpo.") == "Texto limpo."
-    assert polish.clean_output('"Texto limpo."') == "Texto limpo."
-    assert polish.clean_output("“Texto limpo.”") == "Texto limpo."
-    assert polish.clean_output("Texto sem nada") == "Texto sem nada"
-
-
-def test_polish_aplica_clean_output(monkeypatch):
-    monkeypatch.setattr(
-        polish.urllib.request,
-        "urlopen",
-        lambda req, timeout=None: _Resp(_ok("<think>hmm</think>Limpo.")),
-    )
-    assert polish.polish("cru", api_key="KEY") == "Limpo."  # think removido na saída
-
-
-# --- vocabulário do dicionário injetado no prompt ---
+def test_few_shot_preserva_apaga_isso_no_fim_da_fala():
+    """No meio do ditado "apaga isso" é conteúdo (só a fala inteira vira desfazer)."""
+    pares = _pares(polish.build_messages("qualquer texto"))
+    assert any("apaga isso" in cru and "Apaga isso" in limpo for cru, limpo in pares)
 
 
 def test_build_messages_injeta_vocabulario():
     msgs = polish.build_messages("texto", terms=["git rebase", "Helena Prado"])
     system = msgs[0]["content"]
     assert "git rebase" in system and "Helena Prado" in system
-    assert msgs[0]["role"] == "system"
     assert msgs[-1] == {"role": "user", "content": "texto"}  # texto segue sendo o último turno
 
 
@@ -259,116 +284,40 @@ def test_build_messages_sem_terms_inalterado():
     assert polish.build_messages("t", terms=["  ", ""])[0]["content"] == polish.SYSTEM_PROMPT
 
 
-def test_polish_envia_vocabulario_no_payload(monkeypatch):
-    captured = {}
-    monkeypatch.setattr(
-        polish.urllib.request,
-        "urlopen",
-        lambda req, timeout=None: captured.update(req=req) or _Resp(_ok("ok")),
-    )
-    polish.polish("cru", api_key="KEY", terms=["GitHub"])
-    body = json.loads(captured["req"].data)
-    assert "GitHub" in body["messages"][0]["content"]  # termo entra no system prompt
+# --- limpeza e guardas da resposta (valem para todo provedor) -------------------------------
 
 
-# --- guardas da saída (valem para todos os provedores) ---
+def test_clean_output_tira_think_e_aspas():
+    assert polish.clean_output("<think>deixa eu ver</think>Texto limpo.") == "Texto limpo."
+    assert polish.clean_output('"Texto limpo."') == "Texto limpo."
+    assert polish.clean_output("“Texto limpo.”") == "Texto limpo."
+    assert polish.clean_output("Texto sem nada") == "Texto sem nada"
 
 
-def test_few_shot_preserva_apaga_isso_no_fim_da_fala():
-    """No meio do ditado "apaga isso" é conteúdo (só a fala inteira vira desfazer)."""
-    msgs = polish.build_messages("qualquer texto")
-    pares = [(msgs[i]["content"], msgs[i + 1]["content"]) for i in range(1, len(msgs) - 1, 2)]
-    assert any("apaga isso" in cru and "Apaga isso" in limpo for cru, limpo in pares)
+def test_guarda_aceita_edicao_normal():
+    assert polish.check_output("ãã então tipo o deploy é sexta né", "O deploy é sexta.") is None
 
 
-def test_guard_aceita_edicao_normal():
-    assert polish.guard_output("ãã então tipo o deploy é sexta né", "O deploy é sexta.") == (
-        "O deploy é sexta."
-    )
-
-
-def test_guard_comando_de_voz_perdido_volta_ao_cru():
+def test_guarda_comando_de_voz_perdido():
     # visto no bench (3.1 Flash-Lite): o LLM executou o "apague isso" dito no fim da fala
-    raw = "Teste 1, 2, 3. Apague isso."
-    assert polish.guard_output(raw, "Teste 1, 2, 3.") == raw
+    assert polish.check_output("Teste 1, 2, 3. Apague isso.", "Teste 1, 2, 3.") == (
+        "comando de voz perdido"
+    )
     raw = "segue o resumo novo parágrafo a reunião é sexta"
-    assert polish.guard_output(raw, "Segue o resumo. A reunião é sexta.") == raw
-    assert polish.guard_output(raw, "Segue o resumo novo parágrafo a reunião é sexta.") == (
-        "Segue o resumo novo parágrafo a reunião é sexta."
+    assert polish.check_output(raw, "Segue o resumo. A reunião é sexta.") == (
+        "comando de voz perdido"
     )
+    assert polish.check_output(raw, "Segue o resumo novo parágrafo a reunião é sexta.") is None
     # converter a frase na quebra tem o mesmo efeito final (apply_inline) — não é perda
-    assert polish.guard_output(raw, "Segue o resumo.\n\nA reunião é sexta.") == (
-        "Segue o resumo.\n\nA reunião é sexta."
-    )
+    assert polish.check_output(raw, "Segue o resumo.\n\nA reunião é sexta.") is None
 
 
-def test_guard_saida_desproporcional_volta_ao_cru():
+def test_guarda_saida_desproporcional():
     # visto no bench: "Novo parágrafo." sozinho virou uma resposta de assistente
     resposta = "(O texto não foi fornecido para edição nesta interação; aguardo a próxima entrada.)"
-    assert polish.guard_output("Ok.", resposta) == "Ok."
-    assert polish.guard_output("Ok.", "Ok, combinado.") == "Ok, combinado."  # folga p/ curtos
+    assert polish.check_output("Ok.", resposta) == "saída desproporcional"
+    assert polish.check_output("Ok.", "Ok, combinado.") is None  # folga p/ curtos
 
 
-def test_guard_saida_vazia_volta_ao_cru():
-    assert polish.guard_output("oi cru", "") == "oi cru"
-
-
-def test_polish_aplica_a_guarda(monkeypatch):
-    monkeypatch.setattr(
-        polish.urllib.request,
-        "urlopen",
-        lambda req, timeout=None: _Resp(_ok("Testando 1, 2, 3.")),
-    )
-    raw = "Testando 1, 2, 3, apague isso."
-    assert polish.polish(raw, api_key="KEY") == raw
-
-
-# --- A4: motivo do fallback e prazo total ---
-
-
-def _falha(exc):
-    def urlopen(req, timeout=None):
-        raise exc
-
-    return urlopen
-
-
-def test_motivos_distinguem_falha_de_texto_inalterado(monkeypatch):
-    import urllib.error
-
-    casos = [
-        (_falha(urllib.error.HTTPError("u", 401, "x", None, None)), "HTTP 401"),
-        (_falha(urllib.error.HTTPError("u", 500, "x", None, None)), "HTTP 500"),
-        (_falha(TimeoutError("timed out")), "tempo esgotado"),
-        (_falha(urllib.error.URLError(TimeoutError("timed out"))), "tempo esgotado"),
-        (_falha(urllib.error.URLError(ConnectionRefusedError("recusada"))), "sem conexão"),
-        (lambda req, timeout=None: _Resp(b"<html>"), "resposta inesperada"),
-        (lambda req, timeout=None: _Resp(_ok("")), "resposta vazia"),
-    ]
-    for urlopen, motivo in casos:
-        monkeypatch.setattr(polish.urllib.request, "urlopen", urlopen)
-        assert polish.polish_with_reason("oi cru", api_key="KEY") == ("oi cru", motivo)
-
-    monkeypatch.setattr(
-        polish.urllib.request, "urlopen", lambda req, timeout=None: _Resp(_ok("oi cru"))
-    )
-    assert polish.polish_with_reason("oi cru", api_key="KEY") == ("oi cru", None)  # inalterado
-    assert polish.polish_with_reason("oi", api_key=None) == ("oi", "sem chave")
-
-
-def test_prazo_total_vale_mesmo_com_o_socket_parado(monkeypatch):
-    import threading
-    import time
-
-    solta = threading.Event()
-
-    def lento(req, timeout=None):  # resolução de nome/servidor travado: o socket não expira
-        solta.wait(5)
-        return _Resp(_ok("Tarde demais."))
-
-    monkeypatch.setattr(polish.urllib.request, "urlopen", lento)
-    t0 = time.monotonic()
-    out = polish.polish_with_reason("oi cru", api_key="KEY", timeout=0.2)
-    assert out == ("oi cru", "prazo total")
-    assert time.monotonic() - t0 < 1.5  # o ditado não esperou a chamada
-    solta.set()  # a thread abandonada termina sozinha
+def test_guarda_saida_vazia():
+    assert polish.check_output("oi cru", "") == "resposta vazia"

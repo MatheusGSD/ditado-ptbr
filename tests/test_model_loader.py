@@ -16,7 +16,7 @@ import huggingface_hub
 import huggingface_hub.constants as hf_constants
 import pytest
 
-from wisprflow import config, model, polish_local
+from wisprflow import config, model, polish, polish_local
 from wisprflow.load_progress import LoadProgress
 
 
@@ -243,7 +243,7 @@ def test_pre_carga_do_embarcado_baixa_na_primeira_tentativa(hub, monkeypatch):
     monkeypatch.setattr(polish_local, "_state", {})
     monkeypatch.setattr(polish_local, "_preloading", set())
     monkeypatch.setattr(polish_local, "_preload_failures", {})
-    assert polish_local.preload("Org/LLM") is True
+    assert polish_local.preload(polish.provider_for("embedded", model="Org/LLM")) is True
     assert _espera(lambda: "Org/LLM" not in polish_local._preloading)
     assert polish_local.is_loaded("Org/LLM")
     assert polish_local._preload_failures == {}

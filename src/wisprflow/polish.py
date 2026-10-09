@@ -1,13 +1,33 @@
-"""Polimento opcional da transcrição por LLM (OpenRouter), via stdlib.
+"""Provedor de polimento: limpa a transcrição crua de um ditado com um LLM.
 
-Insere uma etapa de limpeza entre ``transcribe()`` e a colagem: remove muletas e
-hesitações, corrige pontuação/gramática/caixa, preservando sentido, idioma e
-registro do falante. É **opcional e desligável** (`settings.polish_enabled`,
-default OFF) — sem ela o app continua 100% offline.
+O polimento é **opcional e desligável** (``settings.polish_enabled``, padrão desligado —
+sem ele o app segue 100% offline) e roda entre ``transcribe()`` e a colagem: remove
+muletas e hesitações, corrige pontuação/gramática/caixa e preserva sentido, idioma e
+registro do falante.
 
-Usa só ``urllib`` (sem o SDK ``openai``), então cabe no core e no ``.exe``
-congelado. Qualquer falha (sem chave, timeout, erro HTTP, resposta inesperada)
-devolve o texto **cru**: o polimento NUNCA pode travar nem quebrar o ditado.
+Este é o único módulo que conhece os provedores. Interface:
+
+- :func:`polish_dictation` — a porta de polimento do pipeline de ditado
+  (``pipeline.PolishPort``); lê as Configurações a cada ditado.
+- :func:`polish_with` + :func:`provider_for` — o mesmo polimento com um provedor
+  explícito, SEM ler as Configurações (bench); :func:`prepare` deixa o provedor pronto
+  bloqueando (carrega o modelo embarcado; o bench cronometra).
+- :func:`current` — o provedor das Configurações, resolvido (padrões, chave, dispositivo);
+  :data:`CATALOG` — ids, rótulos PT-BR, padrões e modelos sugeridos de cada provedor.
+- :func:`preferences_loaded` — o app avisa que (re)leu as Configurações; com o
+  embarcado ligado, o modelo sobe em segundo plano.
+
+O contrato vale igual para todo provedor e é garantido AQUI, uma vez (:func:`_polish`):
+a transcrição crua chega sem espaços nas pontas; vazia não chama ninguém; HTTP para fora
+da máquina sem chave nem é tentado ("sem chave"); a resposta passa por
+:func:`clean_output` e :func:`check_output`; qualquer falha devolve a transcrição crua com
+o motivo (:data:`REASONS`) — o polimento nunca levanta nem trava o ditado.
+
+Adaptadores (a costura — :class:`Adapter`, registrados em :data:`ADAPTERS`): HTTP
+(``chat/completions`` OpenAI-compatível via ``urllib``, só stdlib, cabe no ``.exe``) para
+a nuvem (OpenRouter) e para um servidor na própria máquina (Ollama/llama-server); e o
+embarcado (``polish_local``, LLM da Hugging Face no próprio processo). O MECANISMO do
+prazo é de cada adaptador; o motivo registrado é o mesmo ("prazo total").
 """
 
 from __future__ import annotations
@@ -21,9 +41,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple, Protocol
 
-from . import commands, settings
+from . import commands, polish_local, settings
 
 # Provedor em nuvem (OpenRouter) — exige chave de API.
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -118,6 +140,27 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _MAX_GROWTH = 2.0
 _MAX_GROWTH_SLACK = 40  # caracteres: dá margem aos ditados curtos
 
+# Motivos de um polimento que caiu na transcrição crua — vocabulário ÚNICO, para todo
+# provedor (vai para ``model_info["polish"]["reason"]`` e para a telemetria). Além destes:
+# "HTTP <código>" (o servidor recusou) e "erro: <tipo da exceção>" (falha não prevista).
+REASONS = (
+    "sem chave",  # HTTP para fora da máquina sem chave: nem é tentado
+    "carregando modelo",  # embarcado ainda subindo: o ditado não espera
+    "modelo indisponível",  # embarcado falhou ao carregar há pouco
+    "prazo total",  # o provedor passou do prazo da chamada
+    "tempo esgotado",  # HTTP: o socket expirou numa operação
+    "sem conexão",  # HTTP: servidor fora do ar / sem rede
+    "resposta inesperada",  # HTTP: resposta fora do formato OpenAI
+    "resposta vazia",  # guarda: o modelo não devolveu texto
+    "comando de voz perdido",  # guarda: o LLM comeu ou executou um comando de voz
+    "saída desproporcional",  # guarda: resposta de assistente em vez de edição
+)
+
+
+# ---------------------------------------------------------------------------
+# Prompt e guardas da resposta (valem para qualquer provedor)
+# ---------------------------------------------------------------------------
+
 
 def _vocabulary_note(terms: list[str]) -> str:
     """Linha de vocabulário (dicionário do usuário) anexada ao system prompt.
@@ -139,8 +182,8 @@ def build_messages(text: str, terms: list[str] | None = None) -> list[dict]:
     Os exemplos few-shot são o maior ganho para modelos pequenos. O último turno é
     sempre o texto real — útil também para fine-tuning futuro (o LoRA dispensa o few-shot).
     ``terms`` (dicionário do usuário) é anexado ao system prompt como vocabulário; vazio
-    ou ausente, o prompt fica idêntico ao de antes. Compartilhado com o polish embarcado
-    (``polish_local``), então a injeção do dicionário acontece num único ponto.
+    ou ausente, o prompt fica idêntico ao de antes. O contrato monta as mensagens uma
+    vez para qualquer adaptador, então a injeção do dicionário acontece num único ponto.
     """
     system = SYSTEM_PROMPT
     clean_terms = [t.strip() for t in (terms or []) if isinstance(t, str) and t.strip()]
@@ -166,8 +209,8 @@ def clean_output(text: str) -> str:
 def check_output(raw: str, polished: str) -> str | None:
     """Motivo para descartar ``polished`` como edição de ``raw``; ``None`` se é plausível.
 
-    Guardas determinísticas, que valem para qualquer modelo e provedor (o embarcado
-    também passa por aqui): saída vazia; comando de voz perdido (o LLM comeu "novo
+    Guardas determinísticas, que valem para qualquer modelo e provedor (o contrato
+    aplica a toda resposta): saída vazia; comando de voz perdido (o LLM comeu "novo
     parágrafo" sem deixar a quebra, ou executou "apaga isso"); saída desproporcional ao
     ditado (resposta de assistente). Cair no cru é o mesmo que o polimento desligado.
     """
@@ -180,26 +223,9 @@ def check_output(raw: str, polished: str) -> str | None:
     return None
 
 
-def guard_output(raw: str, polished: str) -> str:
-    """``polished`` quando é uma edição plausível de ``raw``; senão, o próprio ``raw``."""
-    reason = check_output(raw, polished)
-    if reason:
-        print(f"[polish] {reason}; usando transcrição crua", flush=True)
-        return raw
-    return polished
-
-
-def failure_reason(exc: BaseException) -> str:
-    """Motivo curto (PT-BR) de uma falha na chamada, para a telemetria do polimento."""
-    if isinstance(exc, urllib.error.HTTPError):
-        return f"HTTP {exc.code}"
-    if isinstance(exc, TimeoutError):  # socket.timeout é TimeoutError desde o 3.10
-        return "tempo esgotado"
-    if isinstance(exc, urllib.error.URLError):
-        return "tempo esgotado" if isinstance(exc.reason, TimeoutError) else "sem conexão"
-    if isinstance(exc, (KeyError, IndexError, TypeError, ValueError)):
-        return "resposta inesperada"  # JSON quebrado ou fora do formato OpenAI
-    return type(exc).__name__
+# ---------------------------------------------------------------------------
+# Chave do OpenRouter
+# ---------------------------------------------------------------------------
 
 
 def _read_env_file_key(name: str) -> str | None:
@@ -252,94 +278,350 @@ def _is_local_endpoint(endpoint: str) -> bool:
     return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 
-def _request(text, *, model, api_key, endpoint, timeout, terms) -> str:
-    """Uma chamada chat/completions; devolve a resposta limpa (levanta em falha)."""
+# ---------------------------------------------------------------------------
+# Catálogo de provedores e provedor resolvido
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProviderInfo:
+    """Um provedor do catálogo: rótulo, padrões e sugestões (o que a janela e a bandeja mostram)."""
+
+    id: str
+    label: str  # PT-BR, como aparece na bandeja e nos avisos
+    default_model: str
+    suggested_models: tuple[str, ...]
+    timeout: float  # prazo total padrão de uma chamada (s)
+    endpoint: str = ""  # HTTP: URL chat/completions padrão; vazio = não é HTTP
+
+
+# Cada adaptador declara os próprios padrões (HTTP aqui; embarcado em ``polish_local``);
+# o catálogo os reúne — é daqui que a janela, a bandeja e o bench leem.
+CATALOG: dict[str, ProviderInfo] = {
+    "embedded": ProviderInfo(
+        "embedded",
+        "modelo embarcado",
+        polish_local.DEFAULT_EMBEDDED_MODEL,
+        tuple(polish_local.SUGGESTED_EMBEDDED_MODELS),
+        polish_local.DEFAULT_EMBEDDED_TIMEOUT_S,
+    ),
+    "local": ProviderInfo(
+        "local",
+        "servidor local",
+        DEFAULT_LOCAL_MODEL,
+        tuple(SUGGESTED_LOCAL_MODELS),
+        DEFAULT_LOCAL_TIMEOUT,
+        DEFAULT_LOCAL_ENDPOINT,
+    ),
+    "openrouter": ProviderInfo(
+        "openrouter",
+        "OpenRouter",
+        DEFAULT_MODEL,
+        tuple(SUGGESTED_MODELS),
+        DEFAULT_TIMEOUT,
+        OPENROUTER_ENDPOINT,
+    ),
+}
+PROVIDERS = tuple(CATALOG)  # ids válidos para ``settings.polish_provider``
+DEFAULT_PROVIDER = "openrouter"  # id ausente, vazio ou desconhecido nas Configurações
+
+
+@dataclass(frozen=True)
+class Provider:
+    """Um provedor resolvido: tudo que o adaptador precisa para polir.
+
+    Monte com :func:`provider_for` (explícito) ou :func:`current` (Configurações).
+    """
+
+    id: str  # chave do CATALOG
+    model: str
+    timeout: float  # prazo total de uma chamada (s)
+    endpoint: str = ""  # HTTP: URL chat/completions
+    api_key: str | None = field(default=None, repr=False)  # HTTP: chave (nunca no log)
+    device: str | None = None  # embarcado: None = automático (config.get_device)
+    max_new_tokens: int = polish_local.DEFAULT_MAX_NEW_TOKENS  # embarcado: teto de tokens
+    extra: dict | None = None  # HTTP: campos extras no payload (roteamento do bench)
+
+    @property
+    def label(self) -> str:
+        """Rótulo PT-BR do catálogo ("OpenRouter", "servidor local", "modelo embarcado")."""
+        info = CATALOG.get(self.id)
+        return info.label if info else self.id
+
+    @property
+    def missing_key(self) -> bool:
+        """HTTP para fora desta máquina sem chave: o polimento nem é tentado ("sem chave").
+
+        A nuvem sempre exige chave; o servidor local, só se o endereço não for desta máquina.
+        """
+        return bool(self.endpoint) and not self.api_key and not _is_local_endpoint(self.endpoint)
+
+
+def provider_for(
+    provider_id: str,
+    *,
+    model: str | None = None,
+    api_key: str | None = None,
+    endpoint: str | None = None,
+    timeout: float | None = None,
+    device: str | None = None,
+    max_new_tokens: int | None = None,
+    extra: dict | None = None,
+) -> Provider:
+    """Provedor explícito, SEM ler as Configurações; o que faltar vem do :data:`CATALOG`.
+
+    A chave também não é procurada: sem ``api_key``, a nuvem cai em "sem chave".
+    ``device`` (embarcado) ``None`` = automático. Levanta ``ValueError`` para um id
+    fora do catálogo.
+    """
+    info = CATALOG.get(provider_id)
+    if info is None:
+        raise ValueError(f"provedor de polimento desconhecido: {provider_id!r}")
+    return Provider(
+        id=info.id,
+        model=model or info.default_model,
+        timeout=info.timeout if timeout is None else timeout,
+        endpoint=(endpoint or info.endpoint) if info.endpoint else "",
+        api_key=api_key or None,
+        device=device,
+        max_new_tokens=max_new_tokens or polish_local.DEFAULT_MAX_NEW_TOKENS,
+        extra=dict(extra) if extra else None,
+    )
+
+
+def _choice(cfg: dict, key: str) -> str | None:
+    """Escolha de texto do usuário nas Configurações; ``None`` se vazia (= padrão)."""
+    value = cfg.get(key)
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def current(cfg: dict | None = None, *, provider_id: str | None = None) -> Provider:
+    """O provedor das Configurações (ligado ou não), resolvido.
+
+    Padrões do catálogo no que estiver vazio, chave do OpenRouter (Configurações →
+    ambiente → ``.env``) e, no embarcado, o dispositivo escolhido para os modelos
+    (``settings.effective_device()``, o mesmo do Whisper; "auto" → ``None``).
+    ``cfg`` = Configurações já lidas (senão lê agora). ``provider_id`` pede outro provedor
+    que não o escolhido (a janela mostra os três). Id ausente/desconhecido →
+    :data:`DEFAULT_PROVIDER`.
+    """
+    cfg = settings.load_settings() if cfg is None else cfg
+    pid = provider_id or cfg.get("polish_provider")
+    if not isinstance(pid, str) or pid not in CATALOG:
+        pid = DEFAULT_PROVIDER
+    if pid == "openrouter":
+        return provider_for(
+            pid, model=_choice(cfg, "openrouter_model"), api_key=resolve_api_key(cfg)
+        )
+    if pid == "local":
+        return provider_for(
+            pid, model=_choice(cfg, "local_model"), endpoint=_choice(cfg, "local_endpoint")
+        )
+    return provider_for(
+        pid, model=_choice(cfg, "embedded_model"), device=settings.effective_device()
+    )
+
+
+# ---------------------------------------------------------------------------
+# Costura: adaptadores
+# ---------------------------------------------------------------------------
+
+
+class DeadlineExceeded(Exception):
+    """O adaptador passou do prazo total da chamada (motivo "prazo total")."""
+
+
+class NotReady(Exception):
+    """O modelo não está pronto e o ditado não espera o carregamento.
+
+    ``loading``: carregando agora ("carregando modelo"); senão falhou há pouco
+    ("modelo indisponível").
+    """
+
+    def __init__(self, loading: bool) -> None:
+        super().__init__("carregando modelo" if loading else "modelo indisponível")
+        self.loading = loading
+
+
+class UnexpectedResponse(Exception):
+    """Resposta fora do formato esperado (JSON quebrado, sem ``choices``...)."""
+
+
+class Adapter(Protocol):
+    """O que um adaptador de provedor faz — e só isso.
+
+    O contrato (texto vazio, chave, limpeza e guardas da resposta, motivos, telemetria,
+    nunca levantar) é do módulo; o adaptador só fala com o modelo.
+    """
+
+    def generate(self, provider: Provider, messages: list[dict], text: str) -> str:
+        """Resposta crua do modelo para ``messages`` dentro de ``provider.timeout``.
+
+        ``text`` é a transcrição crua (já sem espaços nas pontas, também o último turno de
+        ``messages``). Levanta em falha: :class:`DeadlineExceeded` passado o prazo,
+        :class:`NotReady` sem modelo pronto (nunca espera carregar),
+        :class:`UnexpectedResponse` fora do formato; qualquer outra exceção vira
+        "erro: <tipo>" (exceto as de rede do ``urllib``, com motivo próprio).
+        """
+        ...
+
+    def prepare(self, provider: Provider) -> None:
+        """Deixa o provedor pronto, bloqueando (carrega o modelo); levanta em falha."""
+        ...
+
+    def preload(self, provider: Provider) -> bool:
+        """Começa a preparar em segundo plano sem esperar; ``True`` se começou agora."""
+        ...
+
+
+def _request(provider: Provider, messages: list[dict]) -> str:
+    """Uma chamada ``chat/completions``; devolve o texto da resposta (levanta em falha)."""
     payload = json.dumps(
         {
-            "model": model,
-            "messages": build_messages(text, terms),  # system (+vocabulário) + few-shot + cru
+            "model": provider.model,
+            "messages": messages,  # system (+vocabulário) + few-shot + cru
             "temperature": 0.2,
+            **(provider.extra or {}),
         }
     ).encode("utf-8")
     headers = {"Content-Type": "application/json"}
-    if api_key:  # servidor local não usa Authorization
-        headers["Authorization"] = f"Bearer {api_key}"
+    if provider.api_key:  # servidor local não usa Authorization
+        headers["Authorization"] = f"Bearer {provider.api_key}"
         headers["X-Title"] = "Wisprflow"  # identifica o app no dashboard do OpenRouter
-    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return clean_output((data["choices"][0]["message"]["content"] or "").strip())
+    req = urllib.request.Request(provider.endpoint, data=payload, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=provider.timeout) as resp:
+        body = resp.read()
+    try:
+        return json.loads(body.decode("utf-8"))["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError, ValueError) as exc:  # fora do formato OpenAI
+        raise UnexpectedResponse(f"{type(exc).__name__}: {exc}") from exc
 
 
-def polish_with_reason(
-    text: str,
-    *,
-    model: str = DEFAULT_MODEL,
-    api_key: str | None = None,
-    endpoint: str = OPENROUTER_ENDPOINT,
-    timeout: float = DEFAULT_TIMEOUT,
-    terms: list[str] | None = None,
-) -> tuple[str, str | None]:
-    """``(texto, motivo)``: o polido e ``None``, ou o cru e o motivo do fallback.
+class _HttpAdapter:
+    """Adaptador HTTP: ``chat/completions`` OpenAI-compatível (OpenRouter ou servidor local).
 
-    ``timeout`` é um prazo TOTAL. O timeout do socket vale por operação (conexão,
-    cada leitura) e a resolução de nome nem entra nele; por isso a chamada roda numa
-    thread e, passado o prazo, o ditado segue com o cru ("prazo total") enquanto ela
-    termina sozinha. Nunca levanta.
+    O prazo é TOTAL: o timeout do socket vale por operação (conexão, cada leitura) e a
+    resolução de nome nem entra nele; por isso a chamada roda numa thread e, passado o
+    prazo, o ditado segue enquanto ela termina sozinha.
     """
+
+    def generate(self, provider: Provider, messages: list[dict], text: str) -> str:
+        outcome: dict = {}
+
+        def _run() -> None:
+            try:
+                outcome["reply"] = _request(provider, messages)
+            except BaseException as exc:  # sobe no ditado como falha, nunca morre na thread
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=_run, daemon=True, name="PolishRequest")
+        worker.start()
+        worker.join(provider.timeout)
+        if worker.is_alive():
+            raise DeadlineExceeded(f"passou do prazo de {provider.timeout:.1f} s")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["reply"]
+
+    def prepare(self, provider: Provider) -> None:
+        """Nada a carregar: o modelo vive no servidor."""
+
+    def preload(self, provider: Provider) -> bool:
+        return False
+
+
+_HTTP = _HttpAdapter()
+
+# Adaptador de cada provedor do catálogo. Os testes trocam uma entrada por um falso.
+ADAPTERS: dict[str, Adapter] = {
+    "embedded": polish_local,
+    "local": _HTTP,
+    "openrouter": _HTTP,
+}
+
+
+# ---------------------------------------------------------------------------
+# O contrato
+# ---------------------------------------------------------------------------
+
+
+class PolishResult(NamedTuple):
+    """Resultado de um polimento; desempacota como ``(texto, info, latência)``.
+
+    - ``text``: o polido, ou a transcrição crua (polimento desligado, sem provedor
+      utilizável ou em qualquer falha do provedor).
+    - ``info`` (vai para ``model_info["polish"]``): ``{"mode": "rapido"}`` desligado; com
+      polimento, ``mode="polimento"``, ``provider``, ``model`` e o desfecho ``outcome`` —
+      ``changed``/``unchanged`` ou ``fallback`` com ``reason`` (texto inalterado de verdade
+      não se confunde com falha ou prazo estourado).
+    - ``latency``: ``{"polish": segundos, "polish_provider": id}`` SÓ quando o adaptador
+      foi de fato chamado; senão ``{}``.
+    """
+
+    text: str
+    info: dict
+    latency: dict
+
+    @property
+    def reason(self) -> str | None:
+        """Motivo de ter caído na transcrição crua (:data:`REASONS`); ``None`` se não caiu."""
+        return self.info.get("reason")
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """Motivo curto (PT-BR) de uma falha do adaptador — o vocabulário único."""
+    if isinstance(exc, DeadlineExceeded):
+        return "prazo total"
+    if isinstance(exc, NotReady):
+        return "carregando modelo" if exc.loading else "modelo indisponível"
+    if isinstance(exc, UnexpectedResponse):
+        return "resposta inesperada"
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, TimeoutError):  # socket.timeout é TimeoutError desde o 3.10
+        return "tempo esgotado"
+    if isinstance(exc, urllib.error.URLError):
+        return "tempo esgotado" if isinstance(exc.reason, TimeoutError) else "sem conexão"
+    return f"erro: {type(exc).__name__}"
+
+
+def _polish(
+    provider: Provider,
+    text: str,
+    terms: list[str] | None,
+    on_llm_start: Callable[[], None] | None,
+) -> PolishResult:
+    """O contrato do polimento, igual para todo provedor; nunca levanta."""
     text = (text or "").strip()
-    if not text:
-        return text, None
-    # A nuvem exige chave; o servidor local não. Sem nenhum dos dois → texto cru.
-    if not api_key and not _is_local_endpoint(endpoint):
-        return text, "sem chave"
-
-    outcome: dict = {}
-
-    def _run() -> None:
+    info = {"mode": "polimento", "provider": provider.id, "model": provider.model}
+    if not text:  # nada a polir: nenhum modelo chamado
+        return PolishResult(text, {**info, "outcome": "unchanged"}, {})
+    if provider.missing_key:  # nem tenta: não há o que chamar
+        return PolishResult(text, {**info, "outcome": "fallback", "reason": "sem chave"}, {})
+    if on_llm_start is not None:
         try:
-            outcome["text"] = _request(
-                text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
-            )
-        except BaseException as exc:  # rede/timeout/JSON/forma → vira motivo, nunca sobe
-            outcome["error"] = exc
-
-    worker = threading.Thread(target=_run, daemon=True, name="PolishRequest")
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        print(f"[polish] passou do prazo de {timeout:.1f} s; usando transcrição crua", flush=True)
-        return text, "prazo total"
-    if "error" in outcome:
-        exc = outcome["error"]
-        print(f"[polish] falhou ({exc}); usando transcrição crua", flush=True)
-        return text, failure_reason(exc)
-    reason = check_output(text, outcome["text"])
+            on_llm_start()
+        except Exception as exc:  # um aviso com defeito não impede o polimento
+            print(f"[polish] aviso de início falhou ({exc}); polindo mesmo assim", flush=True)
+    t = time.perf_counter()
+    detail = ""
+    try:
+        reply = ADAPTERS[provider.id].generate(provider, build_messages(text, terms), text)
+        out = clean_output(reply or "")
+        reason = check_output(text, out)
+    except Exception as exc:  # rede/prazo/modelo/formato → vira motivo, nunca sobe
+        out, reason, detail = text, _failure_reason(exc), f" ({exc})"
+    latency = {"polish": time.perf_counter() - t, "polish_provider": provider.id}
     if reason:
-        print(f"[polish] {reason}; usando transcrição crua", flush=True)
-        return text, reason
-    return outcome["text"], None
+        print(f"[polish] {provider.label}: {reason}{detail}; usando transcrição crua", flush=True)
+        return PolishResult(text, {**info, "outcome": "fallback", "reason": reason}, latency)
+    outcome = "changed" if out != text else "unchanged"
+    return PolishResult(out, {**info, "outcome": outcome}, latency)
 
 
-def polish(
-    text: str,
-    *,
-    model: str = DEFAULT_MODEL,
-    api_key: str | None = None,
-    endpoint: str = OPENROUTER_ENDPOINT,
-    timeout: float = DEFAULT_TIMEOUT,
-    terms: list[str] | None = None,
-) -> str:
-    """Devolve ``text`` limpo pelo LLM; em qualquer falha, devolve ``text`` cru.
-
-    ``endpoint`` aceita qualquer servidor OpenAI-compatível: a nuvem (OpenRouter,
-    exige ``api_key``) ou um servidor local (Ollama/llama-server, dispensa chave).
-    ``terms`` é o vocabulário do dicionário do usuário, injetado no system prompt.
-    O motivo de um fallback sai em :func:`polish_with_reason`.
-    """
-    return polish_with_reason(
-        text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
-    )[0]
+# ---------------------------------------------------------------------------
+# Interface
+# ---------------------------------------------------------------------------
 
 
 def polish_dictation(
@@ -347,80 +629,48 @@ def polish_dictation(
     terms: list[str] | None = None,
     *,
     on_llm_start: Callable[[], None] | None = None,
-) -> tuple[str, dict, dict]:
-    """Polimento de um ditado com as Configurações do momento: ``(texto, info, latência)``.
+) -> PolishResult:
+    """Polimento de um ditado com as Configurações do momento (porta do pipeline de ditado).
 
-    É a porta de polimento do pipeline de ditado (``pipeline.PolishPort``). Lê o
-    ``settings.json`` a cada chamada → o modo/provedor escolhido na janela ou na bandeja vale
-    no próximo ditado, sem reiniciar o app (uma chamada em andamento segue com o que leu).
-    ``terms`` é o vocabulário do dicionário pessoal (nomes/jargão), repassado ao provedor.
-
-    - ``texto``: o polido, ou a transcrição crua (``text``) quando o polimento está
-      desligado, sem provedor utilizável ou em qualquer falha do provedor.
-    - ``info`` (vai para ``model_info["polish"]``): ``{"mode": "rapido"}`` desligado; com
-      polimento, ``mode="polimento"``, ``provider``, ``model`` e o desfecho ``outcome`` —
-      ``changed``/``unchanged`` ou ``fallback`` com ``reason`` (texto inalterado de verdade
-      não se confunde com falha ou prazo estourado).
-    - ``latência``: ``{"polish": segundos, "polish_provider": provedor}`` SÓ quando um LLM
-      foi de fato chamado; senão ``{}``.
-
-    Provedores: ``embedded`` (modelo HF no próprio processo, sem esperar o carregamento),
-    ``local`` (servidor OpenAI-compatível na máquina, dispensa chave) e ``openrouter``
-    (nuvem; sem chave → não chama o LLM e registra ``reason="sem chave"``).
-    ``on_llm_start`` é chamado logo antes de um LLM ser chamado (o app publica o status
-    "polindo" para a janela).
+    Lê o ``settings.json`` a cada chamada → o modo/provedor escolhido na janela ou na
+    bandeja vale no próximo ditado, sem reiniciar o app (uma chamada em andamento segue
+    com o que leu). Desligado: devolve ``text`` como veio, ``info={"mode": "rapido"}``.
+    ``terms`` é o vocabulário do dicionário pessoal (nomes/jargão), repassado ao modelo.
+    ``on_llm_start`` é chamado logo antes de o adaptador ser chamado (o app publica o
+    status "polindo" para a janela). Nunca levanta.
     """
     cfg = settings.load_settings()
     if not cfg.get("polish_enabled"):
-        return text, {"mode": "rapido"}, {}
-    provider = cfg.get("polish_provider") or "openrouter"
-
-    if provider == "embedded":  # modelo HF in-process (como o Whisper)
-        from . import polish_local  # lazy: polish_local importa deste módulo (ciclo) e o torch
-
-        if on_llm_start is not None:
-            on_llm_start()
-        model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
-        t = time.perf_counter()
-        # Sem esperar o carregamento: enquanto o modelo sobe em segundo plano, o ditado
-        # segue com o cru (motivo "carregando modelo").
-        out, reason = polish_local.polish_with_reason(
-            text, model=model, terms=terms, wait_load=False
-        )
-        return _dictation_outcome(text, out, reason, provider, model, t)
-
-    if provider == "local":  # servidor OpenAI-compat. na máquina (Ollama/llama-server)
-        endpoint = cfg.get("local_endpoint") or DEFAULT_LOCAL_ENDPOINT
-        model = cfg.get("local_model") or DEFAULT_LOCAL_MODEL
-        api_key, timeout = None, DEFAULT_LOCAL_TIMEOUT
-    else:  # openrouter (nuvem)
-        endpoint = OPENROUTER_ENDPOINT
-        model = cfg.get("openrouter_model") or DEFAULT_MODEL
-        api_key = resolve_api_key(cfg)
-        if not api_key:  # nuvem sem chave → não chama o LLM
-            info = {
-                "mode": "polimento",
-                "provider": provider,
-                "model": model,
-                "outcome": "fallback",
-                "reason": "sem chave",
-            }
-            return text, info, {}
-        timeout = DEFAULT_TIMEOUT
-    if on_llm_start is not None:
-        on_llm_start()
-    t = time.perf_counter()
-    out, reason = polish_with_reason(
-        text, model=model, api_key=api_key, endpoint=endpoint, timeout=timeout, terms=terms
-    )
-    return _dictation_outcome(text, out, reason, provider, model, t)
+        return PolishResult(text, {"mode": "rapido"}, {})
+    return _polish(current(cfg), text, terms, on_llm_start)
 
 
-def _dictation_outcome(text, out, reason, provider, model, t) -> tuple[str, dict, dict]:
-    """Fecha a telemetria de uma chamada ao LLM iniciada em ``t``: ``(texto, info, latência)``."""
-    latency = {"polish": time.perf_counter() - t, "polish_provider": provider}
-    outcome = "fallback" if reason else ("changed" if out != text else "unchanged")
-    info = {"mode": "polimento", "provider": provider, "model": model, "outcome": outcome}
-    if reason:
-        info["reason"] = reason
-    return out, info, latency
+def polish_with(provider: Provider, text: str, terms: list[str] | None = None) -> PolishResult:
+    """Polimento com um provedor explícito, SEM ler as Configurações (bench).
+
+    O mesmo contrato da porta do ditado; o embarcado não espera carregar (chame
+    :func:`prepare` antes). Nunca levanta.
+    """
+    return _polish(provider, text, terms, None)
+
+
+def prepare(provider: Provider) -> None:
+    """Deixa ``provider`` pronto, bloqueando: o embarcado baixa (1ª vez) e carrega o
+    modelo; o HTTP não tem o que fazer. Levanta em falha (o bench registra o erro)."""
+    ADAPTERS[provider.id].prepare(provider)
+
+
+def preferences_loaded(cfg: dict | None = None) -> None:
+    """O app (re)leu as Configurações — na partida e a cada mudança do ``settings.json``.
+
+    Com o polimento ligado, o provedor escolhido se prepara em segundo plano: o embarcado
+    carrega o modelo fora do caminho do ditado; o HTTP não tem o que fazer. ``cfg`` =
+    Configurações já lidas (senão lê agora). Nunca levanta nem espera.
+    """
+    try:
+        cfg = settings.load_settings() if cfg is None else cfg
+        if cfg.get("polish_enabled"):
+            provider = current(cfg)
+            ADAPTERS[provider.id].preload(provider)
+    except Exception as exc:  # nunca atrapalha a partida nem o observador
+        print(f"[polish] pré-carga falhou: {exc}", flush=True)

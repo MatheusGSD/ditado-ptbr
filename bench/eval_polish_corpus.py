@@ -170,14 +170,14 @@ def record(res: dict, raw: str) -> dict:
 
     ``output`` é o texto do modelo (o cru, em erro ou resposta vazia) — é o que o juiz vê
     e o que as marcas avaliam. ``guarded`` diz se as guardas da produção
-    (``polish.guard_output``) descartariam a resposta. ``pasted`` é o que o app colaria:
+    (``polish.check_output``) descartariam a resposta. ``pasted`` é o que o app colaria:
     o pipeline de ditado com a resposta que passou pelas guardas (o cru, se não passou ou
     veio vazia/erro) — ver :func:`app_paste`.
     """
     out = "" if res.get("error") else polish.clean_output(res.get("text", ""))
     res["empty"] = not res.get("error") and not out
     res["output"] = out or raw
-    kept = polish.guard_output(raw, out) if out else raw
+    kept = out if out and not polish.check_output(raw, out) else raw
     res["guarded"] = bool(out) and kept != out
     res["pasted"] = app_paste(raw, kept)
     if res.get("error"):

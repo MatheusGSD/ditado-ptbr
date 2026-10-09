@@ -238,7 +238,7 @@ class WisprApp:
         try:
             self._load_model()
             self._mark_interrupted()  # antes do worker: nenhum ditado deste processo em voo
-            self._preload_polish(settings.load_settings())
+            polish.preferences_loaded()  # embarcado ligado: o modelo sobe em segundo plano
             self._start_worker()
             self._register_hotkey()
             self._start_settings_watch()
@@ -608,7 +608,7 @@ class WisprApp:
                 continue
             cfg = settings.load_settings()
             self._mic = cfg.get("microphone")  # vale na próxima gravação
-            self._preload_polish(cfg)  # polimento embarcado ligado agora: modelo sobe já
+            polish.preferences_loaded(cfg)  # embarcado ligado agora: o modelo sobe já
             polish_now = self._polish_menu_state(cfg)
             if polish_now != polish_seen:  # a janela trocou o modo: a marca da bandeja segue
                 polish_seen = polish_now
@@ -619,20 +619,6 @@ class WisprApp:
                     continue  # tenta de novo no próximo tick (não consome o mtime)
                 self._apply_hotkey(hk)
             last = mtime
-
-    @staticmethod
-    def _preload_polish(cfg: dict) -> None:
-        """Com o polimento embarcado ligado, carrega o modelo fora do caminho do ditado."""
-        if not cfg.get("polish_enabled") or cfg.get("polish_provider") != "embedded":
-            return
-        try:
-            from . import polish_local  # lazy: só stdlib até carregar de fato
-
-            model = cfg.get("embedded_model") or polish_local.DEFAULT_EMBEDDED_MODEL
-            if polish_local.preload(model):
-                print(f"[polish-embedded] carregando {model} em segundo plano", flush=True)
-        except Exception as exc:  # nunca atrapalha a partida nem o observador
-            print(f"[polish-embedded] pré-carga falhou: {exc}", flush=True)
 
     @staticmethod
     def _polish_menu_state(cfg: dict) -> tuple:

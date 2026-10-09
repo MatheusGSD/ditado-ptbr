@@ -1,8 +1,8 @@
 """Modo de ditado (A4) no app: o modo vale no próximo item da fila, registro em
 ``model_info`` e a bandeja.
 
-O desfecho do polimento por provedor é testado direto na ``polish.polish_dictation``
-(tests/test_polish_dictation.py). Instância crua de ``WisprApp`` (sem __init__),
+O desfecho do polimento por provedor é testado no próprio provedor de polimento
+(tests/test_polish_provider.py). Instância crua de ``WisprApp`` (sem __init__),
 provedores e colagem substituídos — sem rede, teclado ou modelo. O ``settings.json`` é
 redirecionado para ``tmp_path`` onde a gravação importa.
 """
@@ -16,6 +16,13 @@ pytest.importorskip("pynput.keyboard", exc_type=ImportError)
 
 from wisprflow import polish, settings, snippets  # noqa: E402
 from wisprflow.app import WisprApp  # noqa: E402
+
+
+class _Polidor:
+    """Adaptador de polimento falso: sempre "Polido."."""
+
+    def generate(self, provider, messages, text):
+        return "Polido."
 
 
 def _app():
@@ -46,7 +53,7 @@ def test_troca_de_modo_vale_no_proximo_item_da_fila(monkeypatch, quiet):
     modos = iter([True, False])  # a bandeja desliga o polimento entre os dois ditados
     monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": next(modos, False)})
     monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
-    monkeypatch.setattr(polish, "polish_with_reason", lambda text, **k: ("Polido.", None))
+    monkeypatch.setitem(polish.ADAPTERS, "openrouter", _Polidor())
     monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: "cru")
     monkeypatch.setattr(appmod.dictionary, "load", lambda: [])
     monkeypatch.setattr(snippets, "load", lambda: [])
@@ -103,24 +110,6 @@ def test_rotulo_do_provedor_e_estado_do_menu(data_dir):
     app = _app()
     assert app._polish_label() == "servidor local"
     assert WisprApp._polish_menu_state(settings.load_settings()) == (True, "local")
-
-
-def test_pre_carga_so_com_o_embarcado_ligado(monkeypatch):
-    from wisprflow import polish_local
-
-    pedidos = []
-    monkeypatch.setattr(polish_local, "preload", lambda model: pedidos.append(model) or True)
-    WisprApp._preload_polish({"polish_enabled": False, "polish_provider": "embedded"})
-    WisprApp._preload_polish({"polish_enabled": True, "polish_provider": "openrouter"})
-    assert pedidos == []
-    WisprApp._preload_polish({"polish_enabled": True, "polish_provider": "embedded"})
-    assert pedidos == [polish_local.DEFAULT_EMBEDDED_MODEL]
-
-    def quebra(model):
-        raise RuntimeError("x")
-
-    monkeypatch.setattr(polish_local, "preload", quebra)
-    WisprApp._preload_polish({"polish_enabled": True, "polish_provider": "embedded"})  # não sobe
 
 
 def test_copiar_ultimo_ditado_sem_ditado_avisa(quiet):

@@ -1,6 +1,6 @@
 """Ligação do polimento no worker (app._process_audio): porta, status, latência e falha.
 
-O despacho por provedor é da ``polish.polish_dictation`` (tests/test_polish_dictation.py)
+O despacho por provedor é do provedor de polimento (tests/test_polish_provider.py)
 e a decisão sobre o texto, do pipeline (tests/test_pipeline.py); aqui só o que o app
 liga e registra. Importar ``wisprflow.app`` puxa ``platform`` → ``pynput`` (igual a
 test_hotkey), então pulamos onde não há backend de teclado (CI headless).
@@ -88,11 +88,12 @@ def test_polimento_chamado_entra_na_latencia_e_publica_o_status(monkeypatch, wor
     status = []
     monkeypatch.setattr(settings, "write_status", lambda state, *a, **k: status.append(state))
 
-    def fake(text, **kw):
-        status.append("LLM")  # o "polindo" tem que chegar ANTES da chamada
-        return "Polido.", None
+    class Adapter:
+        def generate(self, provider, messages, text):
+            status.append("LLM")  # o "polindo" tem que chegar ANTES da chamada
+            return "Polido."
 
-    monkeypatch.setattr(polish, "polish_with_reason", fake)
+    monkeypatch.setitem(polish.ADAPTERS, "openrouter", Adapter())
     saved, updated = [], {}
     _app(saved, updated)._process_audio(object(), t_release=0.0)
 
