@@ -11,6 +11,18 @@ ditados corrigidos alimentam o treino que adapta o modelo ao usuário.
 Uma fala do usuário, do fim da gravação (ou de um segmento no mãos-livres) até o texto colado.
 _Avoid_: gravação, transcrição (para o ciclo inteiro)
 
+**Push-to-talk**:
+Gravar um ditado segurando o atalho; soltar a tecla encerra a gravação e manda o áudio para transcrição.
+_Avoid_: modo atalho
+
+**Mãos-livres**:
+Modo em que a bandeja escuta sem parar e cada pausa na fala fecha um ditado; liga e desliga com um clique no orb.
+_Avoid_: hands-free, modo VAD
+
+**Captura**:
+Uma gravação de push-to-talk ou uma sessão de mãos-livres inteira; os ditados de uma mesma captura se emendam na colagem.
+_Avoid_: sessão (sozinho), gravação (para o mãos-livres)
+
 **Transcrição crua**:
 O texto que o modelo de fala devolve para um ditado, antes de qualquer passo do pipeline de ditado.
 _Avoid_: texto bruto, saída do ASR
