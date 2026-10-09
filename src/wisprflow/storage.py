@@ -40,16 +40,12 @@ from pathlib import Path
 import portalocker
 
 from . import config
+from .datadir import DataDir, retry_permission
 
 logger = logging.getLogger(__name__)
 
-METADATA_NAME = "metadata.jsonl"
-LOCK_NAME = "metadata.lock"
-EVAL_DIR_NAME = "eval"  # corpus de avaliação (docs/AVALIACAO.md), fora do treino
 DEFAULT_TIMEOUT_S = 5.0
 _CHECK_INTERVAL_S = 0.01  # o padrão do portalocker (0,25 s) faria quem espera dormir demais
-_REPLACE_ATTEMPTS = 10
-_REPLACE_BACKOFF_S = 0.05
 _BUSY_MSG = "o histórico está ocupado por outro processo; tente de novo em instantes"
 
 # Estados da entrega de um ditado (campo ``delivery.state``). ``sent`` = atalho de colar
@@ -157,19 +153,6 @@ def _newline_of(lines: list[str]) -> str:
     return "\n"
 
 
-def _retry_permission(action, *args) -> None:
-    """Executa ``action`` com novas tentativas: no Windows, quem segura o arquivo aberto
-    (OneDrive, antivírus, indexador) faz ``os.replace``/``unlink`` falhar por instantes."""
-    for attempt in range(_REPLACE_ATTEMPTS):
-        try:
-            action(*args)
-            return
-        except PermissionError:
-            if attempt == _REPLACE_ATTEMPTS - 1:
-                raise
-            time.sleep(_REPLACE_BACKOFF_S)
-
-
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
 
@@ -182,11 +165,11 @@ def _thread_lock(path: Path) -> threading.Lock:
 
 
 def eval_ids(data_dir: str | Path | None = None) -> set[str]:
-    """IDs reservados ao corpus de avaliação (``eval/corpus_v*.jsonl``).
+    """IDs reservados ao corpus de avaliação (``eval/corpus_v*.jsonl``), fora do treino.
 
     Vazio enquanto o corpus não existe. Linha ilegível no corpus é ignorada com aviso.
     """
-    base = (Path(data_dir) if data_dir is not None else config.DATA_DIR) / EVAL_DIR_NAME
+    base = DataDir(data_dir).eval_dir
     ids: set[str] = set()
     if not base.is_dir():
         return ids
@@ -203,10 +186,11 @@ class HistoryStore:
     """Histórico de um dataset (``config.DATA_DIR`` por padrão, lido na construção)."""
 
     def __init__(self, data_dir: str | Path | None = None, *, timeout: float = DEFAULT_TIMEOUT_S):
-        self.data_dir = Path(data_dir) if data_dir is not None else config.DATA_DIR
-        self.metadata_file = self.data_dir / METADATA_NAME
-        self.audio_dir = self.data_dir / "audio"
-        self.lock_file = self.data_dir / LOCK_NAME
+        files = DataDir(data_dir)
+        self.data_dir = files.root
+        self.metadata_file = files.metadata_file
+        self.audio_dir = files.audio_dir
+        self.lock_file = files.metadata_lock
         self.timeout = timeout
 
     # ------------------------------------------------------------------------ lock
@@ -380,7 +364,7 @@ class HistoryStore:
         with self.locked():
             snap = parse(self._read_raw())
             try:
-                _retry_permission(lambda: self.metadata_file.unlink(missing_ok=True))
+                retry_permission(lambda: self.metadata_file.unlink(missing_ok=True))
             except OSError as exc:
                 raise StorageError(f"não foi possível apagar o histórico: {exc}") from exc
             removed_audio = 0
@@ -455,7 +439,7 @@ class HistoryStore:
                 f.write("".join(chunks).encode("utf-8", errors="surrogateescape"))
                 f.flush()
                 os.fsync(f.fileno())
-            _retry_permission(os.replace, tmp, self.metadata_file)
+            retry_permission(os.replace, tmp, self.metadata_file)
         except OSError as exc:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)

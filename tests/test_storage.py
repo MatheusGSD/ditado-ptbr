@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import _storage_workers as workers
-from wisprflow import storage
+from wisprflow import datadir, storage
 
 AUDIO = np.zeros(160, dtype=np.float32)
 CTX = mp.get_context("spawn")
@@ -136,7 +136,7 @@ def test_troca_bloqueada_por_instantes_passa_na_nova_tentativa(tmp_path, monkeyp
         real_replace(src, dst)
 
     monkeypatch.setattr(storage.os, "replace", ocupado)
-    monkeypatch.setattr(storage, "_REPLACE_BACKOFF_S", 0)
+    monkeypatch.setattr(datadir, "_REPLACE_BACKOFF_S", 0)
     store.update(eid, {"ground_truth": "b"})
 
     assert len(calls) == 3
