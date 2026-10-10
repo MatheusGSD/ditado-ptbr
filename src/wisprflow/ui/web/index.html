@@ -1759,7 +1759,7 @@ function applyDevice(caps) {
 // autostart, pasta, versão). No modo mock mantém os valores estáticos do HTML.
 async function loadSettings() {
   if (!(state.live && API)) return;
-  let caps = {}, cfg = {}, mics = [];
+  let caps = {}, cfg = {}, mics = null;
   try {
     caps = await API.capabilities();
     cfg  = await API.get_settings();
@@ -1773,18 +1773,18 @@ async function loadSettings() {
   setText("lora-state", caps.lora ? "Ativo" : "—");
   if (cfg.hotkey) showHotkey(cfg.hotkey);
 
+  // Microfone pelo nome (o índice muda entre execuções): Api.list_microphones já diz
+  // qual nome está escolhido e qual escolha está indisponível — sem fingir "auto".
   const mic = document.getElementById("sel-mic");
-  if (mic && mics.length) {
-    mic.innerHTML = '<option value="">Auto-detectar</option>' +
-      mics.map(m => `<option value="${m.index}">${escapeHTML(m.name)}</option>`).join("");
-    mic.value = (cfg.microphone == null) ? "" : String(cfg.microphone);
-    // Microfone salvo não existe mais (desconectado): não fingir "auto".
-    if (cfg.microphone != null && mic.value !== String(cfg.microphone)) {
-      const opt = document.createElement("option");
-      opt.value = String(cfg.microphone);
-      opt.textContent = `Microfone salvo (#${cfg.microphone}) — indisponível`;
-      mic.appendChild(opt);
-      mic.value = String(cfg.microphone);
+  if (mic && mics && Array.isArray(mics.names)) {
+    const option = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; return o; };
+    mic.replaceChildren(option("", "Auto-detectar"), ...mics.names.map(n => option(n, n)));
+    mic.value = mics.selected || "";
+    if (mics.missing) {
+      const gone = option("", `${mics.missing} — indisponível (usando o padrão do sistema)`);
+      gone.disabled = true;
+      mic.appendChild(gone);
+      gone.selected = true;
     }
   }
   const dev = document.getElementById("sel-device");
@@ -1891,7 +1891,7 @@ async function saveSettings(partial) {
 const selMic = document.getElementById("sel-mic");
 if (selMic) selMic.addEventListener("change", async () => {
   if (!(state.live && API)) return;
-  if (!(await saveSettings({ microphone: selMic.value === "" ? null : Number(selMic.value) }))) {
+  if (!(await saveSettings({ microphone: selMic.value === "" ? null : selMic.value }))) {
     loadSettings();
     return;
   }

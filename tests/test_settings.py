@@ -121,6 +121,13 @@ def test_microfone_e_autostart_round_trip(data_dir):
     assert settings.load_settings()["microphone"] is None
 
 
+def test_microfone_pelo_nome(data_dir):
+    # O índice muda entre execuções; o nome fica como veio (o MME corta com espaço no fim).
+    nome = "Microphone Array (Intel® Smart "
+    assert settings.save_settings({"microphone": nome})["microphone"] == nome
+    assert settings.load_settings()["microphone"] == nome
+
+
 def test_gravar_normaliza(data_dir):
     out = settings.save_settings(
         {
@@ -158,7 +165,8 @@ def test_save_ignora_chaves_desconhecidas(data_dir):
         ("device", "banana"),
         ("hotkey", ""),
         ("hotkey", 5),
-        ("microphone", "2"),
+        ("microphone", "   "),
+        ("microphone", 1.5),
         ("microphone", -1),
         ("microphone", True),
         ("autostart", "sim"),

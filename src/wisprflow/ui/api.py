@@ -449,20 +449,16 @@ class Api:
         return {**result, "entrega": delivery["state"], "item": item}
 
     # ---------------------------------------------------------------- microfones
-    def list_microphones(self) -> list[dict]:
-        """Dispositivos de entrada disponíveis [{index, name}] via sounddevice."""
-        try:
-            import sounddevice as sd
+    def list_microphones(self) -> dict:
+        """O seletor de microfone: ``{"names", "selected", "missing"}`` (``microphones.options``).
 
-            devices = sd.query_devices()
-        except Exception:
-            logger.exception("Falha ao enumerar microfones")
-            return []
-        mics = []
-        for idx, dev in enumerate(devices):
-            if dev.get("max_input_channels", 0) > 0:
-                mics.append({"index": idx, "name": dev.get("name", f"Dispositivo {idx}")})
-        return mics
+        A escolha é gravada pelo nome (``save_settings({"microphone": nome})``); ``missing``
+        é a escolha gravada que não está mais na lista.
+        """
+        from .. import microphones
+
+        choice = settings.load_settings()["microphone"]
+        return microphones.options(choice, microphones.query())
 
     # ---------------------------------------------------------------- pasta dados
     def open_data_dir(self) -> dict:

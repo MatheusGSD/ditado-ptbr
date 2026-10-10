@@ -154,6 +154,20 @@ def _filled(value):
     raise ValueError("não pode ficar vazio")
 
 
+def _microphone(value):
+    """O nome do dispositivo (``microphones``) ou, de versões anteriores, o índice.
+
+    O nome fica como veio, espaços inclusive: o MME corta nomes em 31 caracteres e o corte
+    pode terminar em espaço ("Microphone Array (Intel® Smart ").
+    """
+    if isinstance(value, str):
+        if value.strip():
+            return value
+    elif isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    raise ValueError("precisa ser o nome do microfone")
+
+
 def _polish_provider(value):
     """Id do ``polish.CATALOG``; ``""`` (e o próprio padrão) = ``polish.DEFAULT_PROVIDER``."""
     from . import polish  # adiado: o polish importa este módulo no topo
@@ -216,8 +230,9 @@ _SCHEMA: dict[str, Pref] = {
     # Nome aceito por platform.hotkey (ex.: "right ctrl"). Aqui só o formato; a checagem
     # contra as teclas que o listener monta é do Api.set_hotkey (e do watcher da bandeja).
     "hotkey": Pref(config.HOTKEY, _filled),
-    # None = auto-detectar; senão o índice do sounddevice.
-    "microphone": Pref(None, _optional(_int(0))),
+    # None = auto-detectar; senão o nome do dispositivo (o índice muda entre execuções; um
+    # índice gravado por versões anteriores ainda vale). Quem resolve é o ``microphones``.
+    "microphone": Pref(None, _optional(_microphone)),
     "device": Pref("auto", _one_of(*_DEVICES)),
     "autostart": Pref(None, _optional(_bool)),  # None = ainda não definido pelo usuário
     # Prévia ao vivo no indicador durante a gravação (parciais display-only;

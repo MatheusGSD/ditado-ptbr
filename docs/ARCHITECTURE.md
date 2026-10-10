@@ -25,6 +25,7 @@ usuário mais erra.
 | `wisprflow.polish` / `polish_local` | Provedor de polimento: catálogo, contrato único (prompt, guardas de saída, motivos de fallback) e adaptadores — HTTP (OpenRouter ou servidor local) em `polish`, embarcado (modelo HF no processo) em `polish_local`. |
 | `wisprflow.commands` / `snippets` / `dictionary` | Comandos de voz, gatilhos de texto pronto e dicionário pessoal (lógica pura + arquivos em `DATA_DIR`). |
 | `wisprflow.vad` | Segmentação do mãos-livres (Silero VAD) e espaçamento entre segmentos colados. |
+| `wisprflow.microphones` | Microfone escolhido pelo nome (o índice do PortAudio muda entre execuções): o índice de cada captura, só entre os dispositivos que abrem a 16 kHz, e o seletor da janela. |
 | `wisprflow.telemetry` | Agrega a latência dos ditados (puro): por estágio, por modo e do polimento por provedor · modelo, com os desfechos. Usado pela janela e pelo `bench/latency_report.py`. |
 | `wisprflow.ui` | Janela (pywebview) e a ponte JS↔Python (`ui/api.py`), num processo separado da bandeja. |
 | `wisprflow.autostart` / `launcher` / `icon` / `load_progress` | Autostart, atalho clicável, glifo do microfone e progresso do download/carregamento. |

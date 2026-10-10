@@ -101,6 +101,7 @@ src/wisprflow/
 ├─ dictionary.py    # personal dictionary: pure replace/vocabulary/suggestions + load/save
 ├─ commands.py      # voice commands (fixed set, pure; owns normalize_utterance) · snippets.py
 ├─ vad.py           # mãos-livres VAD: pure Chunker/SegmentAssembler/paste_separator + lazy SileroVad
+├─ microphones.py   # mic chosen by NAME (PortAudio index renumbers): pure resolve/options + query (usable @16 kHz)
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
 ├─ autostart.py     # OS autostart (schtasks / launchd / XDG) · launcher.py: shortcut (.lnk run-as-admin)
 ├─ ui/              # janela process: window.py (pywebview), api.py (JS bridge), web/index.html
