@@ -117,6 +117,16 @@ def test_read_status_traz_rotulo_e_bolinha(data_dir):
     assert ipc.read_status()["kind"] == "idle"
 
 
+def test_repouso_so_diz_offline_se_o_texto_nao_sai_da_maquina(data_dir):
+    ipc.write_app_lock()
+    ipc.write_status(ipc.AGUARDANDO)
+    assert ipc.read_status()["label"] == "offline"
+    s = ipc.read_status(online=True)  # polimento na nuvem
+    assert (s["state"], s["label"], s["kind"]) == ("aguardando", "online", "idle")
+    ipc.write_status(ipc.GRAVANDO)
+    assert ipc.read_status(online=True)["label"] == "gravando"  # só o repouso muda
+
+
 def test_estado_fora_do_vocabulario_aparece_como_aguardando(data_dir):
     ipc.write_app_lock()
     ipc.write_status("estado-de-outra-versao")

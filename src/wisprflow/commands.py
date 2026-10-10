@@ -46,9 +46,10 @@ FULL_TEXT_COMMANDS = {
 }
 
 # Comandos inline → texto de substituição. Variantes sem acento cobrem o caso de
-# o Whisper (ou o polish) soltar "paragrafo".
+# o Whisper (ou o polish) soltar "paragrafo". A vírgula logo antes da frase-comando também
+# cai: é a pausa que o Whisper ouviu antes do comando, não pontuação do texto.
 _INLINE_RE = re.compile(
-    r"\s*(?<!\w)(novo\s+par[áa]grafo|nova\s+linha)(?!\w)[ \t]*[,.;:!?…]*\s*",
+    r"(?:\s*,)*\s*(?<!\w)(novo\s+par[áa]grafo|nova\s+linha)(?!\w)[ \t]*[,.;:!?…]*\s*",
     re.IGNORECASE,
 )
 
@@ -107,7 +108,9 @@ def apply_inline(text: str) -> str:
     Semântica: come o whitespace ANTES da frase-comando, a frase, a pontuação
     IMEDIATAMENTE colada depois dela e o whitespace seguinte — mas NÃO a pontuação
     anterior (pertence à frase precedente): "hoje. Novo parágrafo. Amanhã" →
-    "hoje.\\n\\nAmanhã". Lookarounds impedem falso-positivo em "renova linha" /
+    "hoje.\\n\\nAmanhã". A exceção é a vírgula, que antes da quebra é só a pausa antes do
+    comando: "Primeira linha, nova linha, segunda" → "Primeira linha\\nsegunda". Lookarounds
+    impedem falso-positivo em "renova linha" /
     "nova linhagem". Sem recapitalização pós-quebra no v1 (o Whisper já capitaliza
     após ponto na maioria dos casos). Um ditado que é SÓ "Novo parágrafo." vira
     "\\n\\n" — Enter por voz, comportamento intencional.

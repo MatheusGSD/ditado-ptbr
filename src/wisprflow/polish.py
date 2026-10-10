@@ -14,6 +14,8 @@ Este é o único módulo que conhece os provedores. Interface:
   bloqueando (carrega o modelo embarcado; o bench cronometra).
 - :func:`current` — o provedor das Configurações, resolvido (padrões, chave, dispositivo);
   :data:`CATALOG` — ids, rótulos PT-BR, padrões e modelos sugeridos de cada provedor.
+- :func:`destination` — para onde o texto dos ditados sai da máquina ("" = não sai), para
+  a janela não prometer "offline" com o polimento na nuvem.
 - :func:`preferences_loaded` — o app avisa que (re)leu as Configurações; com o
   embarcado ligado, o modelo sobe em segundo plano.
 
@@ -349,12 +351,17 @@ class Provider:
         return info.label if info else self.id
 
     @property
+    def leaves_machine(self) -> bool:
+        """HTTP para um endereço fora desta máquina: o texto do ditado sai do computador."""
+        return bool(self.endpoint) and not _is_local_endpoint(self.endpoint)
+
+    @property
     def missing_key(self) -> bool:
         """HTTP para fora desta máquina sem chave: o polimento nem é tentado ("sem chave").
 
         A nuvem sempre exige chave; o servidor local, só se o endereço não for desta máquina.
         """
-        return bool(self.endpoint) and not self.api_key and not _is_local_endpoint(self.endpoint)
+        return self.leaves_machine and not self.api_key
 
 
 def provider_for(
@@ -420,6 +427,29 @@ def current(cfg: dict | None = None, *, provider_id: str | None = None) -> Provi
     return provider_for(
         pid, model=_choice(cfg, "embedded_model"), device=settings.effective_device()
     )
+
+
+def destination(cfg: dict | None = None) -> str:
+    """Para onde o texto dos ditados sai desta máquina com as Configurações; "" = não sai.
+
+    Só o polimento ligado num servidor fora daqui manda texto para fora: a nuvem (o rótulo
+    do catálogo, "OpenRouter") ou um servidor noutro endereço (o host dele). A chave não
+    conta: sem ela o polimento nem é tentado, mas mandar para fora já é a escolha feita.
+    ``cfg`` = Configurações já lidas (senão lê agora).
+    """
+    cfg = settings.load_settings() if cfg is None else cfg
+    if not cfg.get("polish_enabled"):
+        return ""
+    provider = current(cfg)
+    if not provider.leaves_machine:
+        return ""
+    if provider.endpoint == CATALOG[provider.id].endpoint:
+        return provider.label
+    try:
+        host = urllib.parse.urlsplit(provider.endpoint).hostname
+    except ValueError:
+        host = None
+    return host or provider.endpoint
 
 
 # ---------------------------------------------------------------------------

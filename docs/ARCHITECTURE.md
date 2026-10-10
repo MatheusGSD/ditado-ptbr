@@ -131,7 +131,9 @@ São processos separados que só conversam por arquivos no `DATA_DIR`, lidos e g
 presença (`app.lock`/`window.lock`, com o PID) e os comandos para a janela. A bandeja está viva
 quando o `app.lock` tem um PID vivo — a mesma regra vale para a instância única e para o estado
 do app: sem bandeja viva, ou com um `status.json` de outro PID, a janela mostra "parado". O
-rótulo e a cor de cada estado vêm prontos do Python (`ipc.DISPLAY`). Quem faz polling compara o
+rótulo e a cor de cada estado vêm prontos do Python (`ipc.DISPLAY`); o repouso só diz "offline"
+enquanto o texto dos ditados não sai da máquina (`polish.destination`; com o polimento na nuvem,
+"online" e o rodapé do Histórico diz para onde vai). Quem faz polling compara o
 carimbo de mudança (`ipc.change_token`) em vez de reler o arquivo.
 
 ## Preferências

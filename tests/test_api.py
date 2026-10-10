@@ -372,6 +372,24 @@ def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
     assert "version" in caps
 
 
+def test_dispositivo_do_rodape_acompanha_o_runtime(api, monkeypatch):
+    # Visto no ensaio: a janela abriu antes de a bandeja carregar o modelo e o rodapé
+    # ficou em "—". O carimbo do runtime.json muda no status e a janela relê.
+    from wisprflow import autostart
+
+    monkeypatch.setattr(autostart, "is_installed", lambda: False)
+    caps = api.capabilities()
+    assert caps["device_label"] == "—"
+    assert api.get_status()["runtime_token"] == caps["runtime_token"]  # nada a reler
+
+    ipc.write_runtime("xpu", "Intel Arc")  # a bandeja terminou de carregar
+    token = api.get_status()["runtime_token"]
+    assert token != caps["runtime_token"]
+    caps = api.capabilities()
+    assert (caps["device_label"], caps["device_name"]) == ("XPU", "Intel Arc")
+    assert caps["runtime_token"] == token
+
+
 # ---------------------------------------------------------------- polimento (LLM)
 
 
@@ -792,6 +810,28 @@ def test_latency_stats_inclui_o_salvamento(api, tmp_path):
 
 
 # --- A4: modo de ditado e desfecho do polimento ---
+
+
+def test_status_nao_promete_offline_com_o_polimento_na_nuvem(api, monkeypatch):
+    # Visto no ensaio: "offline" e "Nada é enviado para a nuvem" com o OpenRouter ligado.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    ipc.write_app_lock()
+    ipc.write_status(ipc.AGUARDANDO)
+    s = api.get_status()
+    assert s["label"] == "offline"
+    assert s["privacy"] == "Armazenado localmente. Nada é enviado para a nuvem."
+
+    settings.save_settings({"polish_enabled": True})  # padrão: OpenRouter
+    s = api.get_status()
+    assert s["label"] == "online"
+    assert "OpenRouter" in s["privacy"] and "Nada é enviado" not in s["privacy"]
+
+    settings.save_settings({"polish_provider": "embedded"})  # offline de novo
+    s = api.get_status()
+    assert (s["label"], s["privacy"]) == (
+        "offline",
+        "Armazenado localmente. Nada é enviado para a nuvem.",
+    )
 
 
 def test_status_traz_carimbo_das_preferencias(api):
