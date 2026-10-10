@@ -7,6 +7,10 @@ a bandeja e a janela daqui são o próprio processo do teste (PID vivo).
 import json
 import os
 import re
+import subprocess
+import sys
+
+import pytest
 
 from wisprflow import ipc
 from wisprflow.ui import window
@@ -168,6 +172,22 @@ def test_pid_alive():
     assert ipc.pid_alive(PID_MORTO) is False
     assert ipc.pid_alive("nan") is False
     assert ipc.pid_alive(None) is False
+    assert ipc.pid_alive(2**40) is False  # lock corrompido: não cabe num PID
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="handle de processo é do Windows")
+def test_processo_morto_nao_vale_vivo_mesmo_com_handle_aberto():
+    # Visto no ensaio: a bandeja morreu, mas o processo seguia "abrível" (alguém segurava
+    # um handle) e a nova instância recusava subir com "já está em execução".
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert ipc.pid_alive(child.pid) is True
+        child.kill()
+        child.wait(timeout=10)  # o Popen ainda segura o handle do processo morto
+        assert ipc.pid_alive(child.pid) is False
+    finally:
+        if child.poll() is None:
+            child.kill()
 
 
 def test_app_lock(data_dir):
