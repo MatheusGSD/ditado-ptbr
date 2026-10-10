@@ -520,6 +520,16 @@ def test_polish_provedores_e_padroes_vem_do_catalogo(data_dir, monkeypatch):
     assert p["local_models"] == list(polish.CATALOG["local"].suggested_models)
 
 
+def test_set_polish_recusa_endereco_que_nao_e_http(data_dir, monkeypatch):
+    _isolate_key(data_dir, monkeypatch)
+    api = Api()
+    api.set_polish({"local_endpoint": "http://127.0.0.1:8080/v1/chat/completions"})
+    r = api.set_polish({"local_endpoint": "isso não é url", "local_model": "m"})
+    assert "http:// ou https://" in r["error"]  # a janela mostra o motivo
+    assert r["local_endpoint"] == "http://127.0.0.1:8080/v1/chat/completions"  # o gravado
+    assert r["local_model"] != "m"  # pedido inteiro recusado
+
+
 # ---------------------------------------------------------------- dicionário
 
 

@@ -4,6 +4,7 @@ Cobrem o launcher (montagem do argv do processo da janela, dev vs. empacotado)
 e a resolução do html. Seguem a convenção do repo: nada de modelo, áudio ou GUI.
 """
 
+import re
 import subprocess
 import sys
 
@@ -77,6 +78,14 @@ def test_html_path_existe():
     p = window._html_path()
     assert p.exists()
     assert p.name == "index.html"
+
+
+def test_texto_que_cita_o_atalho_segue_o_configurado():
+    # Visto no ensaio: "Segure Ctrl direito" fixo no HTML com o atalho em Shift esquerdo.
+    html = window._html_path().read_text(encoding="utf-8")
+    citacoes = re.findall(r"Segure <strong([^>]*)>", html)
+    assert len(citacoes) >= 2  # Configurações e lista vazia
+    assert all('class="hotkey-name"' in attrs for attrs in citacoes)
 
 
 def test_screens_validas():

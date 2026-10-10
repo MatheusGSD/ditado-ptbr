@@ -42,6 +42,7 @@ from . import (
     dictionary,
     history,
     ipc,
+    microphones,
     pipeline,
     polish,
     session,
@@ -181,7 +182,8 @@ class WisprApp:
         # compartilhada com a janela de Configurações.
         self._settings = settings.load_settings()
         self._hotkey_name = self._settings["hotkey"]  # o esquema garante (padrão: config.HOTKEY)
-        self._mic = self._settings.get("microphone")  # índice do sounddevice ou None (auto)
+        self._mic = self._settings.get("microphone")  # nome (ou índice legado); None = auto
+        self._mic_warned = None  # a escolha que sumiu e já foi avisada (avisa uma vez)
         # Indicador flutuante: orb clicável (default) ou o overlay antigo "● ouvindo"
         # (orb_enabled=False). Ambos falam o mesmo duck-type (set_state/set_text/...).
         if self._settings.get("orb_enabled", True):
@@ -203,7 +205,7 @@ class WisprApp:
             transcribe=lambda audio: transcribe(audio, self._processor, self._model, self._device),
             model_lock=self._model_lock,
             model_ready=lambda: self._model is not None,
-            microphone=lambda: self._mic,  # o watcher troca a quente; vale na próxima captura
+            microphone=self._capture_device,  # o watcher troca a quente; vale na próxima captura
             show_tray=self._show_tray,
             notify=self._notify,
         )
@@ -263,6 +265,23 @@ class WisprApp:
             ipc.write_status(ipc.ERRO, detail)  # senão a janela fica no banner "carregando…"
             self._indicator.set_state("error")
             print(f"Erro ao iniciar: {exc}", flush=True)
+
+    def _capture_device(self) -> int | None:
+        """Índice do microfone escolhido para a captura que começa; ``None`` = padrão do SO.
+
+        A escolha é um nome (``microphones``): o índice é procurado agora, porque muda entre
+        execuções. Se ela não está mais na lista, a captura usa o padrão do SO e a bandeja
+        avisa uma vez por escolha.
+        """
+        choice = self._mic
+        if choice is None:
+            return None
+        devices = microphones.query()
+        gone = microphones.missing(choice, devices)
+        if gone and choice != self._mic_warned:
+            self._mic_warned = choice
+            self._notify(f"Microfone “{gone}” indisponível. Usando o padrão do sistema.")
+        return microphones.resolve(choice, devices)
 
     def _notify(self, msg: str) -> None:
         """Balão da bandeja (best-effort; nem todo backend/SO suporta)."""

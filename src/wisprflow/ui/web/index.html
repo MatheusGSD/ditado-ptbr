@@ -854,7 +854,7 @@
             <div class="row" id="row-atalho">
               <div>
                 <div class="label">Atalho de ditado</div>
-                <div class="desc">Segure <strong>Ctrl direito</strong> e fale. Solte para transcrever.</div>
+                <div class="desc">Segure <strong class="hotkey-name">Ctrl direito</strong> e fale. Solte para transcrever.</div>
               </div>
               <div class="control">
                 <!-- Atalho real via Api.get_settings()/set_hotkey() (valida contra hotkey.py) -->
@@ -1499,7 +1499,7 @@ function renderEmpty() {
           </svg>
         </div>
         <h3>Suas transcrições aparecem aqui.</h3>
-        <p>Segure <strong>Ctrl direito</strong>, fale, e o texto é colado onde o cursor estiver. <span class="privacy-note">${escapeHTML(document.getElementById("privacy-note").textContent)}</span></p>
+        <p>Segure <strong class="hotkey-name">${escapeHTML(document.querySelector("#row-atalho .hotkey-name").textContent)}</strong>, fale, e o texto é colado onde o cursor estiver. <span class="privacy-note">${escapeHTML(document.getElementById("privacy-note").textContent)}</span></p>
         ${restore}
       </div>`;
   const b = document.getElementById("btn-restaurar");
@@ -1737,6 +1737,12 @@ searchEl.addEventListener("input", render);
 const btnAlterar = document.getElementById("btn-alterar");
 const rowAtalho  = document.getElementById("row-atalho");
 const hotkeyChip = document.getElementById("hotkey-chip");
+// O atalho configurado no chip e em todo texto que o cita ("Segure <atalho>…").
+function showHotkey(name) {
+  const label = friendlyHotkey(name);
+  hotkeyChip.textContent = label;
+  document.querySelectorAll(".hotkey-name").forEach(el => { el.textContent = label; });
+}
 
 // Dispositivo do rodapé (runtime.json da bandeja). O carimbo lido junto fixa o baseline:
 // applyStatus relê quando a bandeja grava outro (terminou de carregar, trocou de device).
@@ -1753,7 +1759,7 @@ function applyDevice(caps) {
 // autostart, pasta, versão). No modo mock mantém os valores estáticos do HTML.
 async function loadSettings() {
   if (!(state.live && API)) return;
-  let caps = {}, cfg = {}, mics = [];
+  let caps = {}, cfg = {}, mics = null;
   try {
     caps = await API.capabilities();
     cfg  = await API.get_settings();
@@ -1765,20 +1771,20 @@ async function loadSettings() {
   if (caps.version) { setText("stat-version", "v" + caps.version); setText("cfg-version", "Flow PT v" + caps.version); }
   setText("data-dir-path", caps.data_dir);
   setText("lora-state", caps.lora ? "Ativo" : "—");
-  if (cfg.hotkey) hotkeyChip.textContent = friendlyHotkey(cfg.hotkey);
+  if (cfg.hotkey) showHotkey(cfg.hotkey);
 
+  // Microfone pelo nome (o índice muda entre execuções): Api.list_microphones já diz
+  // qual nome está escolhido e qual escolha está indisponível — sem fingir "auto".
   const mic = document.getElementById("sel-mic");
-  if (mic && mics.length) {
-    mic.innerHTML = '<option value="">Auto-detectar</option>' +
-      mics.map(m => `<option value="${m.index}">${escapeHTML(m.name)}</option>`).join("");
-    mic.value = (cfg.microphone == null) ? "" : String(cfg.microphone);
-    // Microfone salvo não existe mais (desconectado): não fingir "auto".
-    if (cfg.microphone != null && mic.value !== String(cfg.microphone)) {
-      const opt = document.createElement("option");
-      opt.value = String(cfg.microphone);
-      opt.textContent = `Microfone salvo (#${cfg.microphone}) — indisponível`;
-      mic.appendChild(opt);
-      mic.value = String(cfg.microphone);
+  if (mic && mics && Array.isArray(mics.names)) {
+    const option = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; return o; };
+    mic.replaceChildren(option("", "Auto-detectar"), ...mics.names.map(n => option(n, n)));
+    mic.value = mics.selected || "";
+    if (mics.missing) {
+      const gone = option("", `${mics.missing} — indisponível (usando o padrão do sistema)`);
+      gone.disabled = true;
+      mic.appendChild(gone);
+      gone.selected = true;
     }
   }
   const dev = document.getElementById("sel-device");
@@ -1885,7 +1891,7 @@ async function saveSettings(partial) {
 const selMic = document.getElementById("sel-mic");
 if (selMic) selMic.addEventListener("change", async () => {
   if (!(state.live && API)) return;
-  if (!(await saveSettings({ microphone: selMic.value === "" ? null : Number(selMic.value) }))) {
+  if (!(await saveSettings({ microphone: selMic.value === "" ? null : selMic.value }))) {
     loadSettings();
     return;
   }
@@ -1993,14 +1999,19 @@ if (swPolish) {
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); togglePolish(); }
   });
 }
+// Resultado de Api.set_polish: reflete o que ficou gravado e, se o pedido foi recusado
+// (error, ex.: endereço que não é http), mostra o motivo em vez do sucesso.
+function polishSaved(r, okMsg) {
+  if (r) applyPolish(r);
+  toast(r && r.error ? r.error : okMsg);
+}
 const inpModel = document.getElementById("inp-or-model");
 if (inpModel) inpModel.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const v = inpModel.value.trim();
   // Campo vazio = voltar ao modelo padrão (o backend normaliza "" → DEFAULT_MODEL).
   const r = await API.set_polish({ openrouter_model: v });
-  if (r) applyPolish(r);  // repreenche o campo com o modelo efetivo (evita ficar vazio)
-  toast(v ? "Modelo salvo" : "Modelo padrão");
+  polishSaved(r, v ? "Modelo salvo" : "Modelo padrão");  // repreenche com o modelo efetivo
 });
 const inpKey = document.getElementById("inp-or-key");
 if (inpKey) inpKey.addEventListener("change", async () => {
@@ -2021,11 +2032,9 @@ function bindProvider(id, provider) {
   if (!btn) return;
   btn.addEventListener("click", async () => {
     setPolishProvider(provider);  // otimista
-    if (state.live && API && API.set_polish) {
-      const r = await API.set_polish({ polish_provider: provider });
-      if (r) applyPolish(r);
-    }
-    toast("Provedor: " + (PROVIDER_LABELS[provider] || provider));
+    let r = null;
+    if (state.live && API && API.set_polish) r = await API.set_polish({ polish_provider: provider });
+    polishSaved(r, "Provedor: " + (PROVIDER_LABELS[provider] || provider));
   });
 }
 bindProvider("prov-embedded", "embedded");
@@ -2037,8 +2046,7 @@ const inpEmbeddedModel = document.getElementById("inp-embedded-model");
 if (inpEmbeddedModel) inpEmbeddedModel.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const r = await API.set_polish({ embedded_model: inpEmbeddedModel.value.trim() });
-  if (r) applyPolish(r);
-  toast("Modelo embarcado salvo");
+  polishSaved(r, "Modelo embarcado salvo");
 });
 
 // Servidor local: endereço + modelo (campo vazio volta ao padrão, normalizado no backend).
@@ -2046,15 +2054,13 @@ const inpLocalEndpoint = document.getElementById("inp-local-endpoint");
 if (inpLocalEndpoint) inpLocalEndpoint.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const r = await API.set_polish({ local_endpoint: inpLocalEndpoint.value.trim() });
-  if (r) applyPolish(r);
-  toast("Endereço salvo");
+  polishSaved(r, "Endereço salvo");  // recusado: o campo volta ao endereço gravado
 });
 const inpLocalModel = document.getElementById("inp-local-model");
 if (inpLocalModel) inpLocalModel.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const r = await API.set_polish({ local_model: inpLocalModel.value.trim() });
-  if (r) applyPolish(r);
-  toast("Modelo local salvo");
+  polishSaved(r, "Modelo local salvo");
 });
 
 // Captura de atalho — uma tecla única OU uma combinação de modificadores (ex.:
@@ -2087,6 +2093,7 @@ function startCapture() {
       if (!r || !r.ok) { stopCapture(captureOriginal); toast((r && r.error) || "Atalho inválido"); return; }
     }
     stopCapture(friendlyHotkey(name));
+    showHotkey(name);
     toast("Atalho atualizado");
   };
   capDown = (e) => {
@@ -2446,7 +2453,8 @@ function toast(msg) {
   // idênticas consecutivas (ex.: "Copiado" duas vezes seguidas).
   toastEl.textContent = "";
   requestAnimationFrame(() => { toastEl.textContent = msg; });
-  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+  // Mensagem longa (ex.: o motivo de uma recusa) fica o tempo de ser lida.
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), Math.max(1800, msg.length * 45));
 }
 
 /* =====================================================================
