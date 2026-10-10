@@ -854,7 +854,7 @@
             <div class="row" id="row-atalho">
               <div>
                 <div class="label">Atalho de ditado</div>
-                <div class="desc">Segure <strong>Ctrl direito</strong> e fale. Solte para transcrever.</div>
+                <div class="desc">Segure <strong class="hotkey-name">Ctrl direito</strong> e fale. Solte para transcrever.</div>
               </div>
               <div class="control">
                 <!-- Atalho real via Api.get_settings()/set_hotkey() (valida contra hotkey.py) -->
@@ -1499,7 +1499,7 @@ function renderEmpty() {
           </svg>
         </div>
         <h3>Suas transcrições aparecem aqui.</h3>
-        <p>Segure <strong>Ctrl direito</strong>, fale, e o texto é colado onde o cursor estiver. <span class="privacy-note">${escapeHTML(document.getElementById("privacy-note").textContent)}</span></p>
+        <p>Segure <strong class="hotkey-name">${escapeHTML(document.querySelector("#row-atalho .hotkey-name").textContent)}</strong>, fale, e o texto é colado onde o cursor estiver. <span class="privacy-note">${escapeHTML(document.getElementById("privacy-note").textContent)}</span></p>
         ${restore}
       </div>`;
   const b = document.getElementById("btn-restaurar");
@@ -1737,6 +1737,12 @@ searchEl.addEventListener("input", render);
 const btnAlterar = document.getElementById("btn-alterar");
 const rowAtalho  = document.getElementById("row-atalho");
 const hotkeyChip = document.getElementById("hotkey-chip");
+// O atalho configurado no chip e em todo texto que o cita ("Segure <atalho>…").
+function showHotkey(name) {
+  const label = friendlyHotkey(name);
+  hotkeyChip.textContent = label;
+  document.querySelectorAll(".hotkey-name").forEach(el => { el.textContent = label; });
+}
 
 // Dispositivo do rodapé (runtime.json da bandeja). O carimbo lido junto fixa o baseline:
 // applyStatus relê quando a bandeja grava outro (terminou de carregar, trocou de device).
@@ -1765,7 +1771,7 @@ async function loadSettings() {
   if (caps.version) { setText("stat-version", "v" + caps.version); setText("cfg-version", "Flow PT v" + caps.version); }
   setText("data-dir-path", caps.data_dir);
   setText("lora-state", caps.lora ? "Ativo" : "—");
-  if (cfg.hotkey) hotkeyChip.textContent = friendlyHotkey(cfg.hotkey);
+  if (cfg.hotkey) showHotkey(cfg.hotkey);
 
   const mic = document.getElementById("sel-mic");
   if (mic && mics.length) {
@@ -2087,6 +2093,7 @@ function startCapture() {
       if (!r || !r.ok) { stopCapture(captureOriginal); toast((r && r.error) || "Atalho inválido"); return; }
     }
     stopCapture(friendlyHotkey(name));
+    showHotkey(name);
     toast("Atalho atualizado");
   };
   capDown = (e) => {
