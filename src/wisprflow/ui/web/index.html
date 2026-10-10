@@ -1737,6 +1737,17 @@ const btnAlterar = document.getElementById("btn-alterar");
 const rowAtalho  = document.getElementById("row-atalho");
 const hotkeyChip = document.getElementById("hotkey-chip");
 
+// Dispositivo do rodapé (runtime.json da bandeja). O carimbo lido junto fixa o baseline:
+// applyStatus relê quando a bandeja grava outro (terminou de carregar, trocou de device).
+let lastRuntimeToken = null;
+function applyDevice(caps) {
+  if (caps.runtime_token != null) lastRuntimeToken = caps.runtime_token;
+  const devEl = document.getElementById("stat-device");
+  if (!devEl) return;
+  if (caps.device_label) devEl.textContent = caps.device_label;
+  devEl.title = caps.device_name || "";
+}
+
 // Popula Configurações com o estado real (device, microfones, LoRA, atalho,
 // autostart, pasta, versão). No modo mock mantém os valores estáticos do HTML.
 async function loadSettings() {
@@ -1749,10 +1760,8 @@ async function loadSettings() {
   } catch (e) { return; }
 
   const setText = (id, txt) => { const el = document.getElementById(id); if (el && txt != null) el.textContent = txt; };
-  if (caps.device_label) setText("stat-device", caps.device_label);
+  applyDevice(caps);
   if (caps.version) { setText("stat-version", "v" + caps.version); setText("cfg-version", "Flow PT v" + caps.version); }
-  const devEl = document.getElementById("stat-device");
-  if (devEl && caps.device_name) devEl.title = caps.device_name;
   setText("data-dir-path", caps.data_dir);
   setText("lora-state", caps.lora ? "Ativo" : "—");
   if (cfg.hotkey) hotkeyChip.textContent = friendlyHotkey(cfg.hotkey);
@@ -2594,6 +2603,13 @@ function applyStatus(s) {
     if (!first && API && API.get_polish) {
       API.get_polish().then(p => { if (p) syncPolishSwitch(p); }).catch(() => {});
     }
+  }
+
+  // A bandeja gravou outro runtime.json (modelo carregado, ou reiniciou noutro device).
+  const rtok = (s && s.runtime_token != null) ? s.runtime_token : null;
+  if (rtok !== null && rtok !== lastRuntimeToken && API && API.capabilities) {
+    lastRuntimeToken = rtok;  // um pedido por mudança; a resposta fixa o carimbo que leu
+    API.capabilities().then(applyDevice).catch(() => {});
   }
 }
 

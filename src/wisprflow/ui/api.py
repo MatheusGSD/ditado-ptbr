@@ -160,8 +160,11 @@ class Api:
 
         Lê o ``runtime.json`` escrito pelo app de ditado no último start (evita
         importar torch aqui). Se o app nunca rodou, cai na escolha salva em
-        settings (ou "auto").
+        settings (ou "auto"). ``runtime_token`` é o carimbo do ``runtime.json`` lido: a
+        janela fixa nele o baseline e, quando o ``get_status`` traz outro (a bandeja
+        terminou de carregar o modelo, ou reiniciou noutro dispositivo), lê de novo.
         """
+        runtime_token = ipc.change_token(DataDir().runtime_file)
         runtime = ipc.read_runtime()
         device = runtime.get("device") or settings.load_settings()["device"]
         device_name = runtime.get("device_name") or ""
@@ -171,6 +174,7 @@ class Api:
             "device": device,  # "xpu" | "cuda" | "mps" | "cpu" | "auto"
             "device_label": device.upper() if device and device != "auto" else "—",
             "device_name": device_name,
+            "runtime_token": runtime_token,
             "model_id": config.MODEL_ID,
             "lora": lora,
             "version": VERSION,
@@ -191,12 +195,15 @@ class Api:
         trabalho e novas transcrições não apareciam ao vivo). Calculado aqui, no
         processo da janela, que enxerga o mesmo arquivo que a bandeja grava (mesmo
         DATA_DIR). ``settings_token`` é o mesmo carimbo do ``settings.json``: a janela
-        reflete o modo de ditado trocado pela bandeja (A4).
+        reflete o modo de ditado trocado pela bandeja (A4). ``runtime_token``, o do
+        ``runtime.json``: o dispositivo do rodapé acompanha a bandeja (``capabilities``).
         """
+        files = DataDir()
         return {
             **ipc.read_status(),
             "hist_token": self.hist_token(),
-            "settings_token": ipc.change_token(DataDir().settings_file),
+            "settings_token": ipc.change_token(files.settings_file),
+            "runtime_token": ipc.change_token(files.runtime_file),
         }
 
     def hist_token(self) -> str:

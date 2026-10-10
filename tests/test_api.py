@@ -372,6 +372,24 @@ def test_capabilities_sem_runtime(api, tmp_path, monkeypatch):
     assert "version" in caps
 
 
+def test_dispositivo_do_rodape_acompanha_o_runtime(api, monkeypatch):
+    # Visto no ensaio: a janela abriu antes de a bandeja carregar o modelo e o rodapé
+    # ficou em "—". O carimbo do runtime.json muda no status e a janela relê.
+    from wisprflow import autostart
+
+    monkeypatch.setattr(autostart, "is_installed", lambda: False)
+    caps = api.capabilities()
+    assert caps["device_label"] == "—"
+    assert api.get_status()["runtime_token"] == caps["runtime_token"]  # nada a reler
+
+    ipc.write_runtime("xpu", "Intel Arc")  # a bandeja terminou de carregar
+    token = api.get_status()["runtime_token"]
+    assert token != caps["runtime_token"]
+    caps = api.capabilities()
+    assert (caps["device_label"], caps["device_name"]) == ("XPU", "Intel Arc")
+    assert caps["runtime_token"] == token
+
+
 # ---------------------------------------------------------------- polimento (LLM)
 
 
