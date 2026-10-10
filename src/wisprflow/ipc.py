@@ -166,16 +166,32 @@ def pid_alive(pid) -> bool:
         return False
     if sys.platform.startswith("win"):
         import ctypes
+        from ctypes import wintypes
 
+        kernel32 = ctypes.WinDLL("kernel32")  # instância própria: restype sem efeito global
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        if pid > 0xFFFFFFFF:  # não cabe num PID do Windows (lock corrompido)
+            return False
         # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000 — só consulta, não mexe.
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        handle = kernel32.OpenProcess(0x1000, False, pid)
         if not handle:
             return False
-        ctypes.windll.kernel32.CloseHandle(handle)
-        return True
+        try:
+            # Abrir não basta: um processo que já terminou continua abrível enquanto
+            # alguém segura um handle dele (quem o lançou, antivírus, driver de GPU) — e
+            # a bandeja nova recusava subir depois de uma queda ("já está em execução").
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True  # não deu para saber: vale o que o OpenProcess disse
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)  # POSIX: sinal 0 só testa existência
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):  # Overflow: não cabe num PID (lock corrompido)
         return False
     except PermissionError:
         return True  # existe, mas de outro usuário
