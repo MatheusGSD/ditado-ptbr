@@ -191,7 +191,7 @@ def pid_alive(pid) -> bool:
             kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)  # POSIX: sinal 0 só testa existência
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):  # Overflow: não cabe num PID (lock corrompido)
         return False
     except PermissionError:
         return True  # existe, mas de outro usuário
