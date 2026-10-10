@@ -97,6 +97,17 @@ def test_inline_pontuacao_apos_o_comando_e_comida_a_anterior_nao():
     assert apply_inline("fim. novo parágrafo, começo") == "fim.\n\ncomeço"
 
 
+def test_inline_virgula_antes_do_comando_cai():
+    # visto no ensaio: a pausa antes de "nova linha" vira vírgula no Whisper
+    assert apply_inline("Primeira linha, nova linha, segunda linha.") == (
+        "Primeira linha\nsegunda linha."
+    )
+    assert apply_inline("resumo , novo parágrafo amanhã") == "resumo\n\namanhã"
+    # o resto da pontuação anterior é da frase precedente e fica
+    assert apply_inline("Lista: nova linha arroz") == "Lista:\narroz"
+    assert apply_inline("1,5 nova linha 2,5") == "1,5\n2,5"  # vírgula decimal não encosta
+
+
 def test_inline_texto_sem_comando_fica_identico():
     text = "um ditado comum, sem comandos."
     assert apply_inline(text) == text
