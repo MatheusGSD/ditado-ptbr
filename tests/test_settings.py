@@ -175,6 +175,10 @@ def test_save_ignora_chaves_desconhecidas(data_dir):
         ("polish_provider", "foo"),
         ("openrouter_model", 3),
         ("local_endpoint", ["http://x"]),
+        ("local_endpoint", "isso não é url"),
+        ("local_endpoint", "localhost:11434"),
+        ("local_endpoint", "ftp://servidor/v1"),
+        ("local_endpoint", "http://"),
         ("openrouter_api_key", 42),
     ],
 )
@@ -198,6 +202,16 @@ def test_mensagem_diz_o_que_vale(data_dir):
     with pytest.raises(settings.InvalidPreference) as exc:
         settings.save_settings({"polish_provider": "foo"})
     assert "use embedded, local ou openrouter" in str(exc.value)
+
+
+def test_endereco_do_servidor_local(data_dir):
+    # Visto no ensaio: "isso não é url" era aceito e o polimento só falhava ao ditar.
+    for url in ("http://192.168.0.5:8080/v1/chat/completions", "https://llm.casa/v1"):
+        assert settings.save_settings({"local_endpoint": url})["local_endpoint"] == url
+    assert settings.save_settings({"local_endpoint": "  "})["local_endpoint"] == ""  # padrão
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"local_endpoint": "isso não é url"})
+    assert "http:// ou https://" in str(exc.value)
 
 
 def test_mensagem_de_segredo_nao_mostra_o_valor(data_dir):

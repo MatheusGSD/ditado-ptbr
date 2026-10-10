@@ -1999,14 +1999,19 @@ if (swPolish) {
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); togglePolish(); }
   });
 }
+// Resultado de Api.set_polish: reflete o que ficou gravado e, se o pedido foi recusado
+// (error, ex.: endereço que não é http), mostra o motivo em vez do sucesso.
+function polishSaved(r, okMsg) {
+  if (r) applyPolish(r);
+  toast(r && r.error ? r.error : okMsg);
+}
 const inpModel = document.getElementById("inp-or-model");
 if (inpModel) inpModel.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const v = inpModel.value.trim();
   // Campo vazio = voltar ao modelo padrão (o backend normaliza "" → DEFAULT_MODEL).
   const r = await API.set_polish({ openrouter_model: v });
-  if (r) applyPolish(r);  // repreenche o campo com o modelo efetivo (evita ficar vazio)
-  toast(v ? "Modelo salvo" : "Modelo padrão");
+  polishSaved(r, v ? "Modelo salvo" : "Modelo padrão");  // repreenche com o modelo efetivo
 });
 const inpKey = document.getElementById("inp-or-key");
 if (inpKey) inpKey.addEventListener("change", async () => {
@@ -2027,11 +2032,9 @@ function bindProvider(id, provider) {
   if (!btn) return;
   btn.addEventListener("click", async () => {
     setPolishProvider(provider);  // otimista
-    if (state.live && API && API.set_polish) {
-      const r = await API.set_polish({ polish_provider: provider });
-      if (r) applyPolish(r);
-    }
-    toast("Provedor: " + (PROVIDER_LABELS[provider] || provider));
+    let r = null;
+    if (state.live && API && API.set_polish) r = await API.set_polish({ polish_provider: provider });
+    polishSaved(r, "Provedor: " + (PROVIDER_LABELS[provider] || provider));
   });
 }
 bindProvider("prov-embedded", "embedded");
@@ -2043,8 +2046,7 @@ const inpEmbeddedModel = document.getElementById("inp-embedded-model");
 if (inpEmbeddedModel) inpEmbeddedModel.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const r = await API.set_polish({ embedded_model: inpEmbeddedModel.value.trim() });
-  if (r) applyPolish(r);
-  toast("Modelo embarcado salvo");
+  polishSaved(r, "Modelo embarcado salvo");
 });
 
 // Servidor local: endereço + modelo (campo vazio volta ao padrão, normalizado no backend).
@@ -2052,15 +2054,13 @@ const inpLocalEndpoint = document.getElementById("inp-local-endpoint");
 if (inpLocalEndpoint) inpLocalEndpoint.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const r = await API.set_polish({ local_endpoint: inpLocalEndpoint.value.trim() });
-  if (r) applyPolish(r);
-  toast("Endereço salvo");
+  polishSaved(r, "Endereço salvo");  // recusado: o campo volta ao endereço gravado
 });
 const inpLocalModel = document.getElementById("inp-local-model");
 if (inpLocalModel) inpLocalModel.addEventListener("change", async () => {
   if (!(state.live && API && API.set_polish)) return;
   const r = await API.set_polish({ local_model: inpLocalModel.value.trim() });
-  if (r) applyPolish(r);
-  toast("Modelo local salvo");
+  polishSaved(r, "Modelo local salvo");
 });
 
 // Captura de atalho — uma tecla única OU uma combinação de modificadores (ex.:
@@ -2453,7 +2453,8 @@ function toast(msg) {
   // idênticas consecutivas (ex.: "Copiado" duas vezes seguidas).
   toastEl.textContent = "";
   requestAnimationFrame(() => { toastEl.textContent = msg; });
-  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+  // Mensagem longa (ex.: o motivo de uma recusa) fica o tempo de ser lida.
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), Math.max(1800, msg.length * 45));
 }
 
 /* =====================================================================

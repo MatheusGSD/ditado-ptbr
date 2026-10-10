@@ -41,6 +41,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -182,6 +183,27 @@ def _provider_text(provider_id: str, field: str) -> Callable:
     return check
 
 
+def _http_url(check: Callable) -> Callable:
+    """O que ``check`` aceita, desde que vazio (= o padrão) ou um endereço http(s) com host."""
+
+    def wrapped(value):
+        value = check(value)
+        if value:
+            try:
+                parts = urllib.parse.urlsplit(value)
+                ok = parts.scheme in ("http", "https") and bool(parts.hostname)
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(
+                    "precisa ser um endereço http:// ou https://, como "
+                    "http://localhost:11434/v1/chat/completions"
+                )
+        return value
+
+    return wrapped
+
+
 # ---------------------------------------------------------------------------
 # O esquema: cada preferência declarada uma vez
 # ---------------------------------------------------------------------------
@@ -218,7 +240,7 @@ _SCHEMA: dict[str, Pref] = {
     "openrouter_model": Pref("", _provider_text("openrouter", "default_model")),
     # Definida pela janela (Api.set_polish); fallback a env/.env via polish.resolve_api_key.
     "openrouter_api_key": Pref("", _text, secret=True),
-    "local_endpoint": Pref("", _provider_text("local", "endpoint")),
+    "local_endpoint": Pref("", _http_url(_provider_text("local", "endpoint"))),
     "local_model": Pref("", _provider_text("local", "default_model")),
     "embedded_model": Pref("", _provider_text("embedded", "default_model")),
 }
