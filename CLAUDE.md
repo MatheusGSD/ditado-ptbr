@@ -190,7 +190,9 @@ Separate processes that talk only through files in DATA_DIR, whose meaning only 
 (`status.json` estado do app, `runtime.json`, `app.lock`/`window.lock` presence by PID,
 `window_cmd.json`). Liveness is one rule: the bandeja is alive when `app.lock` holds a live
 PID; otherwise — or while `status.json` comes from another PID — the window shows "parado"
-(never published). `ipc.DISPLAY` labels each state; the JS only paints. Pollers compare
+(never published). `ipc.DISPLAY` labels each state; the JS only paints. Idle reads "offline"
+only while no dictation text leaves the machine (`polish.destination`; cloud polish → "online"
+and the Histórico footer names where the text goes). Pollers compare
 `ipc.change_token(path)` instead of re-reading.
 
 ### Settings (`settings.json`)

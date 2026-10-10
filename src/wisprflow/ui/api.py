@@ -112,6 +112,19 @@ def _save_preferences(partial: dict) -> dict | str:
         return "Não foi possível gravar as preferências; tente de novo."
 
 
+def _privacy_note(destination: str) -> str:
+    """O rodapé do Histórico sobre privacidade, conforme o texto dos ditados sai ou não daqui.
+
+    ``destination`` é o de ``polish.destination`` ("" = nada sai da máquina).
+    """
+    if not destination:
+        return "Armazenado localmente. Nada é enviado para a nuvem."
+    return (
+        "Armazenado localmente. Com o polimento ligado, o texto de cada ditado é enviado "
+        f"para {destination}."
+    )
+
+
 def _human_size(n: int) -> str:
     """Formata bytes de forma legível (B/KB/MB/GB)."""
     size = float(n)
@@ -130,6 +143,9 @@ class Api:
         # Ignora um comando de troca de tela pré-existente: a janela já abriu na
         # tela certa (via --tela). Só reage a comandos posteriores ao início.
         self._last_cmd_ts = ipc.read_window_command().get("ts", 0)
+        # Para onde o texto dos ditados sai (polish.destination), pelo carimbo do
+        # settings.json de que foi lido: o poll de status não relê as preferências à toa.
+        self._destination: tuple[str, str] | None = None
 
     def set_window(self, window) -> None:
         """Guarda a janela criada (usada por ``reuse`` para minimizar e colar)."""
@@ -197,14 +213,28 @@ class Api:
         DATA_DIR). ``settings_token`` é o mesmo carimbo do ``settings.json``: a janela
         reflete o modo de ditado trocado pela bandeja (A4). ``runtime_token``, o do
         ``runtime.json``: o dispositivo do rodapé acompanha a bandeja (``capabilities``).
+
+        Com o polimento mandando o texto para fora da máquina, o repouso diz "online" em
+        vez de "offline" e ``privacy`` (o rodapé do Histórico) diz para onde vai.
         """
         files = DataDir()
+        settings_token = ipc.change_token(files.settings_file)
+        destination = self._text_destination(settings_token)
         return {
-            **ipc.read_status(),
+            **ipc.read_status(online=bool(destination)),
+            "privacy": _privacy_note(destination),
             "hist_token": self.hist_token(),
-            "settings_token": ipc.change_token(files.settings_file),
+            "settings_token": settings_token,
             "runtime_token": ipc.change_token(files.runtime_file),
         }
+
+    def _text_destination(self, settings_token: str) -> str:
+        """``polish.destination`` das preferências, relido só quando o settings.json muda."""
+        if self._destination is None or self._destination[0] != settings_token:
+            from .. import polish
+
+            self._destination = (settings_token, polish.destination())
+        return self._destination[1]
 
     def hist_token(self) -> str:
         """Carimbo de mudança do histórico (``ipc.change_token``), exposto ao JS.

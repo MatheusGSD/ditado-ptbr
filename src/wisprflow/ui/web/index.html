@@ -786,8 +786,8 @@
     </nav>
 
     <div class="sidebar-foot">
-      <!-- Device/versão reais vêm de Api.capabilities() (runtime.json). "offline"
-           é fixo: é a proposta do produto. -->
+      <!-- Device/versão reais vêm de Api.capabilities() (runtime.json); o rótulo, do
+           estado do app ("offline" em repouso, "online" com o polimento na nuvem). -->
       <div class="status"><span class="dot" aria-hidden="true"></span> <span id="stat-word">offline</span> · <span id="stat-device">XPU</span></div>
       <div class="status"><span class="ver" id="stat-version">v0.2.0</span></div>
     </div>
@@ -830,7 +830,8 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
-          Armazenado localmente. Nada é enviado para a nuvem.
+          <!-- Real via Api.get_status().privacy: diz para onde vai o texto com o polimento na nuvem. -->
+          <span id="privacy-note" class="privacy-note">Armazenado localmente. Nada é enviado para a nuvem.</span>
           <!-- Telemetria de latência (F0) — populado por Api.latency_stats(). -->
           <span id="lat-stats" hidden></span>
         </div>
@@ -1498,7 +1499,7 @@ function renderEmpty() {
           </svg>
         </div>
         <h3>Suas transcrições aparecem aqui.</h3>
-        <p>Segure <strong>Ctrl direito</strong>, fale, e o texto é colado onde o cursor estiver. Tudo fica no seu PC.</p>
+        <p>Segure <strong>Ctrl direito</strong>, fale, e o texto é colado onde o cursor estiver. <span class="privacy-note">${escapeHTML(document.getElementById("privacy-note").textContent)}</span></p>
         ${restore}
       </div>`;
   const b = document.getElementById("btn-restaurar");
@@ -2570,6 +2571,8 @@ function applyStatus(s) {
   dot.classList.remove(...Object.values(DOT_CLASSES));
   const dotClass = DOT_CLASSES[(s && s.kind) || "off"];
   if (dotClass) dot.classList.add(dotClass);
+  // A promessa de privacidade (rodapé e lista vazia) segue para onde o texto vai de fato.
+  if (s && s.privacy) document.querySelectorAll(".privacy-note").forEach(el => { el.textContent = s.privacy; });
 
   // Banner de onboarding guiado pelo estado real do app de ditado.
   if (st === "carregando") {

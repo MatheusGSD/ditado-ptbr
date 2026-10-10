@@ -52,7 +52,9 @@ STATES = (*PUBLISHED_STATES, PARADO)
 
 # Como cada estado aparece na janela — o Python decide, o JS só pinta: o rótulo PT-BR e o
 # tipo da bolinha (``KINDS``: "rec" vermelha pulsando, "busy" âmbar, "off" cinza, "idle"
-# verde). O "offline" do AGUARDANDO é de propósito: tudo roda na máquina (privacidade).
+# verde). O "offline" do AGUARDANDO é uma promessa de privacidade: tudo roda na máquina. Ela
+# só vale enquanto o texto dos ditados não sai daqui; com o polimento num servidor de fora,
+# o repouso aparece como IDLE_ONLINE (``read_status(online=True)``).
 KINDS = ("rec", "busy", "off", "idle")
 DISPLAY: dict[str, tuple[str, str]] = {
     AGUARDANDO: ("offline", "idle"),
@@ -64,6 +66,7 @@ DISPLAY: dict[str, tuple[str, str]] = {
     ERRO: ("erro", "rec"),
     PARADO: ("parado", "off"),
 }
+IDLE_ONLINE = ("online", "idle")
 
 
 def write_status(state: str, detail: str = "", progress: dict | None = None) -> None:
@@ -82,13 +85,14 @@ def write_status(state: str, detail: str = "", progress: dict | None = None) -> 
         pass
 
 
-def read_status() -> dict:
+def read_status(*, online: bool = False) -> dict:
     """O estado do app como a janela mostra.
 
     ``{"state", "detail", "label", "kind"}`` — o estado, o detalhe do ``ERRO``, o rótulo e
     o tipo da bolinha (``DISPLAY``) — mais, em ``CARREGANDO``, o progresso do preparo
     (``PROGRESS_KEYS``). Um estado fora do vocabulário (bandeja de outra versão) aparece
-    como o ``AGUARDANDO``.
+    como o ``AGUARDANDO``. ``online``: o texto dos ditados sai da máquina (quem lê sabe
+    das Configurações), e o repouso deixa de dizer "offline" (``IDLE_ONLINE``).
 
     Uma regra só para "a bandeja está viva": ``app.lock`` com PID vivo — a mesma da
     instância única (``app_is_running``). Sem bandeja viva o estado é ``PARADO``, diga o
@@ -105,6 +109,8 @@ def read_status() -> dict:
         detail = str(published.get("detail") or "")
         progress = {k: published[k] for k in PROGRESS_KEYS if k in published}
     label, kind = DISPLAY.get(state, DISPLAY[AGUARDANDO])
+    if online and (label, kind) == DISPLAY[AGUARDANDO]:
+        label, kind = IDLE_ONLINE
     return {"state": state, "detail": detail, "label": label, "kind": kind, **progress}
 
 

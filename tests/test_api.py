@@ -812,6 +812,28 @@ def test_latency_stats_inclui_o_salvamento(api, tmp_path):
 # --- A4: modo de ditado e desfecho do polimento ---
 
 
+def test_status_nao_promete_offline_com_o_polimento_na_nuvem(api, monkeypatch):
+    # Visto no ensaio: "offline" e "Nada é enviado para a nuvem" com o OpenRouter ligado.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    ipc.write_app_lock()
+    ipc.write_status(ipc.AGUARDANDO)
+    s = api.get_status()
+    assert s["label"] == "offline"
+    assert s["privacy"] == "Armazenado localmente. Nada é enviado para a nuvem."
+
+    settings.save_settings({"polish_enabled": True})  # padrão: OpenRouter
+    s = api.get_status()
+    assert s["label"] == "online"
+    assert "OpenRouter" in s["privacy"] and "Nada é enviado" not in s["privacy"]
+
+    settings.save_settings({"polish_provider": "embedded"})  # offline de novo
+    s = api.get_status()
+    assert (s["label"], s["privacy"]) == (
+        "offline",
+        "Armazenado localmente. Nada é enviado para a nuvem.",
+    )
+
+
 def test_status_traz_carimbo_das_preferencias(api):
     antes = api.get_status()["settings_token"]
     settings.save_settings({"polish_enabled": True})  # ex.: a bandeja trocou o modo

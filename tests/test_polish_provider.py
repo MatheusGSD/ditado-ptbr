@@ -321,6 +321,38 @@ def test_provedor_desconhecido_vira_o_padrao(valor):
     assert polish.current({"polish_provider": valor}).id == polish.DEFAULT_PROVIDER
 
 
+# --- para onde o texto sai (privacidade na janela) ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("escolhas", "destino"),
+    [
+        ({"polish_enabled": False}, ""),  # desligado: nada sai, nem com a nuvem escolhida
+        ({"polish_enabled": True}, "OpenRouter"),  # o padrão é a nuvem, mesmo sem chave
+        ({"polish_enabled": True, "polish_provider": "embedded"}, ""),
+        ({"polish_enabled": True, "polish_provider": "local"}, ""),  # localhost
+        (
+            {
+                "polish_enabled": True,
+                "polish_provider": "local",
+                "local_endpoint": "http://192.168.0.5:11434/v1/chat/completions",
+            },
+            "192.168.0.5",
+        ),
+    ],
+)
+def test_destino_do_texto_dos_ditados(prefs, escolhas, destino):
+    prefs(escolhas)
+    assert polish.destination() == destino
+
+
+def test_sai_da_maquina_so_http_para_fora():
+    assert polish.provider_for("openrouter").leaves_machine
+    assert not polish.provider_for("local").leaves_machine
+    assert polish.provider_for("local", endpoint="http://10.0.0.2:8080/v1").leaves_machine
+    assert not polish.provider_for("embedded").leaves_machine
+
+
 # --- catálogo ---------------------------------------------------------------------------------
 
 
