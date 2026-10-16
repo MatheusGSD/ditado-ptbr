@@ -874,17 +874,39 @@ o resultado “manter o padrão atual”.
 
 ## 7. R1 — Validação, entrega e retomada
 
-- [ ] Rodar testes focados após cada mudança e suíte completa/lint/formatação ao
+- [x] Rodar testes focados após cada mudança e suíte completa/lint/formatação ao
   integrar o conjunto; não executar downloads de modelo no CI de lógica pura.
-- [ ] Rodar `python bench/check_models.py --strict` e, havendo versão nova de um modelo
+  *Evidência (`d9fb0ff`):* suíte inteira com 670 testes passando, `ruff check` e
+  `ruff format --check` limpos no topo da entrega 0.3.0; os testes cobrem só lógica pura,
+  e o CI não baixa modelo.
+- [x] Rodar `python bench/check_models.py --strict` e, havendo versão nova de um modelo
   padrão, o bench correspondente antes de fechar a entrega (M4).
+  *Evidência (`2d0e67f`):* rodado em 16/10/2026 num checkout limpo, só com as dependências
+  do workflow. O `modelos.yml` semanal estava quebrado desde 12/10 (`platformdirs` e
+  `numpy` faltando), consertado nesse commit. Catálogo com 466 modelos; os dois padrões
+  existem (polimento `gemini-3.1-flash-lite`, gerador `gemini-3.5-flash-lite`). A versão
+  mais nova do padrão do polimento é o `gemini-3.5-flash-lite`, já avaliado na M2 rodada 1
+  (fica o 3.1). **Ausente:** `qwen/qwen3-8b`, só sugestão da UI (`polish.py`), não
+  padrão; o `--strict` sai com 1 por ele até alguém decidir a troca.
 - [ ] Fazer ensaio manual: push-to-talk, mãos-livres, editar enquanto dita, falha de
   colagem, recuperação, snippets, parágrafos, alternância de polimento e reinício.
+  *Parcial (ensaios de ponta a ponta de 10/10, voz TTS; achados nos PRs #12–#14):*
+  cobertos push-to-talk, mãos-livres (pausas, parar no meio, religar rápido), falha de
+  colagem e "Tentar colar novamente", recuperação após reinício no meio da colagem
+  (`pending` → `unknown` → recolar → `sent`), snippets, "nova linha"/"novo parágrafo",
+  polimento ligado/desligado/fallback e o menu da bandeja. **Falta:** editar no
+  Histórico enquanto dita (concorrência da A1, coberta só por teste automático),
+  polimento embarcado e desconectar o microfone fisicamente.
 - [ ] Testar funcionamento offline com pesos em cache e fallback dos provedores.
 - [ ] Repetir telemetria em corpus controlado, registrando overhead de persistência;
   evitar comparar apenas médias de históricos com usos diferentes.
-- [ ] Atualizar versão/changelog na entrega e registrar quais candidatos foram
+- [x] Atualizar versão/changelog na entrega e registrar quais candidatos foram
   aprovados, recusados ou ficaram sem dados suficientes.
+  *Evidência (`d9fb0ff`):* 0.2.0 → 0.3.0 (`pyproject.toml`, `__init__.py`, texto estático
+  da janela); [CHANGELOG.md](../CHANGELOG.md) novo. A seção "Avaliação de modelos" registra
+  o aprovado (gerador 3.5 Flash-Lite), os mantidos (polimento 3.1 Flash-Lite, Whisper),
+  os recusados ou parados (3.5 e 3.8 no polimento, Cerebras/Groq, Nemotron, Parakeet,
+  F2) e os sem dados (locais da M2, M3).
 - [ ] Confirmar leitura pelo app novo de registros antigos e preservação de
   `transcription`, `ground_truth`, áudio e adapter no retorno à versão anterior.
 - [ ] Atualizar os checkboxes deste documento com evidência e commit de cada entrega.
