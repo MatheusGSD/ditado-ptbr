@@ -5,6 +5,24 @@ Mudanças relevantes para quem usa o app. Formato
 [SemVer](https://semver.org/lang/pt-BR/) (antes da 1.0, uma versão menor pode mudar
 comportamento). Termos como definidos em [GLOSSARY.md](GLOSSARY.md).
 
+## [Não lançado]
+
+### Novidades
+
+- **Indicador de partículas** (issue #16): ao segurar o atalho ou ligar o mãos-livres,
+  dezenas de pontos surgem perto do indicador e se juntam nele; a voz os espalha, presos a um
+  ponto gravitacional; no processamento giram e mudam de cor por etapa (transcrevendo →
+  polindo → colado) e depois se dispersam. Em repouso sobra uma semente de 5 pontos, que
+  continua arrastável e clicável.
+- **Configurações → Indicador**: estilo (Gravidade, Órbitas, Membrana ou Orb clássico), cor
+  (Neutra, Discreta, Viva), tamanho e quantidade de pontos, reação à voz e gravidade. Vale na
+  hora, sem reiniciar.
+
+### Mudanças
+
+- No Windows o indicador ganhou borda suave e fica nítido em telas com escala de 125–200 %. O
+  orb clássico continua disponível, e é o único estilo no macOS e no Linux por enquanto.
+
 ## [0.3.0] - 2026-10-16
 
 Primeira versão numerada desde a reorganização em pacote (0.2.0, junho/2026). Reúne os
