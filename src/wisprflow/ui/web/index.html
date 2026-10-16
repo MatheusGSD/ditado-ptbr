@@ -609,6 +609,22 @@
   .sub-row[hidden] { display: none; }
   .sub-row .label { font-size: 13px; font-weight: 550; color: var(--ink); }
 
+  /* Indicador: deslizantes com o valor ao lado; o que não se aplica fica esmaecido
+     e desabilitado (orb clássico sem ajustes; widget desligado sem nada) */
+  .range { display: inline-flex; align-items: center; gap: 10px; }
+  .range input[type="range"] { width: 200px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .range input[type="range"]:disabled { cursor: default; }
+  .range output {
+    min-width: 3.2em; text-align: right;
+    font-size: 12.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .sub-row.is-off, .sub.is-off .sub-row { opacity: .5; }
+  .seg button:disabled { cursor: default; }
+  .seg button:disabled:hover:not([aria-pressed="true"]) { color: var(--muted); }
+  .btn.ind-reset:disabled { opacity: .5; cursor: default; background: var(--card); border-color: var(--border-strong); }
+  .ind-note { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+
   .pill-soon {
     font-size: 10px; font-weight: 600; letter-spacing: .02em;
     color: #0B6B58;  /* teal escurecido — passa AA sobre accent-soft */
@@ -963,7 +979,7 @@
             <div class="row">
               <div>
                 <div class="label">Widget flutuante</div>
-                <div class="desc">Bolinha sempre visível: mostra o estado pela cor e um clique liga o modo mãos-livres (fale e pause — o texto cola sozinho). Desligado, volta o aviso simples "● ouvindo". Vale ao reiniciar o app.</div>
+                <div class="desc">Indicador sempre visível na tela: mostra o estado do ditado e um clique liga o modo mãos-livres (fale e pause — o texto cola sozinho). Desligado, volta o aviso simples "● ouvindo". Vale ao reiniciar o app.</div>
               </div>
               <div class="control">
                 <!-- settings.orb_enabled via get_settings()/save_settings(). -->
@@ -971,6 +987,57 @@
                   <span class="knob"></span>
                 </button>
               </div>
+            </div>
+
+            <!-- 6d. Indicador: estilo e ajustes (settings.indicator_*; a bandeja aplica na hora).
+                 Opções, limites e padrões (data-default / value) espelham o particles.*:
+                 tests/test_ui.py confere. "Restaurar padrão" lê os padrões daqui. -->
+            <div class="row">
+              <div>
+                <div class="label">Indicador</div>
+                <div class="desc">Como o widget aparece na tela: pontos que se juntam e reagem à sua voz, ou o orb clássico. Vale na hora, sem reiniciar.</div>
+              </div>
+              <div class="control">
+                <button class="btn ind-reset" id="btn-ind-reset" type="button">Restaurar padrão</button>
+              </div>
+            </div>
+            <div class="sub" id="indicator-sub">
+              <p class="ind-note" id="ind-off-note" hidden>Ligue o widget flutuante para escolher o indicador.</p>
+              <p class="ind-note" id="ind-os-note" hidden>No macOS e no Linux, por enquanto só o Orb clássico.</p>
+              <div class="sub-row">
+                <span class="label" id="ind-style-label">Estilo</span>
+                <div class="seg" role="group" aria-labelledby="ind-style-label" id="ind-style">
+                  <button type="button" data-value="gravidade" data-default aria-pressed="true">Gravidade</button>
+                  <button type="button" data-value="orbitas" aria-pressed="false">Órbitas</button>
+                  <button type="button" data-value="membrana" aria-pressed="false">Membrana</button>
+                  <button type="button" data-value="orb" aria-pressed="false">Orb clássico</button>
+                </div>
+              </div>
+              <div class="sub-row">
+                <span class="label" id="ind-tone-label">Cor</span>
+                <div class="seg" role="group" aria-labelledby="ind-tone-label" id="ind-tone">
+                  <button type="button" data-value="neutra" data-default aria-pressed="true">Neutra</button>
+                  <button type="button" data-value="discreta" aria-pressed="false">Discreta</button>
+                  <button type="button" data-value="viva" aria-pressed="false">Viva</button>
+                </div>
+              </div>
+              <div class="sub-row">
+                <label class="label" for="ind-size">Tamanho dos pontos</label>
+                <div class="range"><input type="range" id="ind-size" data-key="indicator_dot_size" data-unit="×" min="0.4" max="1.5" step="0.1" value="0.6"><output for="ind-size">0,6×</output></div>
+              </div>
+              <div class="sub-row">
+                <label class="label" for="ind-count">Quantidade de pontos</label>
+                <div class="range"><input type="range" id="ind-count" data-key="indicator_dot_count" min="24" max="200" step="1" value="120"><output for="ind-count">120</output></div>
+              </div>
+              <div class="sub-row">
+                <label class="label" for="ind-voice">Reação à voz</label>
+                <div class="range"><input type="range" id="ind-voice" data-key="indicator_voice" data-unit="×" min="0" max="2" step="0.1" value="1"><output for="ind-voice">1,0×</output></div>
+              </div>
+              <div class="sub-row">
+                <label class="label" for="ind-gravity">Gravidade</label>
+                <div class="range"><input type="range" id="ind-gravity" data-key="indicator_gravity" data-unit="×" min="0.4" max="2" step="0.1" value="1"><output for="ind-gravity">1,0×</output></div>
+              </div>
+              <p class="ind-note" id="ind-orb-note" hidden>O orb clássico não usa a cor nem os ajustes dos pontos.</p>
             </div>
           </div>
         </div>
@@ -1800,6 +1867,7 @@ async function loadSettings() {
   // Widget flutuante (orb) — default ligado.
   const swOrb = document.getElementById("sw-orb");
   if (swOrb) swOrb.setAttribute("aria-checked", cfg.orb_enabled !== false ? "true" : "false");
+  applyIndicator(cfg);
 
   if (API.get_polish) { try { applyPolish(await API.get_polish()); } catch (e) {} }
 
@@ -1957,8 +2025,10 @@ if (swOrb) {
     const on = swOrb.getAttribute("aria-checked") === "true";
     const next = !on;
     swOrb.setAttribute("aria-checked", String(next));  // otimista
+    indRefreshEnabled();
     if (state.live && API && !(await saveSettings({ orb_enabled: next }))) {
       swOrb.setAttribute("aria-checked", String(on));  // reverte (o motivo já foi ao toast)
+      indRefreshEnabled();
       return;
     }
     toast(next ? "Widget ligado — vale ao reiniciar o app" : "Widget desligado — vale ao reiniciar o app");
@@ -1968,6 +2038,108 @@ if (swOrb) {
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleOrb(); }
   });
 }
+
+// Indicador (settings.indicator_*): a bandeja relê o settings.json e aplica na hora.
+// Opções, limites e padrões vêm do próprio HTML (espelham o particles.*); "Restaurar
+// padrão" grava os marcados com data-default e o value original de cada deslizante.
+const IND_SEGS = { indicator_style: "ind-style", indicator_tone: "ind-tone" };
+const IND_RANGES = ["ind-size", "ind-count", "ind-voice", "ind-gravity"];
+
+function indSegValue(id) {
+  const b = document.querySelector(`#${id} button[aria-pressed="true"]`);
+  return b ? b.dataset.value : null;
+}
+function indSetSeg(id, value) {
+  document.querySelectorAll(`#${id} button`).forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.value === value));
+  });
+}
+// "0,6×" para os multiplicadores; inteiro puro para a quantidade.
+function indShowValue(input) {
+  const out = input.parentElement.querySelector("output");
+  if (!out) return;
+  const v = Number(input.value);
+  out.textContent = input.dataset.unit
+    ? v.toFixed(1).replace(".", ",") + input.dataset.unit
+    : String(Math.round(v));
+}
+// O orb clássico não usa cor nem ajustes; com o widget desligado nada se aplica.
+function indRefreshEnabled() {
+  const sw = document.getElementById("sw-orb");
+  const widgetOn = !sw || sw.getAttribute("aria-checked") !== "false";
+  const tuneOn = widgetOn && indSegValue("ind-style") !== "orb";
+  document.getElementById("indicator-sub").classList.toggle("is-off", !widgetOn);
+  document.getElementById("ind-off-note").hidden = widgetOn;
+  document.getElementById("ind-orb-note").hidden = !widgetOn || tuneOn;
+  document.getElementById("btn-ind-reset").disabled = !widgetOn;
+  document.querySelectorAll("#ind-style button").forEach(b => { b.disabled = !widgetOn; });
+  document.querySelectorAll("#ind-tone button").forEach(b => { b.disabled = !tuneOn; });
+  document.getElementById("ind-tone").closest(".sub-row").classList.toggle("is-off", widgetOn && !tuneOn);
+  IND_RANGES.forEach(id => {
+    const el = document.getElementById(id);
+    el.disabled = !tuneOn;
+    el.closest(".sub-row").classList.toggle("is-off", widgetOn && !tuneOn);
+  });
+}
+// Reflete as preferências (get_settings traz todas; ausente = o padrão do HTML).
+function applyIndicator(cfg) {
+  for (const [key, id] of Object.entries(IND_SEGS)) {
+    const fallback = document.querySelector(`#${id} button[data-default]`).dataset.value;
+    indSetSeg(id, cfg[key] || fallback);
+  }
+  IND_RANGES.forEach(id => {
+    const el = document.getElementById(id);
+    const v = cfg[el.dataset.key];
+    el.value = v == null ? el.defaultValue : String(v);
+    indShowValue(el);
+  });
+  indRefreshEnabled();
+}
+async function indSave(partial, message) {
+  if (state.live && API && !(await saveSettings(partial))) {
+    loadSettings();  // recusado: a tela volta ao que está gravado (o motivo já foi ao toast)
+    return;
+  }
+  toast(message);
+}
+
+for (const [key, id] of Object.entries(IND_SEGS)) {
+  document.querySelectorAll(`#${id} button`).forEach(b => {
+    b.addEventListener("click", () => {
+      if (b.disabled || b.getAttribute("aria-pressed") === "true") return;
+      indSetSeg(id, b.dataset.value);  // otimista
+      indRefreshEnabled();
+      indSave({ [key]: b.dataset.value }, "Indicador atualizado");
+    });
+  });
+}
+IND_RANGES.forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener("input", () => indShowValue(el));
+  // Grava ao soltar (change), não a cada passo do arraste.
+  el.addEventListener("change", () => {
+    indSave({ [el.dataset.key]: Number(el.value) }, "Indicador atualizado");
+  });
+});
+document.getElementById("btn-ind-reset").addEventListener("click", () => {
+  const partial = {};
+  for (const [key, id] of Object.entries(IND_SEGS)) {
+    partial[key] = document.querySelector(`#${id} button[data-default]`).dataset.value;
+  }
+  IND_RANGES.forEach(id => {
+    const el = document.getElementById(id);
+    partial[el.dataset.key] = Number(el.defaultValue);
+  });
+  applyIndicator(partial);  // otimista
+  indSave(partial, "Indicador no padrão");
+});
+// Partículas por enquanto só no Windows (janela com transparência por pixel); nos
+// outros sistemas a bandeja usa o orb clássico.
+{
+  const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  document.getElementById("ind-os-note").hidden = /win/i.test(plat);
+}
+applyIndicator({});
 
 // Polimento por LLM: toggle (mostra/esconde o sub-bloco) + modelo + chave.
 const swPolish = document.getElementById("sw-polish");
