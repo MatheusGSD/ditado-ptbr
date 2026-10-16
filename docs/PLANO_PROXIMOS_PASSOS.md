@@ -887,7 +887,7 @@ o resultado “manter o padrão atual”.
   existem (polimento `gemini-3.1-flash-lite`, gerador `gemini-3.5-flash-lite`). A versão
   mais nova do padrão do polimento é o `gemini-3.5-flash-lite`, já avaliado na M2 rodada 1
   (fica o 3.1). **Ausente:** `qwen/qwen3-8b`, só sugestão da UI (`polish.py`), não
-  padrão; o `--strict` sai com 1 por ele até alguém decidir a troca.
+  padrão — removido das sugestões em `b23a8b3`; depois disso o `--strict` sai com 0.
 - [ ] Fazer ensaio manual: push-to-talk, mãos-livres, editar enquanto dita, falha de
   colagem, recuperação, snippets, parágrafos, alternância de polimento e reinício.
   *Parcial (ensaios de ponta a ponta de 10/10, voz TTS; achados nos PRs #12–#14):*
