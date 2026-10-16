@@ -7,7 +7,7 @@ convenção do repo (nada de modelo/áudio/GUI).
 
 import numpy as np
 
-from wisprflow import config
+from wisprflow import config, vad
 from wisprflow.vad import CHUNK, Chunker, SegmentAssembler, level_from_rms, paste_separator
 
 SR = config.SAMPLE_RATE
@@ -205,3 +205,44 @@ def test_level_from_rms():
     ys = [level_from_rms(x) for x in xs]
     assert ys == sorted(ys)
     assert all(0.0 <= y <= 1.0 for y in ys)
+
+
+# ------------------------------------------------------------------ BandMeter
+
+
+def _tone(hz, n=512, amp=0.3, sr=16000):
+    t = np.arange(n) / sr
+    return (amp * np.sin(2 * np.pi * hz * t)).astype(np.float32)
+
+
+def test_band_meter_acende_a_faixa_da_frequencia():
+    meter = vad.BandMeter()
+    rng = np.random.default_rng(0)
+    for _ in range(20):  # ruído de fundo baixo: o piso aprende
+        meter.feed(rng.normal(0, 0.002, 512).astype(np.float32))
+    levels = meter.feed(_tone(1000))
+    edges = vad.BAND_EDGES_HZ
+    band = next(i for i in range(7) if edges[i] <= 1000 < edges[i + 1])
+    assert levels.argmax() == band
+    assert levels[band] > 0.5
+
+
+def test_band_meter_ruido_constante_fica_apagado():
+    meter = vad.BandMeter()
+    rng = np.random.default_rng(1)
+    for _ in range(40):
+        levels = meter.feed(rng.normal(0, 0.01, 512).astype(np.float32))
+    assert levels.max() < 0.25
+
+
+def test_band_meter_bloco_curto_repete_o_ultimo():
+    meter = vad.BandMeter()
+    first = meter.feed(_tone(500))
+    assert meter.feed(np.zeros(10)) is first
+    assert len(first) == 7 and np.all((first >= 0) & (first <= 1))
+
+
+def test_band_meter_aceita_bloco_de_tamanho_variavel():
+    meter = vad.BandMeter()
+    for n in (480, 1024, 333):  # push-to-talk usa blocksize variável
+        assert meter.feed(_tone(800, n=n)).shape == (7,)
