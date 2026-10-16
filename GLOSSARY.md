@@ -47,6 +47,10 @@ _Avoid_: atalho, template, macro
 Limpeza opcional da transcrição crua por um LLM, que volta à transcrição crua em qualquer falha.
 _Avoid_: correção, reescrita, limpeza
 
+**Retificação**:
+Quando o falante se corrige no meio do ditado ("às 5… não, às 6"); o polimento mantém só a versão retificada.
+_Avoid_: correção (é a do Histórico), correção de rumo, autocorreção, backtrack
+
 **Dicionário pessoal**:
 Os termos do usuário: substituições que sempre valem e vocabulário repassado ao polimento.
 _Avoid_: glossário, vocabulário
