@@ -92,6 +92,8 @@ PRs #1–#14.
   roda em CPU, mas perde em qualidade e pontuação. Parakeet recusado (PT-BR).
 - **Tempo real F2 (LocalAgreement): parada.** Nos ditados reais nenhuma fala passou de
   30 s; reavaliar com `bench/latency_report.py` se o uso mudar.
+- **Sugestão removida:** `qwen/qwen3-8b` saiu do catálogo do OpenRouter (out/2026) e
+  deixou de aparecer entre os modelos de nuvem sugeridos na janela.
 - **Sem dados ainda:** candidatos locais de polimento (M2) e Qwen3-ASR (M3).
 
 ### Interno

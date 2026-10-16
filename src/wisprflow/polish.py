@@ -75,7 +75,6 @@ SUGGESTED_MODELS = [
     "google/gemini-3.5-flash-lite",
     "google/gemini-3-flash-preview",  # preserva melhor o registro coloquial
     "google/gemma-3-4b-it",
-    "qwen/qwen3-8b",
 ]
 SUGGESTED_LOCAL_MODELS = [
     "qwen2.5:1.5b-instruct",
