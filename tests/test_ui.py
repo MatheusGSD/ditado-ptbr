@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import wisprflow.ui as ui
+from wisprflow import particles
 from wisprflow.ui import window
 
 
@@ -90,3 +91,49 @@ def test_texto_que_cita_o_atalho_segue_o_configurado():
 
 def test_screens_validas():
     assert window.SCREENS == ("historico", "config")
+
+
+def _html() -> str:
+    return window._html_path().read_text(encoding="utf-8")
+
+
+def _seg(html: str, group_id: str) -> list[tuple[str, bool, str]]:
+    """(valor, é o padrão, rótulo) de cada botão do segmentado ``group_id``."""
+    bloco = re.search(rf'id="{group_id}">(.*?)</div>', html, re.S).group(1)
+    return [
+        (valor, bool(padrao), rotulo)
+        for valor, padrao, rotulo in re.findall(
+            r'data-value="([^"]+)"( data-default)?[^>]*>([^<]+)</button>', bloco
+        )
+    ]
+
+
+def test_indicador_na_janela_espelha_o_particles():
+    # Opções, limites e padrões da seção Indicador vêm do HTML ("Restaurar padrão" lê os
+    # padrões dele): precisam bater com o particles, dono deles.
+    html = _html()
+    estilos = _seg(html, "ind-style")
+    assert [v for v, _, _ in estilos] == list(particles.STYLES)
+    assert {v: r for v, _, r in estilos} == particles.STYLE_LABELS
+    assert [v for v, padrao, _ in estilos if padrao] == [particles.DEFAULT_STYLE]
+    tons = _seg(html, "ind-tone")
+    assert [v for v, _, _ in tons] == list(particles.TONES)
+    assert {v: r for v, _, r in tons} == particles.TONE_LABELS
+    assert [v for v, padrao, _ in tons if padrao] == [particles.DEFAULT_TONE]
+
+    faixas = {
+        "ind-size": ("indicator_dot_size", particles.DOT_SIZE_RANGE, particles.DEFAULT_DOT_SIZE),
+        "ind-count": (
+            "indicator_dot_count",
+            particles.DOT_COUNT_RANGE,
+            particles.DEFAULT_DOT_COUNT,
+        ),
+        "ind-voice": ("indicator_voice", particles.VOICE_RANGE, particles.DEFAULT_VOICE),
+        "ind-gravity": ("indicator_gravity", particles.GRAVITY_RANGE, particles.DEFAULT_GRAVITY),
+    }
+    for input_id, (chave, (lo, hi), padrao) in faixas.items():
+        tag = re.search(rf'<input type="range" id="{input_id}"[^>]*>', html).group(0)
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+        assert attrs["data-key"] == chave
+        assert (float(attrs["min"]), float(attrs["max"])) == (lo, hi)
+        assert float(attrs["value"]) == padrao
