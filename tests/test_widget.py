@@ -6,11 +6,14 @@ start() só setam atributos, e o ciclo de vida da thread usa um _run stub.
 
 import threading
 
+from wisprflow import particles
 from wisprflow.platform.widget import (
     IndicatorAdapter,
     OrbWidget,
+    anchor_from_position,
     clamp_position,
     is_click,
+    position_from_anchor,
     resolve_state,
 )
 
@@ -141,3 +144,49 @@ def test_indicator_adapter_mapeia_estados():
     ad.set_level(0.7)  # no-op
     ad.stop()
     assert fake.calls == ["start", "show", "hide", "hide", ("text", "oi"), "stop"]
+
+
+# ------------------------------------------------------------ aparência, faixas, etapas
+
+
+def test_set_level_guarda_as_faixas_e_zera_fora_de_listening():
+    orb = OrbWidget()
+    orb.set_state("listening")
+    orb.set_level(0.4, [0.1] * 7)
+    assert orb._bands == [0.1] * 7
+    orb.set_state("processing")
+    assert orb._bands is None and orb._level == 0.0
+
+
+def test_set_stage_enfileira_so_etapas_validas():
+    orb = OrbWidget()
+    orb.set_stage("polishing")
+    orb.set_stage("pensando")  # não existe
+    orb.set_stage("pasted")
+    assert orb._take_stages() == ["polishing", "pasted"]
+    assert orb._take_stages() == []
+
+
+def test_set_appearance_troca_ao_vivo_e_ignora_lixo():
+    orb = OrbWidget()
+    assert orb._appearance == particles.Appearance()
+    new = particles.Appearance(style="orb")
+    orb.set_appearance(new)
+    assert orb._appearance is new
+    orb.set_appearance({"style": "orbitas"})  # não é Appearance → ignora
+    assert orb._appearance is new
+
+
+def test_posicao_gravada_e_ancora_ida_e_volta():
+    assert anchor_from_position(100, 200) == (136, 236)  # centro do quadro de 72 px
+    assert position_from_anchor(136, 236) == (100, 200)
+    assert position_from_anchor(*anchor_from_position(-50, 7)) == (-50, 7)
+
+
+def test_indicator_adapter_ignora_etapa_e_aparencia():
+    fake = _FakeIndicator()
+    ad = IndicatorAdapter(fake)
+    ad.set_level(0.5, [0.2] * 7)
+    ad.set_stage("pasted")
+    ad.set_appearance(particles.Appearance())
+    assert fake.calls == []
