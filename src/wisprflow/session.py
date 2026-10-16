@@ -334,6 +334,8 @@ class DictationSession:
         self._processing = False  # o worker está com um ditado
         self._error: str | None = None
         self._error_gen = 0
+        # Faixas da voz para o indicador; uma por captura (o piso aprende o microfone).
+        self._meter = vad.BandMeter()
 
     # --- Leitura (qualquer thread) ---
 
@@ -357,6 +359,7 @@ class DictationSession:
             self._mode = _PTT
             self._error = None  # a ação nova encerra um erro em exibição
             rec = self._ptt = _Recording()
+        self._meter = vad.BandMeter()
         try:
             self._recorder.start(device=self._microphone(), on_level=self._push_level)
         except Exception as exc:
@@ -461,6 +464,7 @@ class DictationSession:
             )
             return
         run = _HandsfreeRun(assembler)
+        self._meter = vad.BandMeter()
         try:
             self._recorder.start(
                 device=self._microphone(),
@@ -638,9 +642,17 @@ class DictationSession:
                 if text:
                     self._sink(self._indicator.set_text, tail(text))
 
-    def _push_level(self, rms: float) -> None:
-        """RMS do bloco de áudio → pulso do orb (chamado na thread do PortAudio)."""
-        self._indicator.set_level(vad.level_from_rms(rms))
+    def _push_level(self, block: Any) -> None:
+        """Bloco de áudio → nível e faixas da voz no indicador (thread do PortAudio)."""
+        samples = np.asarray(block, dtype=np.float32).reshape(-1)
+        rms = float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0
+        self._indicator.set_level(vad.level_from_rms(rms), self._meter.feed(samples))
+
+    # --- Etapas do ditado (thread do worker) ---
+
+    def show_stage(self, stage: str) -> None:
+        """Etapa do ditado em processamento no indicador: ``polishing`` ou ``pasted``."""
+        self._sink(self._indicator.set_stage, stage)
 
     # --- Worker ---
 

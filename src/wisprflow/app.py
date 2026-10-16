@@ -18,7 +18,7 @@ Modelo de threads:
     a entrega (o ditado fica no Histórico mesmo se a colagem falhar).
   - PartialsLoop (prévia ao vivo) e VadLoop (mãos-livres): threads da sessão de ditado
     (wisprflow.session), que também projeta o estado do app, o orb e o título.
-  - OrbWidget Tk (ou RecordingIndicator, se orb_enabled=False): indicador flutuante;
+  - OrbWidget Tk (orb clássico ou partículas; RecordingIndicator se orb_enabled=False):
     clique no orb alterna o mãos-livres.
 
 O WisprApp só liga as peças: atalho/orb/menu → sessão de ditado; worker → pipeline de
@@ -43,6 +43,7 @@ from . import (
     history,
     ipc,
     microphones,
+    particles,
     pipeline,
     polish,
     session,
@@ -93,8 +94,8 @@ class Recorder:
     transcrever no fim; ``chunk_queue`` recebe cada bloco (p/ o VAD; com
     ``blocksize=512`` o PortAudio entrega blocos exatos, exigência do Silero);
     ``accumulate=False`` é OBRIGATÓRIO em sessão longa (1 h ≈ 230 MB se acumulasse);
-    ``on_level`` recebe o RMS de cada bloco (pulso do orb — o callback roda na thread
-    de áudio do PortAudio, então o handler deve só setar atributo).
+    ``on_level`` recebe cada bloco de áudio (nível e faixas da voz no indicador — o
+    callback roda na thread de áudio do PortAudio, então o handler deve ser rápido).
     """
 
     def __init__(self):
@@ -153,7 +154,7 @@ class Recorder:
         cb = self._on_level
         if cb is not None:
             try:
-                cb(float(np.sqrt(np.mean(indata**2))))
+                cb(indata)
             except Exception:
                 pass
 
@@ -184,14 +185,17 @@ class WisprApp:
         self._hotkey_name = self._settings["hotkey"]  # o esquema garante (padrão: config.HOTKEY)
         self._mic = self._settings.get("microphone")  # nome (ou índice legado); None = auto
         self._mic_warned = None  # a escolha que sumiu e já foi avisada (avisa uma vez)
-        # Indicador flutuante: orb clicável (default) ou o overlay antigo "● ouvindo"
-        # (orb_enabled=False). Ambos falam o mesmo duck-type (set_state/set_text/...).
+        # Indicador flutuante: orb clássico ou partículas (default; a aparência vem das
+        # preferências e muda ao vivo) ou o overlay antigo "● ouvindo" (orb_enabled=False).
+        # Todos falam o mesmo duck-type (set_state/set_text/set_level/...).
+        self._appearance = particles.Appearance.from_settings(self._settings)
         if self._settings.get("orb_enabled", True):
             ox, oy = self._settings.get("orb_x"), self._settings.get("orb_y")
             self._indicator = OrbWidget(
                 on_click=self._on_orb_click,
                 on_move=self._save_orb_position,
                 position=(ox, oy) if ox is not None and oy is not None else None,
+                appearance=self._appearance,
             )
         else:
             self._indicator = IndicatorAdapter(RecordingIndicator())
@@ -442,6 +446,8 @@ class WisprApp:
         except Exception as exc:  # clipboard preso por outro app, sem display...
             error = f"{type(exc).__name__}: {exc}"
             print(f"[colar] falhou: {error}", flush=True)
+        else:
+            self._show_stage("pasted")
         done = time.perf_counter()
         lat["paste"] = done - t_paste
         lat["total"] = done - (t_release if t_release is not None else t0)
@@ -528,12 +534,20 @@ class WisprApp:
             print(f"[{label}] leitura falhou ({exc}); seguindo sem", flush=True)
             return []
 
-    @staticmethod
-    def _polish_port(raw: str, terms: list[str]) -> tuple[str, dict, dict]:
-        """Porta de polimento do pipeline: Configurações do momento + status "polindo"."""
-        return polish.polish_dictation(
-            raw, terms, on_llm_start=lambda: ipc.write_status(ipc.POLINDO)
-        )
+    def _polish_port(self, raw: str, terms: list[str]) -> tuple[str, dict, dict]:
+        """Porta de polimento do pipeline: Configurações do momento + "polindo" no app."""
+
+        def started() -> None:
+            ipc.write_status(ipc.POLINDO)
+            self._show_stage("polishing")
+
+        return polish.polish_dictation(raw, terms, on_llm_start=started)
+
+    def _show_stage(self, stage: str) -> None:
+        """Etapa do ditado no indicador (polindo/colado); só enfeite, nunca atrapalha."""
+        session_ = getattr(self, "_session", None)  # testes montam o app sem sessão
+        if session_ is not None:
+            session_.show_stage(stage)
 
     # --- Atalho global ---
 
@@ -557,7 +571,7 @@ class WisprApp:
         t.start()
 
     def _settings_watch_loop(self) -> None:
-        """Observa o settings.json e aplica troca de atalho/microfone A QUENTE.
+        """Observa o settings.json e aplica atalho, microfone e indicador A QUENTE.
 
         A janela de Configurações (processo separado) grava o novo atalho no
         settings.json; sem isto a troca só valeria reiniciando a bandeja. Faz polling
@@ -576,6 +590,10 @@ class WisprApp:
                 continue
             cfg = settings.load_settings()
             self._mic = cfg.get("microphone")  # vale na próxima gravação
+            appearance = particles.Appearance.from_settings(cfg)
+            if appearance != self._appearance:  # estilo/cor/ajustes do indicador: na hora
+                self._appearance = appearance
+                self._indicator.set_appearance(appearance)
             polish.preferences_loaded(cfg)  # embarcado ligado agora: o modelo sobe já
             polish_now = self._polish_menu_state(cfg)
             if polish_now != polish_seen:  # a janela trocou o modo: a marca da bandeja segue
