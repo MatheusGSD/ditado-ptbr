@@ -745,8 +745,11 @@ class _AnthropicAdapter:
 
     def generate(self, provider: Provider, messages: list[dict], text: str) -> str:
         if not self._ready:
-            self.preload(provider)
-            raise NotReady(loading=self._loading)
+            # A carga pode terminar (ou falhar) antes da linha seguinte: quem a disparou
+            # agora responde "carregando" sem reler o estado, que a thread já pode ter mudado.
+            started = self.preload(provider)
+            if started or self._loading or not self._ready:
+                raise NotReady(loading=started or self._loading)
         return _within_deadline(lambda: _anthropic_request(provider, messages), provider.timeout)
 
     def prepare(self, provider: Provider) -> None:
