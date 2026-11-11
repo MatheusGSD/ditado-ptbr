@@ -41,6 +41,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -162,6 +163,15 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _MAX_GROWTH = 2.0
 _MAX_GROWTH_SLACK = 40  # caracteres: dá margem aos ditados curtos
 
+# Uma edição reaproveita as palavras do ditado; uma resposta de assistente traz as suas
+# ("sou um editor de texto, não tenho acesso ao seu projeto…") e pode ter tamanho parecido
+# com o do ditado, passando pela guarda acima. Nas 807 respostas dos benches de 24/09 e
+# 11/11/2026, as respostas de assistente tinham de 65% a 100% de palavras ausentes do cru
+# (11 a 40 palavras); as edições, no máximo 33% e só em ditados de 2 a 4 palavras
+# ("Kit 3, Git Hub."). O mínimo de palavras novas protege esses ditados curtos.
+_MAX_NOVELTY = 0.5
+_MIN_NEW_WORDS = 8
+
 # Motivos de um polimento que caiu na transcrição crua — vocabulário ÚNICO, para todo
 # provedor (vai para ``model_info["polish"]["reason"]`` e para a telemetria). Além destes:
 # "HTTP <código>" (o servidor recusou o pedido) e "erro: <tipo da exceção>" (falha não prevista).
@@ -178,6 +188,7 @@ REASONS = (
     "resposta vazia",  # guarda: o modelo não devolveu texto
     "comando de voz perdido",  # guarda: o LLM comeu ou executou um comando de voz
     "saída desproporcional",  # guarda: resposta de assistente em vez de edição
+    "resposta alheia ao ditado",  # guarda: a maior parte das palavras não veio do ditado
 )
 
 
@@ -230,13 +241,28 @@ def clean_output(text: str) -> str:
     return text
 
 
+def _words(text: str) -> list[str]:
+    """Palavras de ``text`` para comparar cru e polido: sem caixa nem acentos."""
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    return re.findall(r"\w+", "".join(c for c in folded if not unicodedata.combining(c)))
+
+
+def _is_foreign(raw: str, polished: str) -> bool:
+    """A maior parte das palavras de ``polished`` não está em ``raw`` (e são muitas)."""
+    known = set(_words(raw))
+    out = _words(polished)
+    new = sum(1 for word in out if word not in known)
+    return new >= _MIN_NEW_WORDS and new > _MAX_NOVELTY * len(out)
+
+
 def check_output(raw: str, polished: str) -> str | None:
     """Motivo para descartar ``polished`` como edição de ``raw``; ``None`` se é plausível.
 
     Guardas determinísticas, que valem para qualquer modelo e provedor (o contrato
     aplica a toda resposta): saída vazia; comando de voz perdido (o LLM comeu "novo
     parágrafo" sem deixar a quebra, ou executou "apaga isso"); saída desproporcional ao
-    ditado (resposta de assistente). Cair no cru é o mesmo que o polimento desligado.
+    ditado ou feita de palavras que não vieram dele (resposta de assistente). Cair no cru
+    é o mesmo que o polimento desligado.
     """
     if not polished:
         return "resposta vazia"
@@ -244,6 +270,8 @@ def check_output(raw: str, polished: str) -> str | None:
         return "comando de voz perdido"
     if len(polished) > _MAX_GROWTH * len(raw) + _MAX_GROWTH_SLACK:
         return "saída desproporcional"
+    if _is_foreign(raw, polished):
+        return "resposta alheia ao ditado"
     return None
 
 

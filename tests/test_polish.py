@@ -321,3 +321,43 @@ def test_guarda_saida_desproporcional():
 
 def test_guarda_saida_vazia():
     assert polish.check_output("oi cru", "") == "resposta vazia"
+
+
+# --- guarda: resposta alheia ao ditado ---------------------------------------------------
+
+_PERGUNTA = (
+    "Eu queria entender direito qual era a causa do erro de login no nosso sistema e o que "
+    "exatamente a gente mudou. Pode me responder em poucas palavras."
+)
+
+
+def test_resposta_de_assistente_do_tamanho_do_ditado_e_descartada():
+    # Caso real do bench de 11/11/2026 (Haiku 5.5 sem raciocínio): 1,4x o ditado, passava
+    # pela guarda de tamanho e seria colada.
+    resposta = (
+        "Eu não consigo responder isso aqui: sou apenas um editor de ditado. Ele só limpa a "
+        "transcrição do texto que você fala, sem acesso a informações do seu projeto. Se "
+        "quiser, dite o texto que deseja corrigir."
+    )
+    assert len(resposta) < 2 * len(_PERGUNTA)  # a guarda de tamanho não pega
+    assert polish.check_output(_PERGUNTA, resposta) == "resposta alheia ao ditado"
+    assert "resposta alheia ao ditado" in polish.REASONS
+    assert polish.check_output(_PERGUNTA, _PERGUNTA) is None  # devolver igual é edição
+
+
+def test_edicao_que_muda_poucas_palavras_nao_e_alheia():
+    # Ditados curtos mudam quase tudo ao serem corrigidos, mas são poucas palavras.
+    assert polish.check_output("Que três guit rab", "Q3, GitHub.") is None
+    assert polish.check_output("reativei o doquer", "Reativei o Docker.") is None
+    # Caixa, acentos e pontuação não contam como palavra nova.
+    assert polish.check_output("joao a reuniao e as tres ne", "João, a reunião é às três.") is None
+    # Limpeza pesada de uma fala longa continua sendo edição.
+    cru = (
+        "ãã então tipo a gente precisa é… marcar a reunião né pra semana que vem sabe "
+        "e avisar o pessoal do suporte que o deploy ficou pra quinta tipo de manhã"
+    )
+    limpo = (
+        "Então, a gente precisa marcar a reunião para a semana que vem e avisar o pessoal "
+        "do suporte que o deploy ficou para quinta de manhã."
+    )
+    assert polish.check_output(cru, limpo) is None
