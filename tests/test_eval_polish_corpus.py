@@ -85,3 +85,16 @@ def test_resumo_separa_vazia_guarda_inalterado_e_estabilidade():
     assert s["flagged"] == 1 and s["flagged_any_run"] == 1  # a vazia marca o caso 2
     assert s["over_app_timeout"] == round(1 / 6, 3)
     assert s["judge_overall"] is None  # sem juiz, sem nota
+
+
+def test_modelo_da_anthropic_usa_o_pedido_de_producao_ou_o_esforco_pedido():
+    assert epc.anthropic_spec("anthropic:claude-haiku-5-5") == ("claude-haiku-5-5", None)
+    name, extra = epc.anthropic_spec("anthropic:claude-opus-5-5@high")
+    assert name == "claude-opus-5-5"
+    assert extra == {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}
+
+
+def test_custo_da_anthropic_vem_da_tabela_de_precos():
+    assert epc.anthropic_cost("claude-haiku-5-5", 1_000_000, 1_000_000) == 0.10 + 0.50
+    assert epc.anthropic_cost("claude-haiku-5-5", 800, 20) == (800 * 0.10 + 20 * 0.50) / 1e6
+    assert epc.anthropic_cost("modelo-fora-da-tabela", 1000, 1000) == 0.0

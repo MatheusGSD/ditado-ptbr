@@ -7,6 +7,9 @@ do OpenRouter (GET sem chave; nada é enviado). Aponta ID ausente, expiração p
 versões mais novas da mesma família. Versão nova não troca padrão sozinha: pede um
 bench (``eval_generator.py``, ``eval_polish.py``) antes.
 
+Os modelos chamados direto na API da Anthropic (``claude-haiku-5-5``) são conferidos pelo
+ID equivalente no mesmo catálogo (``anthropic/claude-haiku-5.5``): é público, sem chave.
+
 Modelos locais (Hugging Face/Ollama) ficam de fora: não somem do cache. A revisão do
 ASR é conferida por ``baseline_report.py --remote``.
 
@@ -35,6 +38,19 @@ WARN_DAYS = 30
 _NAME_RE = re.compile(r"^(?P<prefix>[a-z][a-z-]*?)-?(?P<version>\d+(?:\.\d+)*)(?P<suffix>.*)$")
 # Marcas de estágio/data que não mudam a família (preview de hoje, estável de amanhã).
 _STAGE_RE = re.compile(r"(?:-(?:preview|exp|latest|\d{3,}))+$")
+# ID da API da Anthropic: "claude-haiku-5-5" (versão com hífen) ou "claude-opus-5".
+_ANTHROPIC_RE = re.compile(r"^(claude-[a-z]+)-(\d+)(?:-(\d+))?$")
+
+
+def openrouter_id(anthropic_model: str) -> str | None:
+    """ID do catálogo do OpenRouter para um modelo da API da Anthropic; ``None`` se o ID
+    não tem o formato ``claude-<linha>-<versão>`` ("claude-haiku-5-5" →
+    "anthropic/claude-haiku-5.5")."""
+    match = _ANTHROPIC_RE.match((anthropic_model or "").strip().lower())
+    if match is None:
+        return None
+    version = match[2] + (f".{match[3]}" if match[3] else "")
+    return f"anthropic/{match[1]}-{version}"
 
 
 def family(model_id: str) -> tuple[str, str, tuple[int, ...], str] | None:
@@ -106,6 +122,9 @@ def used_models() -> dict[str, list[str]]:
     add(polish.DEFAULT_MODEL, "padrão do polimento")
     for model_id in polish.SUGGESTED_MODELS:
         add(model_id, "sugestão na UI")
+    add(openrouter_id(polish.DEFAULT_ANTHROPIC_MODEL), "padrão do polimento na Anthropic")
+    for model_id in polish.SUGGESTED_ANTHROPIC_MODELS:
+        add(openrouter_id(model_id), "sugestão na UI (Anthropic)")
     add(adaptive_generator.DEFAULT_MODEL, "padrão do gerador")
     # Só o que está gravado no arquivo é escolha do usuário; load_settings() completaria com
     # o padrão do código (desde a A4 o arquivo guarda só o que difere dele).
@@ -115,6 +134,8 @@ def used_models() -> dict[str, list[str]]:
         stored = {}
     if isinstance(stored, dict) and stored.get("openrouter_model") != polish.DEFAULT_MODEL:
         add(stored.get("openrouter_model"), "settings.json (sua escolha)")
+    if isinstance(stored, dict) and stored.get("anthropic_model"):
+        add(openrouter_id(stored["anthropic_model"]), "settings.json (sua escolha, Anthropic)")
     add(os.getenv("OPENROUTER_MODEL"), "OPENROUTER_MODEL (env/.env)")
     add(lineup.GOLD, "bench: gold")
     add(lineup.JUDGE, "bench: juiz")

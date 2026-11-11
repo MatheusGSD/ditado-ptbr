@@ -12,20 +12,30 @@ lado a lado e às cegas (ordem sorteada por caso) e checagens automáticas de fi
 apoia a triagem, não decide sozinho. Cada repetição fica no JSON (texto, latência,
 custo, marcas, o que o app colaria), então recortes podem ser refeitos sem novas chamadas.
 
-Chamadas reais ao OpenRouter com textos reais de ditado; ``--budget`` interrompe a
-rodada ao atingir o custo (o OpenRouter devolve o custo de cada chamada). ``--no-judge``
-pula gold e juiz: checagem barata de latência, marcas e estabilidade.
+Um modelo é um ID do OpenRouter (``google/gemini-3.1-flash-lite``) ou, com o prefixo
+``anthropic:``, um modelo da API da Anthropic chamado direto, com o pedido de produção
+(``polish.anthropic_params``): ``anthropic:claude-haiku-5-5`` usa os padrões do app
+(raciocínio desligado) e ``anthropic:claude-haiku-5-5@low`` liga o raciocínio adaptativo
+com esse esforço. Vale para candidatos, ``--gold`` e ``--judge``.
+
+Chamadas reais com textos reais de ditado; ``--budget`` interrompe a rodada ao atingir o
+custo (o OpenRouter devolve o custo de cada chamada; o da Anthropic é calculado dos
+tokens pela tabela ``ANTHROPIC_PRICES``). ``--no-judge`` pula gold e juiz: checagem
+barata de latência, marcas e estabilidade.
 
 Uso:  python bench/eval_polish_corpus.py --limit 2            # piloto
       python bench/eval_polish_corpus.py --budget 1.5
       python bench/eval_polish_corpus.py --models a/b c/d --minimal-reasoning c/d
       python bench/eval_polish_corpus.py --models a/b --no-judge
+      python bench/eval_polish_corpus.py --models a/b anthropic:claude-haiku-5-5 \
+          --gold anthropic:claude-opus-5-5@high --judge anthropic:claude-opus-5-5@high
 Saída: bench/results/polish_corpus_<ts>.md (resumo + casos marcados) e .json (tudo)
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import random
@@ -52,6 +62,19 @@ APP_TIMEOUT_S = polish.DEFAULT_TIMEOUT  # teto do app: acima disso, cola o cru
 HTTP_TIMEOUT_S = 60.0  # o bench espera mais para medir a cauda inteira
 NEGATIONS = {"não", "nunca", "nem", "nenhum", "nenhuma", "ninguém", "nada", "jamais"}
 CRITERIA = ("fidelidade", "limpeza", "gramatica", "disciplina", "overall")
+
+ANTHROPIC_PREFIX = "anthropic:"
+# US$ por milhão de tokens (entrada, saída) na API da Anthropic, conferidos em 11/11/2026
+# (prompts de até 100 mil tokens). A API não devolve o custo: o bench calcula daqui.
+ANTHROPIC_PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5": (4.00, 20.00),
+}
+# Modelos que podem recusar um pedido por filtro de segurança e aceitam o fallback do
+# lado do servidor (o pedido é refeito noutro modelo na mesma chamada).
+ANTHROPIC_FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")
+ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 JUDGE_SYSTEM = (
     "Você é um avaliador rigoroso de correções de transcrição de ditado em Português do "
@@ -99,8 +122,73 @@ def prompt_id() -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
+def anthropic_spec(model: str) -> tuple[str, dict | None]:
+    """``anthropic:<id>[@<esforço>]`` → ``(id, extra)`` para ``polish.provider_for``.
+
+    Sem ``@``: os padrões de produção do app (raciocínio desligado). Com ``@low`` /
+    ``@medium`` / ``@high``: raciocínio adaptativo com esse esforço.
+    """
+    name, _, effort = model[len(ANTHROPIC_PREFIX) :].partition("@")
+    if not effort:
+        return name, None
+    return name, {"thinking": {"type": "adaptive"}, "output_config": {"effort": effort}}
+
+
+def anthropic_cost(model: str, input_tokens: int, output_tokens: int) -> float:
+    """Custo em US$ pela tabela ``ANTHROPIC_PRICES``; 0.0 para um modelo fora dela."""
+    price_in, price_out = ANTHROPIC_PRICES.get(model, (0.0, 0.0))
+    return (input_tokens * price_in + output_tokens * price_out) / 1_000_000
+
+
+@functools.lru_cache(maxsize=1)
+def _anthropic_client():
+    """Um cliente do SDK para a rodada inteira (conexão mantida, como no app)."""
+    import anthropic
+
+    key = polish.resolve_api_key(None, "anthropic")
+    if not key:
+        sys.exit("Sem ANTHROPIC_API_KEY (.env/env).")
+    return anthropic.Anthropic(api_key=key, max_retries=0, timeout=HTTP_TIMEOUT_S)
+
+
+def call_anthropic(model: str, messages: list[dict]) -> dict:
+    """Uma chamada à API da Anthropic com o pedido de produção; mesmo retorno de :func:`call`."""
+    name, extra = anthropic_spec(model)
+    provider = polish.provider_for("anthropic", api_key="-", extra=extra)
+    params = polish.anthropic_params(provider, messages) | {"model": name}
+    client = _anthropic_client()
+    t0 = time.perf_counter()
+    try:
+        if name in ANTHROPIC_FALLBACK_MODELS:
+            response = client.beta.messages.create(
+                **params, betas=[ANTHROPIC_FALLBACK_BETA], fallbacks="default"
+            )
+        else:
+            response = client.messages.create(**params)
+        latency = time.perf_counter() - t0
+        text = polish.anthropic_reply(response).strip()
+    except Exception as exc:  # noqa: BLE001 — uma falha vira dado, não derruba a rodada
+        return {"error": f"{type(exc).__name__}: {exc}", "latency": time.perf_counter() - t0}
+    usage = response.usage
+    details = getattr(usage, "output_tokens_details", None)
+    return {
+        "text": text,
+        "latency": latency,
+        "cost": anthropic_cost(name, usage.input_tokens, usage.output_tokens),
+        "reasoning_tokens": getattr(details, "thinking_tokens", 0) or 0,
+        "served_model": response.model,
+        "provider": "anthropic",
+    }
+
+
 def call(model: str, messages: list[dict], key: str, *, temperature: float, extra=None) -> dict:
-    """POST chat/completions; devolve texto, latência, uso (custo/tokens) e quem serviu."""
+    """Uma chamada ao modelo; devolve texto, latência, uso (custo/tokens) e quem serviu.
+
+    ``anthropic:...`` vai direto à API da Anthropic (sem ``temperature``: os modelos atuais
+    recusam valores fora do padrão); o resto é ``chat/completions`` no OpenRouter com ``key``.
+    """
+    if model.startswith(ANTHROPIC_PREFIX):
+        return call_anthropic(model, messages)
     payload = {"model": model, "messages": messages, "temperature": temperature, **(extra or {})}
     req = urllib.request.Request(
         polish.OPENROUTER_ENDPOINT,
@@ -189,7 +277,9 @@ def record(res: dict, raw: str) -> dict:
     return res
 
 
-def judge_blind(raw: str, gold: str, outputs: dict[str, str], key: str, rng) -> tuple[dict, float]:
+def judge_blind(
+    raw: str, gold: str, outputs: dict[str, str], key: str, rng, judge: str = lineup.JUDGE
+) -> tuple[dict, float]:
     """Notas por modelo, com os candidatos rotulados em ordem sorteada; devolve (notas, custo)."""
     models = list(outputs)
     rng.shuffle(models)
@@ -197,7 +287,7 @@ def judge_blind(raw: str, gold: str, outputs: dict[str, str], key: str, rng) -> 
     body = "\n\n".join(f"CANDIDATA {label}:\n{outputs[m]}" for label, m in labels.items())
     user = f"TEXTO CRU:\n{raw}\n\nCORREÇÃO IDEAL:\n{gold}\n\n{body}\n\nResponda só com o JSON."
     res = call(
-        lineup.JUDGE,
+        judge,
         [{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": user}],
         key,
         temperature=0.0,
@@ -332,13 +422,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget", type=float, default=2.0, help="teto de custo em US$")
     parser.add_argument("--seed", type=int, default=24092026)
     parser.add_argument("--no-judge", action="store_true", help="sem gold nem juiz")
+    parser.add_argument("--gold", default=lineup.GOLD, help="modelo da correção ideal")
+    parser.add_argument("--judge", default=lineup.JUDGE, help="modelo que dá as notas")
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs precisa ser ≥ 1")
 
+    used = [*args.models, *([] if args.no_judge else [args.gold, args.judge])]
     key = polish.resolve_api_key(None)
-    if not key:
+    if not key and not all(m.startswith(ANTHROPIC_PREFIX) for m in used):
         sys.exit("Sem OPENROUTER_API_KEY (.env/env).")
+    if any(m.startswith(ANTHROPIC_PREFIX) for m in used):
+        _anthropic_client()  # falha já, se faltar a chave da Anthropic
     rng = random.Random(args.seed)
     cases = load_cases(args.corpus, None)
     # O arquivo vem agrupado por faixa de duração: embaralhar faz uma parada pelo teto de
@@ -365,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         messages = polish.build_messages(case["raw"], terms)
         case["gold"] = None
         if not args.no_judge:
-            gold = call(lineup.GOLD, messages, key, temperature=0.0)
+            gold = call(args.gold, messages, key, temperature=0.0)
             spent += gold.get("cost", 0.0)
             case["gold"] = polish.clean_output(gold.get("text", "")) or case["raw"]
         case["runs"] = {m: [] for m in args.models}
@@ -382,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         case["scores"] = {}
         if not args.no_judge:
             case["scores"], judge_cost = judge_blind(
-                case["raw"], case["gold"], case["outputs"], key, rng
+                case["raw"], case["gold"], case["outputs"], key, rng, args.judge
             )
             spent += judge_cost
         print(f"caso {n}/{len(cases)} ({case['id']}) · gasto US$ {spent:.4f}", flush=True)
@@ -390,8 +485,8 @@ def main(argv: list[str] | None = None) -> int:
     done = [c for c in cases if "runs" in c]
     report = {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "gold": None if args.no_judge else lineup.GOLD,
-        "judge": None if args.no_judge else lineup.JUDGE,
+        "gold": None if args.no_judge else args.gold,
+        "judge": None if args.no_judge else args.judge,
         "no_judge": args.no_judge,
         "prompt_id": prompt_id(),
         "vocabulary_terms": len(terms),  # só a contagem: os termos são dados do usuário

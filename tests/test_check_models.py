@@ -76,3 +76,16 @@ def test_strict_so_falha_com_problema(tmp_path, monkeypatch):
     monkeypatch.setattr(cm, "used_models", lambda: {"google/gemini-2.0-flash-001": ["a"]})
     assert cm.main([*args, "--strict"]) == 1
     assert cm.main(args) == 0  # sem --strict, só relata
+
+
+def test_modelo_da_api_da_anthropic_e_conferido_pelo_id_do_catalogo():
+    assert cm.openrouter_id("claude-haiku-5-5") == "anthropic/claude-haiku-5.5"
+    assert cm.openrouter_id("claude-opus-5") == "anthropic/claude-opus-5"
+    assert cm.openrouter_id(" Claude-Sonnet-4-6 ") == "anthropic/claude-sonnet-4.6"
+    assert cm.openrouter_id("meu-modelo") is None and cm.openrouter_id("") is None
+    assert cm.family(cm.openrouter_id("claude-haiku-5-5")) == (
+        "anthropic",
+        "claude-haiku",
+        (5, 5),
+        "",
+    )
