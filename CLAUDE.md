@@ -58,7 +58,9 @@ is the only module that knows providers (`polish.CATALOG`):
 - `"openrouter"` (cloud, default) — `google/gemini-3.1-flash-lite` (chosen by `bench/`); key
   from settings → `OPENROUTER_API_KEY` env → `.env`.
 - `"anthropic"` (cloud) — `claude-haiku-5-5` straight on the Anthropic API through the official
-  SDK (`anthropic`, imported lazily and preloaded in the background); its own key: settings →
+  SDK (`anthropic`: thousands of modules, so it is imported in the background and dictations
+  never wait for it — raw text with "carregando modelo", like the embedded model; the preload
+  also opens the connection with a free Models API call); its own key: settings →
   `ANTHROPIC_API_KEY` env → `.env`. Request shape lives in `polish.anthropic_params`
   (adaptive thinking at `effort: low`, picked by the corpus bench — with thinking disabled the
   model answered a question-shaped dictation as an assistant; no `temperature` — Haiku 5.5
@@ -67,8 +69,8 @@ is the only module that knows providers (`polish.CATALOG`):
 **One contract for every provider**, enforced once in `polish._polish` (adapters in
 `polish.ADAPTERS` only talk to the model): polish never raises nor blocks dictation — any
 failure pastes the raw text with a reason from the single vocabulary `polish.REASONS`; every
-output passes `check_output()` (empty, a lost voice command, or far longer than the dictation
-= an assistant-style answer → raw). HTTP uses stdlib `urllib` (ships in the frozen `.exe`)
+output passes `check_output()` (empty, a lost voice command, far longer than the dictation,
+or mostly made of words the dictation did not have = an assistant-style answer → raw). HTTP uses stdlib `urllib` (ships in the frozen `.exe`)
 under a **total** deadline (the request runs in a thread — `polish._within_deadline`, shared
 with the Anthropic adapter). The embedded model preloads in the
 background (`polish.preferences_loaded`) and dictations never wait for it: raw text with reason

@@ -769,6 +769,59 @@ onde o ditado cairia no cru, e custa 8,7 vezes o controle. Fica fora como padrã
   valor do padrão também passa a seguir o padrão; é o comportamento esperado para
   escolha de modelo.
 
+**Rodada 2 na nuvem: Claude Haiku 5.5 pela API da Anthropic (11/11/2026).** Pedida pelo
+usuário, que tem créditos na Anthropic e planeja o lançamento público. Mesma regra da
+rodada 1 (fixada em 24/09/2026), mesmo corpus (53 casos que chegam ao polimento), 3
+repetições intercaladas, semente `24092026`, prompt `42719d6e3477`. Gold e juiz desta vez:
+`claude-opus-5-5` com esforço alto (créditos da Anthropic em vez do OpenRouter) — é da
+mesma família de um candidato; como o candidato não venceu, o viés possível não muda o
+veredito. Custo: US$ 0,98 (mais US$ 0,04 do piloto de 2 casos). O Haiku foi chamado direto
+na API, com o pedido de produção (`polish.anthropic_params`).
+
+| Modelo | Geral | Fidelidade | Limpeza | P50 | P95 | > 4 s | Marcados | Estáveis | US$/mil ditados |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.1 Flash-Lite (controle) | 8,79 | 9,13 | 9,40 | 1,36 s | 1,86 s | 0,6% | 1 | 51/53 | 0,17 |
+| Haiku 5.5, raciocínio desligado | 8,45 | 8,85 | 9,00 | 1,18 s | 1,83 s | 0% | 2 | 28/53 | 0,11 |
+| Haiku 5.5, raciocínio adaptativo, esforço baixo | 8,68 | 9,25 | 9,21 | 1,10 s | 1,59 s | 0% | 1 | 39/53 | 0,11 |
+
+**Veredito pela regra: fica o 3.1 Flash-Lite como padrão.** O Haiku com esforço baixo
+passa em (1) (1 caso marcado, como o controle — o mesmo, uma autocorreção "no PDF não, no
+HTML"), em (2) (geral −0,11; fidelidade +0,12) e em (4) (nenhum erro), mas não em (3): o
+P50 caiu 19%, abaixo dos 20% exigidos. É empate. Caso a caso, na nota geral: vence 14,
+perde 16, empata 23. Ele varia mais entre repetições do mesmo ditado (a API não aceita
+`temperature` neste modelo).
+
+**O raciocínio desligado reprova.** Num ditado em forma de pergunta ("Eu quero saber
+exatamente…") o Haiku respondeu como assistente nas 3
+repetições ("sou um editor de texto, não tenho acesso ao seu projeto…"), com 1,4 a 2 vezes
+o tamanho do ditado — abaixo do limite da guarda de tamanho, então o app colaria a
+resposta. Com esforço baixo o modelo raciocina só nesses casos (698 tokens de raciocínio em
+159 chamadas) e devolve o ditado; nesse caso leva de 1,6 a 3,1 s.
+
+- [x] Provedor `anthropic` no app. *Evidência (`dd813bb`):* catálogo, chave própria, janela,
+  motivos "resposta cortada" e "recusado pelo modelo"; `tests/test_polish_anthropic.py`.
+- [x] Bench do corpus com modelos da Anthropic e vigilância de catálogo. *Evidência
+  (`a1a1978`):* `anthropic:<modelo>[@low|@off]` em candidatos, `--gold` e `--judge`;
+  relatório local `bench/results/polish_corpus_20261111-105845` (`.md`/`.json`).
+- [x] Padrão do pedido à Anthropic = raciocínio adaptativo com esforço baixo. *Evidência
+  (`5d322c9`):* `polish.ANTHROPIC_REQUEST_DEFAULTS`.
+- [x] Guarda para resposta de assistente do tamanho do ditado. *Evidência (`a5206e0`):*
+  `polish.check_output` descarta a resposta em que a maior parte das palavras não veio do
+  ditado (8 ou mais). Nas 807 respostas salvas das rodadas de 24/09 e 11/11 pega as 3 que
+  passavam e nenhuma edição legítima.
+- [x] O ditado não espera o SDK carregar. Medido em 11/11/2026 com a máquina carregada e o
+  antivírus em tempo real: `import anthropic` levou de 37 a 60 s (2.345 módulos; ~25 ms por
+  arquivo frio) e a 1ª chamada de um processo, de 1,4 a 2,0 s contra 1,1 s com a conexão
+  já aberta. O adaptador sobe o SDK em segundo plano e abre a conexão; até lá o ditado sai
+  cru com "carregando modelo". *Evidência (`049f177`):*
+  (`tests/test_polish_anthropic.py`, quatro testes de pré-carga).
+  - [ ] Medir o import com a máquina livre e decidir se o custo justifica trocar o SDK por
+    `urllib` (o adaptador HTTP não tem esse custo e cabe no `.exe` sem dependência nova).
+- [ ] Repetir a rodada (a regra pede 2ª rodada para trocar o padrão) e, se o resultado
+  apertar, confirmar com o juiz Gemini (~US$ 1,40 no OpenRouter, precisa de ok).
+- [ ] Decidir o provedor padrão do lançamento público (decisão de produto: quem instala
+  precisa de uma chave de qualquer forma).
+
 ### M3 — Candidato novo de transcrição
 
 O checkpoint atual continua sendo o controle especializado em PT-BR. Não foi

@@ -5,6 +5,28 @@ Mudanças relevantes para quem usa o app. Formato
 [SemVer](https://semver.org/lang/pt-BR/) (antes da 1.0, uma versão menor pode mudar
 comportamento). Termos como definidos em [GLOSSARY.md](GLOSSARY.md).
 
+## [Não lançado]
+
+### Novidades
+
+- **Polimento pela Anthropic**: quarto provedor do polimento, com o Claude Haiku 5.5 pela
+  API da Anthropic (Configurações → Polimento por LLM → Anthropic; chave própria, pelo
+  campo da janela ou `ANTHROPIC_API_KEY`). O padrão continua o OpenRouter com
+  `google/gemini-3.1-flash-lite`: no bench do corpus os dois empataram em qualidade, com
+  o Haiku cerca de 19% mais rápido.
+
+### Correções
+
+- O polimento não cola mais uma resposta "de assistente" do tamanho do ditado: se a maior
+  parte das palavras da resposta não veio do ditado, o texto sai sem polimento (motivo
+  "resposta alheia ao ditado").
+
+### Avaliação de modelos
+
+- Rodada de 11/11/2026 no corpus (53 casos, 3 repetições): `gemini-3.1-flash-lite` contra
+  o Claude Haiku 5.5 com e sem raciocínio. Resultado e regra em
+  `docs/PLANO_PROXIMOS_PASSOS.md` (M2).
+
 ## [0.3.0] - 2026-10-16
 
 Primeira versão numerada desde a reorganização em pacote (0.2.0, junho/2026). Reúne os
