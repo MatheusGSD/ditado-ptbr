@@ -726,24 +726,70 @@ class _AnthropicAdapter:
 
     O prazo é TOTAL, como no HTTP: a chamada roda numa thread e, passado o prazo, o
     ditado segue enquanto ela termina sozinha.
+
+    O SDK tem milhares de módulos: importá-lo leva de segundos a dezenas de segundos
+    (disco frio, antivírus). Por isso sobe em segundo plano (:meth:`preload`) e o ditado
+    nunca espera por ele — como no embarcado, enquanto não está pronto o texto sai cru
+    com "carregando modelo"; se o import falhou, "modelo indisponível", com nova
+    tentativa só depois de ``RETRY_AFTER_S``.
     """
 
+    RETRY_AFTER_S = 60.0
+    WARMUP_TIMEOUT_S = 5.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ready = False  # SDK importado (montar o cliente de uma chave é imediato)
+        self._loading = False
+        self._failed_at: float | None = None
+
     def generate(self, provider: Provider, messages: list[dict], text: str) -> str:
+        if not self._ready:
+            self.preload(provider)
+            raise NotReady(loading=self._loading)
         return _within_deadline(lambda: _anthropic_request(provider, messages), provider.timeout)
 
     def prepare(self, provider: Provider) -> None:
-        """Importa o SDK e monta o cliente; o modelo vive na nuvem."""
+        """Importa o SDK, monta o cliente e abre a conexão; levanta se o SDK não sobe.
+
+        A consulta ao modelo (API de modelos: sem tokens, sem texto do usuário) deixa a
+        conexão aberta — sem ela, a 1ª chamada do processo levou de 1,4 a 2,0 s contra 1,1 s.
+        Falhar nela não impede o polimento: chave ou modelo errados aparecem no ditado.
+        """
+        client = _anthropic_client(provider.api_key or "")
+        self._ready = True
         if provider.api_key:
-            _anthropic_client(provider.api_key)
+            try:
+                client.with_options(timeout=self.WARMUP_TIMEOUT_S).models.retrieve(provider.model)
+            except Exception as exc:  # rede, chave, modelo: o ditado dirá o motivo
+                print(f"[polish] Anthropic: aquecimento falhou ({exc})", flush=True)
 
     def preload(self, provider: Provider) -> bool:
-        """Importa o SDK em segundo plano: o 1º ditado não paga o import."""
-        if not provider.api_key or _anthropic_client.cache_info().currsize:
+        """Sobe o SDK em segundo plano, sem esperar; ``True`` se começou agora."""
+        if not provider.api_key:
             return False
+        with self._lock:
+            recent_failure = (
+                self._failed_at is not None
+                and time.monotonic() - self._failed_at < self.RETRY_AFTER_S
+            )
+            if self._ready or self._loading or recent_failure:
+                return False
+            self._loading = True
         threading.Thread(
-            target=lambda: self.prepare(provider), daemon=True, name="PolishAnthropicPreload"
+            target=self._load, args=(provider,), daemon=True, name="PolishAnthropicPreload"
         ).start()
         return True
+
+    def _load(self, provider: Provider) -> None:
+        try:
+            self.prepare(provider)
+            self._failed_at = None
+        except Exception as exc:  # SDK ausente ou quebrado: não tenta a cada ditado
+            self._failed_at = time.monotonic()
+            print(f"[polish] Anthropic: SDK não carregou ({exc})", flush=True)
+        finally:
+            self._loading = False
 
 
 # Adaptador de cada provedor do catálogo. Os testes trocam uma entrada por um falso.
@@ -885,8 +931,8 @@ def preferences_loaded(cfg: dict | None = None) -> None:
     """O app (re)leu as Configurações — na partida e a cada mudança do ``settings.json``.
 
     Com o polimento ligado, o provedor escolhido se prepara em segundo plano: o embarcado
-    carrega o modelo fora do caminho do ditado, o da Anthropic importa o SDK e o HTTP não
-    tem o que fazer. ``cfg`` =
+    carrega o modelo fora do caminho do ditado, o da Anthropic importa o SDK e abre a
+    conexão, e o HTTP não tem o que fazer. ``cfg`` =
     Configurações já lidas (senão lê agora). Nunca levanta nem espera.
     """
     try:

@@ -49,11 +49,24 @@ class FakeClient:
         return self.reply
 
 
+ADAPTER = polish.ADAPTERS["anthropic"]
+
+
 @pytest.fixture
 def client(monkeypatch):
+    """Cliente falso no lugar do SDK, com o adaptador já pronto (SDK "carregado")."""
     fake = FakeClient()
     monkeypatch.setattr(polish, "_anthropic_client", lambda api_key: fake)
+    monkeypatch.setattr(ADAPTER, "_ready", True)
     return fake
+
+
+@pytest.fixture
+def unloaded(monkeypatch):
+    """Adaptador como numa partida do app: SDK ainda não carregado."""
+    for name, value in (("_ready", False), ("_loading", False), ("_failed_at", None)):
+        monkeypatch.setattr(ADAPTER, name, value)
+    return ADAPTER
 
 
 @pytest.fixture
@@ -232,26 +245,75 @@ def test_porta_do_ditado_usa_a_anthropic_escolhida(prefs, client):
 # --- pré-carga --------------------------------------------------------------------------------
 
 
-def test_pre_carga_importa_o_sdk_uma_vez(monkeypatch):
-    built = threading.Event()
+def _wait(condition, timeout=2.0):
+    deadline = time.perf_counter() + timeout
+    while not condition() and time.perf_counter() < deadline:
+        time.sleep(0.01)
+    return condition()
 
-    class Cached:
-        def __init__(self):
-            self.size = 0
 
-        def __call__(self, api_key):
-            self.size = 1
-            built.set()
+def test_pre_carga_sobe_o_sdk_uma_vez_e_abre_a_conexao(unloaded, monkeypatch):
+    warmed = []
+    fake = FakeClient()
+    fake.models = types.SimpleNamespace(retrieve=warmed.append)
+    monkeypatch.setattr(polish, "_anthropic_client", lambda api_key: fake)
+    assert unloaded.preload(polish.provider_for("anthropic")) is False  # sem chave: nada a fazer
+    assert unloaded.preload(HAIKU) is True
+    assert _wait(lambda: unloaded._ready and not unloaded._loading)
+    assert warmed == ["claude-haiku-5-5"]  # consulta ao modelo: sem tokens, sem texto do usuário
+    assert fake.requests == []  # nenhum pedido de polimento
+    assert unloaded.preload(HAIKU) is False  # já pronto
 
-        def cache_info(self):
-            return types.SimpleNamespace(currsize=self.size)
 
-    monkeypatch.setattr(polish, "_anthropic_client", Cached())
-    adapter = polish.ADAPTERS["anthropic"]
-    assert adapter.preload(polish.provider_for("anthropic")) is False  # sem chave: nada a fazer
-    assert adapter.preload(HAIKU) is True
-    assert built.wait(2)
-    assert adapter.preload(HAIKU) is False  # cliente já montado
+def test_falha_no_aquecimento_nao_impede_o_polimento(unloaded, monkeypatch):
+    def offline(model):
+        raise anthropic.APIConnectionError(request=_REQUEST)
+
+    fake = FakeClient()
+    fake.models = types.SimpleNamespace(retrieve=offline)
+    monkeypatch.setattr(polish, "_anthropic_client", lambda api_key: fake)
+    unloaded.prepare(HAIKU)
+    assert polish.polish_with(HAIKU, "cru").text == "Limpo."
+
+
+def test_ditado_nao_espera_o_sdk_carregar(unloaded, monkeypatch):
+    release = threading.Event()
+    fake = FakeClient()
+    fake.models = types.SimpleNamespace(retrieve=lambda model: None)
+
+    def slow_import(api_key):
+        release.wait(2)  # o import do SDK pode levar dezenas de segundos
+        return fake
+
+    monkeypatch.setattr(polish, "_anthropic_client", slow_import)
+    started = time.perf_counter()
+    result = polish.polish_with(HAIKU, "cru")  # o 1º ditado dispara a carga e segue
+    assert time.perf_counter() - started < 0.5
+    assert result.text == "cru" and result.reason == "carregando modelo"
+    assert result.latency == {}  # nenhum LLM rodou: não entra na latência do polimento
+    assert polish.polish_with(HAIKU, "cru").reason == "carregando modelo"  # ainda subindo
+    release.set()
+    assert _wait(lambda: unloaded._ready and not unloaded._loading)
+    assert polish.polish_with(HAIKU, "cru").text == "Limpo."
+
+
+def test_sdk_que_nao_carrega_nao_e_tentado_a_cada_ditado(unloaded, monkeypatch):
+    attempts = []
+
+    def broken(api_key):
+        attempts.append(api_key)
+        raise ImportError("sem o pacote anthropic")
+
+    monkeypatch.setattr(polish, "_anthropic_client", broken)
+    assert polish.polish_with(HAIKU, "cru").reason == "carregando modelo"
+    assert _wait(lambda: unloaded._failed_at is not None and not unloaded._loading)
+    for _ in range(3):
+        result = polish.polish_with(HAIKU, "cru")
+        assert result.text == "cru" and result.reason == "modelo indisponível"
+    assert len(attempts) == 1  # sem tempestade de novas tentativas
+    monkeypatch.setattr(unloaded, "_failed_at", time.monotonic() - unloaded.RETRY_AFTER_S - 1)
+    assert unloaded.preload(HAIKU) is True  # passado o intervalo, tenta de novo
+    assert _wait(lambda: len(attempts) == 2 and not unloaded._loading)
 
 
 # --- janela -----------------------------------------------------------------------------------
