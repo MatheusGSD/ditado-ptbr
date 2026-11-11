@@ -85,12 +85,14 @@ def _history_item(entry: dict) -> dict:
     }
 
 
-# As preferências que ``Api.set_polish`` grava (inclusive o segredo, a chave do OpenRouter).
+# As preferências que ``Api.set_polish`` grava (inclusive os segredos, as chaves de API).
 _POLISH_KEYS = (
     "polish_enabled",
     "polish_provider",
     "openrouter_model",
     "openrouter_api_key",
+    "anthropic_model",
+    "anthropic_api_key",
     "local_endpoint",
     "local_model",
     "embedded_model",
@@ -656,24 +658,31 @@ class Api:
 
     # ----------------------------------------------------------- polimento (LLM)
     def get_polish(self) -> dict:
-        """Estado do polimento por LLM. NUNCA devolve a chave — só ``key_set``.
+        """Estado do polimento por LLM. NUNCA devolve uma chave — só ``key_set`` /
+        ``anthropic_key_set``.
 
-        Os três provedores vêm resolvidos pelo provedor de polimento (padrões do catálogo
-        no que o usuário deixou vazio), porque a tela mostra os três.
+        Todos os provedores vêm resolvidos pelo provedor de polimento (padrões do catálogo
+        no que o usuário deixou vazio), porque a tela mostra todos.
         """
         from .. import polish
 
         cfg = settings.load_settings()
         cloud = polish.current(cfg, provider_id="openrouter")
+        anthropic = polish.current(cfg, provider_id="anthropic")
         local = polish.current(cfg, provider_id="local")
         embedded = polish.current(cfg, provider_id="embedded")
         return {
             "enabled": bool(cfg.get("polish_enabled")),
-            "provider": polish.current(cfg).id,  # "embedded" | "local" | "openrouter"
+            # "embedded" | "local" | "openrouter" | "anthropic"
+            "provider": polish.current(cfg).id,
             # OpenRouter (nuvem)
             "model": cloud.model,
             "models": list(polish.CATALOG["openrouter"].suggested_models),
             "key_set": not cloud.missing_key,  # chave: settings → env → .env
+            # Anthropic (nuvem, API direta)
+            "anthropic_model": anthropic.model,
+            "anthropic_models": list(polish.CATALOG["anthropic"].suggested_models),
+            "anthropic_key_set": not anthropic.missing_key,
             # Servidor local (offline: Ollama/llama-server)
             "local_endpoint": local.endpoint,
             "local_model": local.model,
@@ -687,10 +696,11 @@ class Api:
         """Persiste config do polimento e devolve ``get_polish()``.
 
         Aceita ``polish_enabled`` / ``polish_provider`` (um id do catálogo) /
-        ``openrouter_model`` / ``openrouter_api_key`` / ``local_endpoint`` / ``local_model``
-        / ``embedded_model``; as outras chaves são ignoradas. Campos ausentes não mudam;
-        texto vazio = o padrão do provedor — e, na chave do OpenRouter, apagá-la: este é o
-        único caminho que muda o segredo, e só quando o campo vem no pedido. A checagem é a
+        ``openrouter_model`` / ``openrouter_api_key`` / ``anthropic_model`` /
+        ``anthropic_api_key`` / ``local_endpoint`` / ``local_model`` / ``embedded_model``; as
+        outras chaves são ignoradas. Campos ausentes não mudam; texto vazio = o padrão do
+        provedor — e, numa chave de API, apagá-la: este é o único caminho que muda um
+        segredo, e só quando o campo vem no pedido. A checagem é a
         do esquema de preferências: um valor inválido recusa o pedido inteiro e o retorno
         traz ``error`` (mensagem PT-BR) junto do estado, que segue o gravado. Recebe um
         dict porque é assim que o pywebview repassa os argumentos do JS.

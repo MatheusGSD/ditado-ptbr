@@ -357,12 +357,13 @@ def test_sai_da_maquina_so_http_para_fora():
 
 
 def test_catalogo_ids_rotulos_e_padroes():
-    assert set(polish.PROVIDERS) == {"embedded", "local", "openrouter"}
+    assert set(polish.PROVIDERS) == {"embedded", "local", "openrouter", "anthropic"}
     assert polish.DEFAULT_PROVIDER in polish.PROVIDERS
     assert {pid: info.label for pid, info in polish.CATALOG.items()} == {
         "embedded": "modelo embarcado",
         "local": "servidor local",
         "openrouter": "OpenRouter",
+        "anthropic": "Anthropic",
     }
     for pid, info in polish.CATALOG.items():
         assert info.id == pid and info.timeout > 0
@@ -370,6 +371,7 @@ def test_catalogo_ids_rotulos_e_padroes():
         assert pid in polish.ADAPTERS  # todo provedor tem adaptador
     assert polish.CATALOG["openrouter"].endpoint == polish.OPENROUTER_ENDPOINT
     assert polish.CATALOG["local"].endpoint == polish.DEFAULT_LOCAL_ENDPOINT
+    assert polish.CATALOG["anthropic"].endpoint == polish.ANTHROPIC_ENDPOINT
     assert polish.CATALOG["embedded"].endpoint == ""  # não fala HTTP
 
 

@@ -51,7 +51,7 @@ def test_troca_de_modo_vale_no_proximo_item_da_fila(monkeypatch, quiet):
 
     modos = iter([True, False])  # a bandeja desliga o polimento entre os dois ditados
     monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": next(modos, False)})
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg, provider_id="openrouter": "KEY")
     monkeypatch.setitem(polish.ADAPTERS, "openrouter", _Polidor())
     monkeypatch.setattr(appmod, "transcribe", lambda *a, **k: "cru")
     monkeypatch.setattr(appmod.dictionary, "load", lambda: [])
@@ -86,7 +86,7 @@ def test_troca_de_modo_vale_no_proximo_item_da_fila(monkeypatch, quiet):
 
 
 def test_bandeja_liga_e_desliga_o_polimento(data_dir, monkeypatch, quiet):
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg, provider_id="openrouter": "KEY")
     app = _app()
     app._menu_mode_polish(None, None)
     assert settings.load_settings()["polish_enabled"] is True
@@ -99,7 +99,7 @@ def test_bandeja_liga_e_desliga_o_polimento(data_dir, monkeypatch, quiet):
 
 
 def test_bandeja_avisa_quando_falta_a_chave(data_dir, monkeypatch, quiet):
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: None)
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg, provider_id="openrouter": None)
     _app()._menu_mode_polish(None, None)
     assert "falta a chave do OpenRouter" in quiet[-1]
 
@@ -137,7 +137,7 @@ def test_bandeja_segue_de_pe_quando_a_gravacao_e_recusada(data_dir, monkeypatch,
 
 
 def test_servidor_local_dispensa_a_chave(data_dir, monkeypatch, quiet):
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: None)
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg, provider_id="openrouter": None)
     settings.save_settings({"polish_provider": "local"})
     _app()._menu_mode_polish(None, None)
     assert quiet[-1] == "Com polimento (servidor local) a partir do próximo ditado."

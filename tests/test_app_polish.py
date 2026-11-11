@@ -84,7 +84,7 @@ def test_process_audio_captura_latency(monkeypatch, worker):
 def test_polimento_chamado_entra_na_latencia_e_publica_o_status(monkeypatch, worker):
     worker.transcribed("cru")
     monkeypatch.setattr(settings, "load_settings", lambda: {"polish_enabled": True})
-    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg: "KEY")
+    monkeypatch.setattr(polish, "resolve_api_key", lambda cfg, provider_id="openrouter": "KEY")
     status = []
     monkeypatch.setattr(ipc, "write_status", lambda state, *a, **k: status.append(state))
 

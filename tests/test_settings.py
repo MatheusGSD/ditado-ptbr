@@ -209,7 +209,7 @@ def test_mensagem_diz_o_que_vale(data_dir):
     )
     with pytest.raises(settings.InvalidPreference) as exc:
         settings.save_settings({"polish_provider": "foo"})
-    assert "use embedded, local ou openrouter" in str(exc.value)
+    assert "use embedded, local, openrouter ou anthropic" in str(exc.value)
 
 
 def test_endereco_do_servidor_local(data_dir):
@@ -263,12 +263,14 @@ def test_load_tolera_json_corrompido(data_dir):
 # --- segredos -----------------------------------------------------------------------------
 
 
-def test_without_secrets_tira_a_chave_do_openrouter(data_dir):
-    settings.save_settings({"openrouter_api_key": "sk-x", "device": "cpu"})
+def test_without_secrets_tira_as_chaves_de_api(data_dir):
+    settings.save_settings(
+        {"openrouter_api_key": "sk-x", "anthropic_api_key": "sk-ant-x", "device": "cpu"}
+    )
     cfg = settings.without_secrets(settings.load_settings())
-    assert "openrouter_api_key" not in cfg
+    assert "openrouter_api_key" not in cfg and "anthropic_api_key" not in cfg
     assert cfg["device"] == "cpu"
-    assert set(cfg) == set(settings.defaults()) - {"openrouter_api_key"}
+    assert set(cfg) == set(settings.defaults()) - {"openrouter_api_key", "anthropic_api_key"}
     assert settings.without_secrets({"openrouter_api_key": "", "hotkey": "f9"}) == {"hotkey": "f9"}
 
 

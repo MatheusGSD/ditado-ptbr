@@ -27,13 +27,15 @@ o motivo (:data:`REASONS`) — o polimento nunca levanta nem trava o ditado.
 
 Adaptadores (a costura — :class:`Adapter`, registrados em :data:`ADAPTERS`): HTTP
 (``chat/completions`` OpenAI-compatível via ``urllib``, só stdlib, cabe no ``.exe``) para
-a nuvem (OpenRouter) e para um servidor na própria máquina (Ollama/llama-server); e o
+a nuvem (OpenRouter) e para um servidor na própria máquina (Ollama/llama-server); a API da
+Anthropic pelo SDK oficial (``anthropic``, importado só quando esse provedor é usado); e o
 embarcado (``polish_local``, LLM da Hugging Face no próprio processo). O MECANISMO do
 prazo é de cada adaptador; o motivo registrado é o mesmo ("prazo total").
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -57,6 +59,19 @@ DEFAULT_MODEL = "google/gemini-3.1-flash-lite"
 DEFAULT_TIMEOUT = (
     4.0  # teto curto na nuvem: o modelo padrão responde ~1-2s; acima disso, cola o cru
 )
+
+# Provedor em nuvem (API da Anthropic, direto, pelo SDK oficial) — exige chave de API.
+# O endereço só diz para onde o texto vai (``destination``); quem fala com a API é o SDK.
+ANTHROPIC_ENDPOINT = "https://api.anthropic.com"
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
+SUGGESTED_ANTHROPIC_MODELS = ["claude-haiku-5-5"]
+# Teto da resposta (a API exige um). Folgado: um ditado longo limpo cabe com sobra, e uma
+# resposta cortada no teto nunca é colada ("resposta cortada").
+ANTHROPIC_MAX_TOKENS = 16000
+# Como o modelo é chamado. Sem ``temperature``: o Haiku 5.5 recusa (400) valores fora do
+# padrão. O raciocínio vem ligado por padrão nele e custa latência; limpar um ditado não
+# precisa dele. ``Provider.extra`` sobrescreve (o bench compara as variantes).
+ANTHROPIC_REQUEST_DEFAULTS = {"thinking": {"type": "disabled"}}
 
 # Provedor local (servidor OpenAI-compatível: Ollama em :11434, llama-server em
 # :8080). NÃO exige chave — preserva o modo 100% offline. Timeout maior porque um
@@ -143,7 +158,7 @@ _MAX_GROWTH_SLACK = 40  # caracteres: dá margem aos ditados curtos
 
 # Motivos de um polimento que caiu na transcrição crua — vocabulário ÚNICO, para todo
 # provedor (vai para ``model_info["polish"]["reason"]`` e para a telemetria). Além destes:
-# "HTTP <código>" (o servidor recusou) e "erro: <tipo da exceção>" (falha não prevista).
+# "HTTP <código>" (o servidor recusou o pedido) e "erro: <tipo da exceção>" (falha não prevista).
 REASONS = (
     "sem chave",  # HTTP para fora da máquina sem chave: nem é tentado
     "carregando modelo",  # embarcado ainda subindo: o ditado não espera
@@ -152,6 +167,8 @@ REASONS = (
     "tempo esgotado",  # HTTP: o socket expirou numa operação
     "sem conexão",  # HTTP: servidor fora do ar / sem rede
     "resposta inesperada",  # HTTP: resposta fora do formato OpenAI
+    "resposta cortada",  # o modelo parou no teto de tokens: texto incompleto não é colado
+    "recusado pelo modelo",  # o provedor se recusou a responder (filtro de segurança)
     "resposta vazia",  # guarda: o modelo não devolveu texto
     "comando de voz perdido",  # guarda: o LLM comeu ou executou um comando de voz
     "saída desproporcional",  # guarda: resposta de assistente em vez de edição
@@ -225,8 +242,14 @@ def check_output(raw: str, polished: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Chave do OpenRouter
+# Chaves de API (provedores na nuvem)
 # ---------------------------------------------------------------------------
+
+# Provedor → (preferência secreta nas Configurações, variável de ambiente / ``.env``).
+_KEY_SOURCES = {
+    "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY"),
+    "anthropic": ("anthropic_api_key", "ANTHROPIC_API_KEY"),
+}
 
 
 def _read_env_file_key(name: str) -> str | None:
@@ -261,13 +284,22 @@ def _read_env_file_key(name: str) -> str | None:
     return None
 
 
-def resolve_api_key(settings_dict: dict | None = None) -> str | None:
-    """Chave do OpenRouter na ordem: settings → variável de ambiente → ``.env``."""
+def resolve_api_key(
+    settings_dict: dict | None = None, provider_id: str = "openrouter"
+) -> str | None:
+    """Chave de um provedor na nuvem, na ordem: settings → variável de ambiente → ``.env``.
+
+    ``provider_id`` = "openrouter" (padrão) ou "anthropic"; outro id não tem chave (``None``).
+    """
+    source = _KEY_SOURCES.get(provider_id)
+    if source is None:
+        return None
+    pref, env = source
     if settings_dict:
-        key = (settings_dict.get("openrouter_api_key") or "").strip()
+        key = (settings_dict.get(pref) or "").strip()
         if key:
             return key
-    return os.getenv("OPENROUTER_API_KEY") or _read_env_file_key("OPENROUTER_API_KEY")
+    return os.getenv(env) or _read_env_file_key(env)
 
 
 def _is_local_endpoint(endpoint: str) -> bool:
@@ -293,7 +325,9 @@ class ProviderInfo:
     default_model: str
     suggested_models: tuple[str, ...]
     timeout: float  # prazo total padrão de uma chamada (s)
-    endpoint: str = ""  # HTTP: URL chat/completions padrão; vazio = não é HTTP
+    # Para onde a chamada vai: URL chat/completions (HTTP) ou a API do provedor (Anthropic);
+    # vazio = nada sai do processo (embarcado).
+    endpoint: str = ""
 
 
 # Cada adaptador declara os próprios padrões (HTTP aqui; embarcado em ``polish_local``);
@@ -322,6 +356,14 @@ CATALOG: dict[str, ProviderInfo] = {
         DEFAULT_TIMEOUT,
         OPENROUTER_ENDPOINT,
     ),
+    "anthropic": ProviderInfo(
+        "anthropic",
+        "Anthropic",
+        DEFAULT_ANTHROPIC_MODEL,
+        tuple(SUGGESTED_ANTHROPIC_MODELS),
+        DEFAULT_TIMEOUT,
+        ANTHROPIC_ENDPOINT,
+    ),
 }
 PROVIDERS = tuple(CATALOG)  # ids válidos para ``settings.polish_provider``
 DEFAULT_PROVIDER = "openrouter"  # id ausente, vazio ou desconhecido nas Configurações
@@ -337,26 +379,26 @@ class Provider:
     id: str  # chave do CATALOG
     model: str
     timeout: float  # prazo total de uma chamada (s)
-    endpoint: str = ""  # HTTP: URL chat/completions
-    api_key: str | None = field(default=None, repr=False)  # HTTP: chave (nunca no log)
+    endpoint: str = ""  # HTTP: URL chat/completions; Anthropic: a API (só informa o destino)
+    api_key: str | None = field(default=None, repr=False)  # nuvem: chave (nunca no log)
     device: str | None = None  # embarcado: None = automático (config.get_device)
     max_new_tokens: int = polish_local.DEFAULT_MAX_NEW_TOKENS  # embarcado: teto de tokens
-    extra: dict | None = None  # HTTP: campos extras no payload (roteamento do bench)
+    extra: dict | None = None  # nuvem: campos extras no pedido (roteamento/raciocínio; bench)
 
     @property
     def label(self) -> str:
-        """Rótulo PT-BR do catálogo ("OpenRouter", "servidor local", "modelo embarcado")."""
+        """Rótulo PT-BR do catálogo ("OpenRouter", "Anthropic", "servidor local"...)."""
         info = CATALOG.get(self.id)
         return info.label if info else self.id
 
     @property
     def leaves_machine(self) -> bool:
-        """HTTP para um endereço fora desta máquina: o texto do ditado sai do computador."""
+        """Chamada para fora desta máquina: o texto do ditado sai do computador."""
         return bool(self.endpoint) and not _is_local_endpoint(self.endpoint)
 
     @property
     def missing_key(self) -> bool:
-        """HTTP para fora desta máquina sem chave: o polimento nem é tentado ("sem chave").
+        """Chamada para fora desta máquina sem chave: o polimento nem é tentado ("sem chave").
 
         A nuvem sempre exige chave; o servidor local, só se o endereço não for desta máquina.
         """
@@ -404,20 +446,20 @@ def _choice(cfg: dict, key: str) -> str | None:
 def current(cfg: dict | None = None, *, provider_id: str | None = None) -> Provider:
     """O provedor das Configurações (ligado ou não), resolvido.
 
-    Padrões do catálogo no que estiver vazio, chave do OpenRouter (Configurações →
+    Padrões do catálogo no que estiver vazio, a chave do provedor na nuvem (Configurações →
     ambiente → ``.env``) e, no embarcado, o dispositivo escolhido para os modelos
     (``settings.effective_device()``, o mesmo do Whisper; "auto" → ``None``).
     ``cfg`` = Configurações já lidas (senão lê agora). ``provider_id`` pede outro provedor
-    que não o escolhido (a janela mostra os três). Id ausente/desconhecido →
+    que não o escolhido (a janela mostra todos). Id ausente/desconhecido →
     :data:`DEFAULT_PROVIDER`.
     """
     cfg = settings.load_settings() if cfg is None else cfg
     pid = provider_id or cfg.get("polish_provider")
     if not isinstance(pid, str) or pid not in CATALOG:
         pid = DEFAULT_PROVIDER
-    if pid == "openrouter":
+    if pid in _KEY_SOURCES:  # nuvem: o modelo escolhido e a chave do próprio provedor
         return provider_for(
-            pid, model=_choice(cfg, "openrouter_model"), api_key=resolve_api_key(cfg)
+            pid, model=_choice(cfg, f"{pid}_model"), api_key=resolve_api_key(cfg, pid)
         )
     if pid == "local":
         return provider_for(
@@ -432,7 +474,7 @@ def destination(cfg: dict | None = None) -> str:
     """Para onde o texto dos ditados sai desta máquina com as Configurações; "" = não sai.
 
     Só o polimento ligado num servidor fora daqui manda texto para fora: a nuvem (o rótulo
-    do catálogo, "OpenRouter") ou um servidor noutro endereço (o host dele). A chave não
+    do catálogo, "OpenRouter" ou "Anthropic") ou um servidor noutro endereço (o host dele). A chave não
     conta: sem ela o polimento nem é tentado, mas mandar para fora já é a escolha feita.
     ``cfg`` = Configurações já lidas (senão lê agora).
     """
@@ -476,6 +518,18 @@ class UnexpectedResponse(Exception):
     """Resposta fora do formato esperado (JSON quebrado, sem ``choices``...)."""
 
 
+class ProviderFailure(Exception):
+    """Falha que o adaptador já sabe nomear no vocabulário de :data:`REASONS`.
+
+    Para adaptadores que não falam ``urllib`` (o SDK da Anthropic tem as próprias
+    exceções): traduzem aqui e o contrato registra ``reason`` como está.
+    """
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(detail or reason)
+        self.reason = reason
+
+
 class Adapter(Protocol):
     """O que um adaptador de provedor faz — e só isso.
 
@@ -490,7 +544,8 @@ class Adapter(Protocol):
         ``messages``). Levanta em falha: :class:`DeadlineExceeded` passado o prazo,
         :class:`NotReady` sem modelo pronto (nunca espera carregar),
         :class:`UnexpectedResponse` fora do formato; qualquer outra exceção vira
-        "erro: <tipo>" (exceto as de rede do ``urllib``, com motivo próprio).
+        "erro: <tipo>" (exceto as de rede do ``urllib`` e :class:`ProviderFailure`, que
+        já trazem o motivo).
         """
         ...
 
@@ -501,6 +556,30 @@ class Adapter(Protocol):
     def preload(self, provider: Provider) -> bool:
         """Começa a preparar em segundo plano sem esperar; ``True`` se começou agora."""
         ...
+
+
+def _within_deadline(call: Callable[[], str], timeout: float) -> str:
+    """``call()`` sob um prazo TOTAL de ``timeout`` segundos (roda numa thread).
+
+    Passado o prazo levanta :class:`DeadlineExceeded` e a thread termina sozinha; uma
+    exceção de ``call`` sobe aqui, nunca morre na thread.
+    """
+    outcome: dict = {}
+
+    def _run() -> None:
+        try:
+            outcome["reply"] = call()
+        except BaseException as exc:  # sobe no ditado como falha
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_run, daemon=True, name="PolishRequest")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise DeadlineExceeded(f"passou do prazo de {timeout:.1f} s")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["reply"]
 
 
 def _request(provider: Provider, messages: list[dict]) -> str:
@@ -535,22 +614,7 @@ class _HttpAdapter:
     """
 
     def generate(self, provider: Provider, messages: list[dict], text: str) -> str:
-        outcome: dict = {}
-
-        def _run() -> None:
-            try:
-                outcome["reply"] = _request(provider, messages)
-            except BaseException as exc:  # sobe no ditado como falha, nunca morre na thread
-                outcome["error"] = exc
-
-        worker = threading.Thread(target=_run, daemon=True, name="PolishRequest")
-        worker.start()
-        worker.join(provider.timeout)
-        if worker.is_alive():
-            raise DeadlineExceeded(f"passou do prazo de {provider.timeout:.1f} s")
-        if "error" in outcome:
-            raise outcome["error"]
-        return outcome["reply"]
+        return _within_deadline(lambda: _request(provider, messages), provider.timeout)
 
     def prepare(self, provider: Provider) -> None:
         """Nada a carregar: o modelo vive no servidor."""
@@ -561,11 +625,99 @@ class _HttpAdapter:
 
 _HTTP = _HttpAdapter()
 
+
+def anthropic_params(provider: Provider, messages: list[dict]) -> dict:
+    """Os parâmetros de ``messages.create`` para ``messages`` (as de :func:`build_messages`).
+
+    Na API da Anthropic o system prompt é um campo à parte e os turnos alternam
+    user/assistant (os exemplos few-shot seguem como turnos; o último é o ditado).
+    """
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    turns = [
+        {"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"
+    ]
+    return {
+        "model": provider.model,
+        "max_tokens": ANTHROPIC_MAX_TOKENS,
+        "system": system,
+        "messages": turns,
+        **ANTHROPIC_REQUEST_DEFAULTS,
+        **(provider.extra or {}),
+    }
+
+
+def anthropic_reply(response) -> str:
+    """O texto de uma resposta de ``messages.create``; levanta se ela não serve de edição.
+
+    Lê os blocos pelo tipo (com raciocínio ligado a resposta começa por blocos
+    ``thinking``). Recusa do provedor e resposta cortada no teto de tokens não são
+    edição: um ditado pela metade nunca é colado.
+    """
+    if response.stop_reason == "refusal":
+        raise ProviderFailure("recusado pelo modelo")
+    if response.stop_reason == "max_tokens":
+        raise ProviderFailure("resposta cortada")
+    return "".join(block.text for block in response.content if block.type == "text")
+
+
+@functools.lru_cache(maxsize=2)
+def _anthropic_client(api_key: str):
+    """Cliente do SDK para ``api_key``, reaproveitado entre ditados (conexão mantida).
+
+    Sem novas tentativas: o ditado não espera — uma falha cola a transcrição crua.
+    """
+    import anthropic  # adiado: só quem usa este provedor paga o import
+
+    return anthropic.Anthropic(api_key=api_key, max_retries=0)
+
+
+def _anthropic_request(provider: Provider, messages: list[dict]) -> str:
+    """Uma chamada à API da Anthropic; devolve o texto da resposta (levanta em falha)."""
+    import anthropic
+
+    client = _anthropic_client(provider.api_key).with_options(timeout=provider.timeout)
+    try:
+        response = client.messages.create(**anthropic_params(provider, messages))
+    except anthropic.APITimeoutError as exc:  # antes de APIConnectionError (é subclasse)
+        raise ProviderFailure("tempo esgotado", str(exc)) from exc
+    except anthropic.APIConnectionError as exc:
+        raise ProviderFailure("sem conexão", str(exc)) from exc
+    except anthropic.APIStatusError as exc:  # 400 (pedido), 401 (chave), 429, 5xx...
+        raise ProviderFailure(f"HTTP {exc.status_code}", exc.message) from exc
+    return anthropic_reply(response)
+
+
+class _AnthropicAdapter:
+    """Adaptador da API da Anthropic (Messages), pelo SDK oficial.
+
+    O prazo é TOTAL, como no HTTP: a chamada roda numa thread e, passado o prazo, o
+    ditado segue enquanto ela termina sozinha.
+    """
+
+    def generate(self, provider: Provider, messages: list[dict], text: str) -> str:
+        return _within_deadline(lambda: _anthropic_request(provider, messages), provider.timeout)
+
+    def prepare(self, provider: Provider) -> None:
+        """Importa o SDK e monta o cliente; o modelo vive na nuvem."""
+        if provider.api_key:
+            _anthropic_client(provider.api_key)
+
+    def preload(self, provider: Provider) -> bool:
+        """Importa o SDK em segundo plano: o 1º ditado não paga o import."""
+        if not provider.api_key or _anthropic_client.cache_info().currsize:
+            return False
+        threading.Thread(
+            target=lambda: self.prepare(provider), daemon=True, name="PolishAnthropicPreload"
+        ).start()
+        return True
+
+
 # Adaptador de cada provedor do catálogo. Os testes trocam uma entrada por um falso.
 ADAPTERS: dict[str, Adapter] = {
     "embedded": polish_local,
     "local": _HTTP,
     "openrouter": _HTTP,
+    "anthropic": _AnthropicAdapter(),
 }
 
 
@@ -605,6 +757,8 @@ def _failure_reason(exc: BaseException) -> str:
         return "carregando modelo" if exc.loading else "modelo indisponível"
     if isinstance(exc, UnexpectedResponse):
         return "resposta inesperada"
+    if isinstance(exc, ProviderFailure):
+        return exc.reason
     if isinstance(exc, urllib.error.HTTPError):
         return f"HTTP {exc.code}"
     if isinstance(exc, TimeoutError):  # socket.timeout é TimeoutError desde o 3.10
@@ -697,7 +851,8 @@ def preferences_loaded(cfg: dict | None = None) -> None:
     """O app (re)leu as Configurações — na partida e a cada mudança do ``settings.json``.
 
     Com o polimento ligado, o provedor escolhido se prepara em segundo plano: o embarcado
-    carrega o modelo fora do caminho do ditado; o HTTP não tem o que fazer. ``cfg`` =
+    carrega o modelo fora do caminho do ditado, o da Anthropic importa o SDK e o HTTP não
+    tem o que fazer. ``cfg`` =
     Configurações já lidas (senão lê agora). Nunca levanta nem espera.
     """
     try:

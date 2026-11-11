@@ -16,8 +16,9 @@ checagem (valida e normaliza) e se é segredo. Interface:
 - :func:`save_settings` — checa o pedido INTEIRO antes de tocar no arquivo: um valor
   inválido levanta :class:`InvalidPreference` (mensagem PT-BR com a chave) e nada é
   gravado. Chave desconhecida é ignorada.
-- :func:`without_secrets` — as preferências sem os segredos (a chave do OpenRouter): o
-  que a janela pode ver e o que o caminho genérico de gravação aceita.
+- :func:`without_secrets` — as preferências sem os segredos (as chaves de API do
+  OpenRouter e da Anthropic): o que a janela pode ver e o que o caminho genérico de
+  gravação aceita.
 - :func:`defaults` e :func:`effective_device`.
 
 Padrão com dono em outro módulo não é copiado: os limiares do VAD referenciam
@@ -255,6 +256,8 @@ _SCHEMA: dict[str, Pref] = {
     "openrouter_model": Pref("", _provider_text("openrouter", "default_model")),
     # Definida pela janela (Api.set_polish); fallback a env/.env via polish.resolve_api_key.
     "openrouter_api_key": Pref("", _text, secret=True),
+    "anthropic_model": Pref("", _provider_text("anthropic", "default_model")),
+    "anthropic_api_key": Pref("", _text, secret=True),  # idem: janela, senão env/.env
     "local_endpoint": Pref("", _http_url(_provider_text("local", "endpoint"))),
     "local_model": Pref("", _provider_text("local", "default_model")),
     "embedded_model": Pref("", _provider_text("embedded", "default_model")),
@@ -301,7 +304,7 @@ def defaults() -> dict:
 
 
 def without_secrets(prefs: dict) -> dict:
-    """``prefs`` sem as chaves secretas (a chave do OpenRouter).
+    """``prefs`` sem as chaves secretas (as chaves de API do OpenRouter e da Anthropic).
 
     É o que a janela pode ver (``Api.get_settings``) e o que a gravação genérica dela
     aceita (``Api.save_settings``): um segredo só muda por um caminho explícito

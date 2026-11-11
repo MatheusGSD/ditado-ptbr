@@ -605,7 +605,7 @@
   /* O atributo hidden (do JS setPolishProvider) precisa vencer o display:flex acima:
      a regra de UA [hidden]{display:none} é de origem user-agent e perde para esta
      classe de autor. Sem isto, os campos dos provedores não-selecionados aparecem
-     todos juntos (Embarcado + Servidor + OpenRouter). */
+     todos juntos (Embarcado + Servidor + OpenRouter + Anthropic). */
   .sub-row[hidden] { display: none; }
   .sub-row .label { font-size: 13px; font-weight: 550; color: var(--ink); }
 
@@ -975,7 +975,7 @@
           </div>
         </div>
 
-        <!-- 5. Polimento por LLM (provedor: embarcado | servidor local | OpenRouter) -->
+        <!-- 5. Polimento por LLM (provedor: embarcado | servidor local | OpenRouter | Anthropic) -->
         <div class="settings-section" id="sec-polish">
           <p class="section-cap">Polimento por LLM</p>
           <div class="card">
@@ -998,6 +998,7 @@
                   <button id="prov-embedded" aria-pressed="false">Embarcado</button>
                   <button id="prov-local" aria-pressed="false">Servidor</button>
                   <button id="prov-openrouter" aria-pressed="true">OpenRouter</button>
+                  <button id="prov-anthropic" aria-pressed="false">Anthropic</button>
                 </div>
               </div>
               <!-- Embarcado: modelo HF carregado no app (como o Whisper), sem chave -->
@@ -1016,6 +1017,16 @@
                 <span class="label">Modelo</span>
                 <input class="field" id="inp-or-model" type="text" list="or-models" aria-label="Modelo do OpenRouter" placeholder="google/gemini-3.1-flash-lite" />
                 <datalist id="or-models"></datalist>
+              </div>
+              <!-- Anthropic (nuvem, API direta): chave + modelo -->
+              <div class="sub-row prov-anthropic" hidden>
+                <span class="label">Chave da API</span>
+                <input class="field" id="inp-anthropic-key" type="password" autocomplete="off" aria-label="Chave da API da Anthropic" placeholder="sk-ant-..." value="" />
+              </div>
+              <div class="sub-row prov-anthropic" hidden>
+                <span class="label">Modelo</span>
+                <input class="field" id="inp-anthropic-model" type="text" list="anthropic-models" aria-label="Modelo da Anthropic" placeholder="claude-haiku-5-5" />
+                <datalist id="anthropic-models"></datalist>
               </div>
               <!-- Local (offline: Ollama/llama-server): endereço + modelo, sem chave -->
               <div class="sub-row prov-local" hidden>
@@ -1823,6 +1834,15 @@ function applyPolish(p) {
   }
   const key = document.getElementById("inp-or-key");
   if (key) { key.value = ""; key.placeholder = p.key_set ? "•••••••• configurada" : "sk-or-..."; }
+  // Anthropic (nuvem, API direta): modelo + chave, como no OpenRouter.
+  const am = document.getElementById("inp-anthropic-model");
+  if (am && p.anthropic_model) am.value = p.anthropic_model;
+  const adl = document.getElementById("anthropic-models");
+  if (adl && Array.isArray(p.anthropic_models)) {
+    adl.innerHTML = p.anthropic_models.map(m => `<option value="${escapeHTML(m)}"></option>`).join("");
+  }
+  const akey = document.getElementById("inp-anthropic-key");
+  if (akey) { akey.value = ""; akey.placeholder = p.anthropic_key_set ? "•••••••• configurada" : "sk-ant-..."; }
   // Servidor local (offline): endereço + modelo.
   const lep = document.getElementById("inp-local-endpoint");
   if (lep && p.local_endpoint) lep.value = p.local_endpoint;
@@ -1848,6 +1868,7 @@ function setPolishProvider(provider) {
     embedded: { btn: "prov-embedded", rows: "prov-embedded" },
     local: { btn: "prov-local", rows: "prov-local" },
     openrouter: { btn: "prov-openrouter", rows: "prov-or" },
+    anthropic: { btn: "prov-anthropic", rows: "prov-anthropic" },
   };
   for (const [name, g] of Object.entries(groups)) {
     const btn = document.getElementById(g.btn);
@@ -1984,6 +2005,7 @@ if (swPolish) {
         if (r) {
           applyPolish(r);
           if (next && r.provider === "openrouter" && !r.key_set) { toast("Ligado — informe a chave do OpenRouter abaixo"); return; }
+          if (next && r.provider === "anthropic" && !r.anthropic_key_set) { toast("Ligado — informe a chave da Anthropic abaixo"); return; }
         }
       } catch (e) {
         swPolish.setAttribute("aria-checked", String(on));  // reverte
@@ -2025,8 +2047,28 @@ if (inpKey) inpKey.addEventListener("change", async () => {
   toast("Chave salva");
 });
 
-// Provedor (Embarcado | Servidor | OpenRouter): troca os campos visíveis e persiste a escolha.
-const PROVIDER_LABELS = { embedded: "Embarcado (offline)", local: "Servidor (offline)", openrouter: "OpenRouter" };
+// Anthropic: mesmos dois campos do OpenRouter (modelo vazio = padrão; chave nunca fica na tela).
+const inpAnthropicModel = document.getElementById("inp-anthropic-model");
+if (inpAnthropicModel) inpAnthropicModel.addEventListener("change", async () => {
+  if (!(state.live && API && API.set_polish)) return;
+  const v = inpAnthropicModel.value.trim();
+  const r = await API.set_polish({ anthropic_model: v });
+  polishSaved(r, v ? "Modelo salvo" : "Modelo padrão");
+});
+const inpAnthropicKey = document.getElementById("inp-anthropic-key");
+if (inpAnthropicKey) inpAnthropicKey.addEventListener("change", async () => {
+  const v = inpAnthropicKey.value.trim();
+  if (!v) return;  // campo vazio não sobrescreve a chave já configurada
+  if (state.live && API && API.set_polish) {
+    const r = await API.set_polish({ anthropic_api_key: v });
+    if (r) applyPolish(r);
+  }
+  inpAnthropicKey.value = "";
+  toast("Chave salva");
+});
+
+// Provedor (Embarcado | Servidor | OpenRouter | Anthropic): troca os campos visíveis e persiste a escolha.
+const PROVIDER_LABELS = { embedded: "Embarcado (offline)", local: "Servidor (offline)", openrouter: "OpenRouter", anthropic: "Anthropic" };
 function bindProvider(id, provider) {
   const btn = document.getElementById(id);
   if (!btn) return;
@@ -2040,6 +2082,7 @@ function bindProvider(id, provider) {
 bindProvider("prov-embedded", "embedded");
 bindProvider("prov-local", "local");
 bindProvider("prov-openrouter", "openrouter");
+bindProvider("prov-anthropic", "anthropic");
 
 // Embarcado (HF in-process): modelo (campo vazio volta ao padrão, normalizado no backend).
 const inpEmbeddedModel = document.getElementById("inp-embedded-model");
