@@ -92,6 +92,8 @@ def test_modelo_da_anthropic_usa_o_pedido_de_producao_ou_o_esforco_pedido():
     name, extra = epc.anthropic_spec("anthropic:claude-opus-5-5@high")
     assert name == "claude-opus-5-5"
     assert extra == {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}
+    _, off = epc.anthropic_spec("anthropic:claude-haiku-5-5@off")
+    assert off["thinking"] == {"type": "disabled"}
 
 
 def test_custo_da_anthropic_vem_da_tabela_de_precos():

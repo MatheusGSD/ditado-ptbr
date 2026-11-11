@@ -22,7 +22,7 @@ usuário mais erra.
 | `wisprflow.app` | `WisprApp`: só liga as peças — bandeja (pystray), atalho global, orb, sessão de ditado e o worker. `main()`. |
 | `wisprflow.session` | Sessão de ditado: push-to-talk × mãos-livres, VAD, prévia ao vivo e a projeção do estado (estado do app, orb, título da bandeja). |
 | `wisprflow.pipeline` | Pipeline de ditado (puro): transcrição crua → desfazer ou texto final. |
-| `wisprflow.polish` / `polish_local` | Provedor de polimento: catálogo, contrato único (prompt, guardas de saída, motivos de fallback) e adaptadores — HTTP (OpenRouter ou servidor local) em `polish`, embarcado (modelo HF no processo) em `polish_local`. |
+| `wisprflow.polish` / `polish_local` | Provedor de polimento: catálogo, contrato único (prompt, guardas de saída, motivos de fallback) e adaptadores — HTTP (OpenRouter ou servidor local) e API da Anthropic (SDK oficial, import adiado) em `polish`, embarcado (modelo HF no processo) em `polish_local`. |
 | `wisprflow.commands` / `snippets` / `dictionary` | Comandos de voz, gatilhos de texto pronto e dicionário pessoal (lógica pura + arquivos em `DATA_DIR`). |
 | `wisprflow.vad` | Segmentação do mãos-livres (Silero VAD) e espaçamento entre segmentos colados. |
 | `wisprflow.microphones` | Microfone escolhido pelo nome (o índice do PortAudio muda entre execuções): o índice de cada captura, só entre os dispositivos que abrem a 16 kHz, e o seletor da janela. |
@@ -144,8 +144,8 @@ segredo); um valor gravado inválido vale como o padrão. `settings.save_setting
 inteiro antes de tocar no arquivo (valor inválido → `InvalidPreference` com a chave, nada
 gravado) e relê e grava o `settings.json` sob lock entre processos (`settings.lock`) — a bandeja
 (modo de ditado, posição do orb) e a janela gravam o mesmo arquivo. Só valores diferentes do
-padrão ficam gravados, para que um padrão novo chegue a quem nunca escolheu outro. A chave do
-OpenRouter (segredo) nunca vai para a janela. Atalho e microfone valem a quente; dispositivo, orb e adapter, ao
+padrão ficam gravados, para que um padrão novo chegue a quem nunca escolheu outro. As chaves de
+API (OpenRouter e Anthropic, segredos) nunca vão para a janela. Atalho e microfone valem a quente; dispositivo, orb e adapter, ao
 reiniciar o app; modo de ditado e polimento, no próximo ditado.
 
 ## Fluxo de dados (treino adaptativo)

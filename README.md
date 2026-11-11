@@ -119,10 +119,12 @@ precisa marcar a reunião para a semana que vem."*
 
 - **Desligado por padrão**: sem ele, o ditado é 100% offline. Ligue em Configurações →
   Polimento por LLM ou pela bandeja em **Modo de ditado**; vale no próximo ditado.
-- Três provedores:
+- Quatro provedores:
   - **OpenRouter** (nuvem, padrão `google/gemini-3.1-flash-lite`, escolhido por benchmark):
     precisa da chave `OPENROUTER_API_KEY` (`.env` ou campo da janela). Na nuvem, o polimento
     leva cerca de 1,5 s.
+  - **Anthropic** (nuvem, padrão `claude-haiku-5-5`): a API da Anthropic direto, com a
+    chave `ANTHROPIC_API_KEY` (`.env` ou campo da janela).
   - **Servidor local** (offline): qualquer servidor compatível com a API da OpenAI na
     máquina (Ollama, llama-server), sem chave.
   - **Embarcado** (offline): um modelo do Hugging Face carregado dentro do app, como o

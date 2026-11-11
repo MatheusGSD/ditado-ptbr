@@ -82,19 +82,21 @@ def test_pedido_separa_o_system_e_termina_no_ditado():
     assert params["max_tokens"] == polish.ANTHROPIC_MAX_TOKENS
 
 
-def test_pedido_sem_temperatura_e_com_raciocinio_desligado():
+def test_pedido_sem_temperatura_e_com_raciocinio_adaptativo_de_esforco_baixo():
     params = polish.anthropic_params(HAIKU, polish.build_messages("oi"))
     # O Haiku 5.5 recusa (400) temperature/top_p/top_k fora do padrão.
     assert not {"temperature", "top_p", "top_k"} & set(params)
-    assert params["thinking"] == {"type": "disabled"}
+    # Escolha do bench do corpus: desligado, o modelo respondeu como assistente.
+    assert params["thinking"] == {"type": "adaptive"}
+    assert params["output_config"] == {"effort": "low"}
 
 
 def test_extra_sobrescreve_o_padrao_do_pedido():
-    extra = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}}
+    extra = {"thinking": {"type": "disabled"}, "output_config": {"effort": "medium"}}
     provider = polish.provider_for("anthropic", api_key="k", extra=extra)
     params = polish.anthropic_params(provider, polish.build_messages("oi"))
-    assert params["thinking"] == {"type": "adaptive"}
-    assert params["output_config"] == {"effort": "low"}
+    assert params["thinking"] == {"type": "disabled"}
+    assert params["output_config"] == {"effort": "medium"}
 
 
 # --- a resposta -------------------------------------------------------------------------------

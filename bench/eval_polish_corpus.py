@@ -14,9 +14,11 @@ custo, marcas, o que o app colaria), então recortes podem ser refeitos sem nova
 
 Um modelo é um ID do OpenRouter (``google/gemini-3.1-flash-lite``) ou, com o prefixo
 ``anthropic:``, um modelo da API da Anthropic chamado direto, com o pedido de produção
-(``polish.anthropic_params``): ``anthropic:claude-haiku-5-5`` usa os padrões do app
-(raciocínio desligado) e ``anthropic:claude-haiku-5-5@low`` liga o raciocínio adaptativo
-com esse esforço. Vale para candidatos, ``--gold`` e ``--judge``.
+(``polish.anthropic_params``): ``anthropic:claude-haiku-5-5`` usa os padrões do app,
+``anthropic:claude-haiku-5-5@low`` pede raciocínio adaptativo com esse esforço e
+``anthropic:claude-haiku-5-5@off`` desliga o raciocínio. Vale para candidatos, ``--gold``
+e ``--judge``. (Na rodada de 11/11/2026 o padrão do app ainda era o raciocínio desligado:
+lá, o ID sem sufixo é o ``@off`` de hoje.)
 
 Chamadas reais com textos reais de ditado; ``--budget`` interrompe a rodada ao atingir o
 custo (o OpenRouter devolve o custo de cada chamada; o da Anthropic é calculado dos
@@ -125,12 +127,15 @@ def prompt_id() -> str:
 def anthropic_spec(model: str) -> tuple[str, dict | None]:
     """``anthropic:<id>[@<esforço>]`` → ``(id, extra)`` para ``polish.provider_for``.
 
-    Sem ``@``: os padrões de produção do app (raciocínio desligado). Com ``@low`` /
-    ``@medium`` / ``@high``: raciocínio adaptativo com esse esforço.
+    Sem ``@``: os padrões de produção do app (``polish.ANTHROPIC_REQUEST_DEFAULTS``). Com
+    ``@low`` / ``@medium`` / ``@high``: raciocínio adaptativo com esse esforço. ``@off``:
+    raciocínio desligado.
     """
     name, _, effort = model[len(ANTHROPIC_PREFIX) :].partition("@")
     if not effort:
         return name, None
+    if effort == "off":
+        return name, {"thinking": {"type": "disabled"}, "output_config": {"effort": "medium"}}
     return name, {"thinking": {"type": "adaptive"}, "output_config": {"effort": effort}}
 
 

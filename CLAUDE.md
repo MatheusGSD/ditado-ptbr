@@ -57,13 +57,20 @@ is the only module that knows providers (`polish.CATALOG`):
   `:8080`), no key; GGUF = lighter on CPU.
 - `"openrouter"` (cloud, default) — `google/gemini-3.1-flash-lite` (chosen by `bench/`); key
   from settings → `OPENROUTER_API_KEY` env → `.env`.
+- `"anthropic"` (cloud) — `claude-haiku-5-5` straight on the Anthropic API through the official
+  SDK (`anthropic`, imported lazily and preloaded in the background); its own key: settings →
+  `ANTHROPIC_API_KEY` env → `.env`. Request shape lives in `polish.anthropic_params`
+  (adaptive thinking at `effort: low`, picked by the corpus bench — with thinking disabled the
+  model answered a question-shaped dictation as an assistant; no `temperature` — Haiku 5.5
+  rejects non-default sampling); a refusal or a reply cut at `max_tokens` pastes the raw text.
 
 **One contract for every provider**, enforced once in `polish._polish` (adapters in
 `polish.ADAPTERS` only talk to the model): polish never raises nor blocks dictation — any
 failure pastes the raw text with a reason from the single vocabulary `polish.REASONS`; every
 output passes `check_output()` (empty, a lost voice command, or far longer than the dictation
 = an assistant-style answer → raw). HTTP uses stdlib `urllib` (ships in the frozen `.exe`)
-under a **total** deadline (the request runs in a thread). The embedded model preloads in the
+under a **total** deadline (the request runs in a thread — `polish._within_deadline`, shared
+with the Anthropic adapter). The embedded model preloads in the
 background (`polish.preferences_loaded`) and dictations never wait for it: raw text with reason
 "carregando modelo", no polish latency recorded, no retry storm after a failed load. Each
 dictation records `model_info` (ASR, device, adapter, polish mode/provider/model/outcome/
@@ -204,8 +211,8 @@ catalog default). An invalid stored value reads as the default. `save_settings()
 whole partial first (`InvalidPreference` names the key; nothing written), then read-merge-writes
 under a cross-process lock (`settings.lock`, tray × window) storing **only non-defaults** (a new
 default reaches users who never chose otherwise); a locked/unreadable file fails the save rather
-than wiping choices. Secrets (`openrouter_api_key`) never reach the window; only
-`Api.set_polish` changes the key. Hotkey/mic apply live, polish next dictation, device on restart.
+than wiping choices. Secrets (`openrouter_api_key`, `anthropic_api_key`) never reach the
+window; only `Api.set_polish` changes a key. Hotkey/mic apply live, polish next dictation, device on restart.
 
 ## Data paths
 

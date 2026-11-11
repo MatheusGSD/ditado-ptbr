@@ -69,9 +69,15 @@ SUGGESTED_ANTHROPIC_MODELS = ["claude-haiku-5-5"]
 # resposta cortada no teto nunca é colada ("resposta cortada").
 ANTHROPIC_MAX_TOKENS = 16000
 # Como o modelo é chamado. Sem ``temperature``: o Haiku 5.5 recusa (400) valores fora do
-# padrão. O raciocínio vem ligado por padrão nele e custa latência; limpar um ditado não
-# precisa dele. ``Provider.extra`` sobrescreve (o bench compara as variantes).
-ANTHROPIC_REQUEST_DEFAULTS = {"thinking": {"type": "disabled"}}
+# padrão. Raciocínio adaptativo com esforço baixo, escolhido pelo bench do corpus
+# (11/11/2026): o modelo quase nunca raciocina (698 tokens em 159 chamadas) e foi mais
+# rápido e mais fiel do que com o raciocínio desligado — desligado, respondeu como
+# assistente a um ditado em forma de pergunta, nas 3 repetições, e a guarda de tamanho não
+# pegou. ``Provider.extra`` sobrescreve (o bench compara as variantes).
+ANTHROPIC_REQUEST_DEFAULTS = {
+    "thinking": {"type": "adaptive"},
+    "output_config": {"effort": "low"},
+}
 
 # Provedor local (servidor OpenAI-compatível: Ollama em :11434, llama-server em
 # :8080). NÃO exige chave — preserva o modo 100% offline. Timeout maior porque um
