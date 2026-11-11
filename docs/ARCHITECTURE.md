@@ -24,7 +24,8 @@ usuário mais erra.
 | `wisprflow.pipeline` | Pipeline de ditado (puro): transcrição crua → desfazer ou texto final. |
 | `wisprflow.polish` / `polish_local` | Provedor de polimento: catálogo, contrato único (prompt, guardas de saída, motivos de fallback) e adaptadores — HTTP (OpenRouter ou servidor local) e API da Anthropic (SDK oficial, import adiado) em `polish`, embarcado (modelo HF no processo) em `polish_local`. |
 | `wisprflow.commands` / `snippets` / `dictionary` | Comandos de voz, gatilhos de texto pronto e dicionário pessoal (lógica pura + arquivos em `DATA_DIR`). |
-| `wisprflow.vad` | Segmentação do mãos-livres (Silero VAD) e espaçamento entre segmentos colados. |
+| `wisprflow.vad` | Segmentação do mãos-livres (Silero VAD), espaçamento entre segmentos colados, nível e faixas da voz (`BandMeter`) para o indicador. |
+| `wisprflow.particles` | Indicador de partículas (puro, numpy): aparência (estilo, cor, ajustes — padrões das preferências `indicator_*`), física das variantes Gravidade/Órbitas/Membrana e rasterização num quadro BGRA pré-multiplicado. |
 | `wisprflow.microphones` | Microfone escolhido pelo nome (o índice do PortAudio muda entre execuções): o índice de cada captura, só entre os dispositivos que abrem a 16 kHz, e o seletor da janela. |
 | `wisprflow.telemetry` | Agrega a latência dos ditados (puro): por estágio, por modo e do polimento por provedor · modelo, com os desfechos. Usado pela janela e pelo `bench/latency_report.py`. |
 | `wisprflow.ui` | Janela (pywebview) e a ponte JS↔Python (`ui/api.py`), num processo separado da bandeja. |
@@ -50,12 +51,18 @@ Isola tudo que é específico de SO atrás de uma API única. A detecção é po
 | `clipboard` | `paste_text`, `copy_text`, `send_undo` | Ctrl+V / Ctrl+Z | Cmd+V / Cmd+Z | Ctrl+V (xclip/xsel) |
 | `terminal` | `open_terminal` | `cmd /k` | AppleScript/Terminal | emulador detectado |
 | `logfile` | `setup_logging` | %LOCALAPPDATA% | ~/Library/Logs | XDG state |
-| `widget` | `OrbWidget` | Tk, `WS_EX_NOACTIVATE` (não rouba o foco) | Tk | Tk (X11) |
+| `widget` | `OrbWidget` | Tk em janela em camadas (alfa por pixel, DPI por thread), `WS_EX_NOACTIVATE`; orb clássico ou partículas | Tk, só o orb clássico | Tk (X11), só o orb clássico |
 | `indicator` | `RecordingIndicator` | overlay Tk "● ouvindo" (quando o orb está desligado) | Tk (instável fora da main thread) | Tk (X11) |
 
 O orb e o overlay rodam o Tk numa thread dedicada; os outros threads só setam atributos e a
 thread do Tk concilia o estado num poll. É best-effort: sem Tk/display vira no-op e o ditado
 segue (a bandeja ainda sinaliza a gravação).
+
+O indicador recebe da sessão o estado, o nível e as faixas da voz de cada bloco de áudio e as
+etapas do ditado (polindo, colado); a física e o desenho das partículas são do `particles`, e o
+`widget` só exibe o quadro. Parado em repouso, nada é redesenhado. A alça em volta da âncora
+tem alfa 1/255: recebe clique e arraste sem aparecer, e o resto transparente deixa o clique
+passar para o app de baixo.
 
 `paste_text` guarda o clipboard, copia, envia o atalho de colar e restaura o anterior —
 também quando falha, e só se o clipboard ainda contiver o texto colado (uma cópia feita pelo
@@ -145,8 +152,10 @@ inteiro antes de tocar no arquivo (valor inválido → `InvalidPreference` com a
 gravado) e relê e grava o `settings.json` sob lock entre processos (`settings.lock`) — a bandeja
 (modo de ditado, posição do orb) e a janela gravam o mesmo arquivo. Só valores diferentes do
 padrão ficam gravados, para que um padrão novo chegue a quem nunca escolheu outro. As chaves de
-API (OpenRouter e Anthropic, segredos) nunca vão para a janela. Atalho e microfone valem a quente; dispositivo, orb e adapter, ao
-reiniciar o app; modo de ditado e polimento, no próximo ditado.
+API (OpenRouter e Anthropic, segredos) nunca vão para a janela. Atalho, microfone e a aparência
+do indicador (estilo, cor, pontos, reação à voz, gravidade) valem a quente; dispositivo,
+liga/desliga do widget flutuante e adapter, ao reiniciar o app; modo de ditado e polimento, no
+próximo ditado.
 
 ## Fluxo de dados (treino adaptativo)
 

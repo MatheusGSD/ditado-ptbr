@@ -13,8 +13,12 @@ o que cada SO exige.
   confiável em qualquer janela (inclusive apps elevados).
 - GPU: NVIDIA (CUDA) ou Intel Arc (XPU). Sem GPU, cai para CPU automaticamente.
 - Autostart: tarefa agendada (`schtasks`) que roda no logon, elevada.
-- Janela: `pywebview` sobre o Edge WebView2 via `pythonnet` (validado no Python 3.14). O orb
-  usa `WS_EX_NOACTIVATE`: clicar nele não tira o foco do app onde o texto será colado.
+- Janela: `pywebview` sobre o Edge WebView2 via `pythonnet` (validado no Python 3.14). O
+  indicador flutuante usa `WS_EX_NOACTIVATE`: clicar nele não tira o foco do app onde o texto
+  será colado.
+- Indicador: janela em camadas com alfa por pixel (`UpdateLayeredWindow`) e DPI por thread —
+  orb clássico ou partículas, nítidos em 125–200 %. Se a janela em camadas falhar, volta o orb
+  clássico com cor-chave.
 
 ## macOS
 
@@ -28,6 +32,8 @@ o que cada SO exige.
 - GPU: Apple Metal (**MPS**) com `float32`. Sem isso, CPU.
 - Autostart: LaunchAgent em `~/Library/LaunchAgents`.
 - Janela: `pywebview` usa o WebKit do sistema.
+- Indicador: só o orb clássico por enquanto (as partículas pedem alfa por pixel, feito só no
+  Windows); o estilo escolhido em Configurações fica guardado para quando chegar.
 
 ## Linux
 
@@ -43,6 +49,7 @@ o que cada SO exige.
   `gir1.2-appindicator3` ou similar.
 - Autostart: entrada XDG em `~/.config/autostart`.
 - Janela: `pywebview` com backend GTK ou Qt; orb e overlay precisam do Tk (`python3-tk`).
+- Indicador: só o orb clássico por enquanto, como no macOS.
 
 ## Matriz de dispositivos
 

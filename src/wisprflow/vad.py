@@ -222,3 +222,56 @@ def level_from_rms(rms: float, knee: float = 0.12) -> float:
     if rms <= 0.0:
         return 0.0
     return 1.0 - math.exp(-rms / knee)
+
+
+# Faixas do indicador de partículas: 7 faixas em escala log de 150 Hz a 4,5 kHz (onde
+# está a energia da fala).
+BAND_EDGES_HZ = tuple(150.0 * (4500.0 / 150.0) ** (i / 7) for i in range(8))
+
+
+class BandMeter:
+    """Energia de cada faixa da voz num bloco de áudio, 0..1 (anima o indicador).
+
+    Cada faixa tem um piso de ruído próprio: desce na hora e sobe devagar (~0,6 dB/s),
+    então o ruído de fundo constante vira 0 e só a fala acende as faixas. Uma instância
+    por captura (o piso aprende o microfone e a sala daquela captura). Barato o bastante
+    para o callback do PortAudio (uma FFT de 512 pontos).
+    """
+
+    _RISE_DB_PER_S = 0.6
+    _RANGE_DB = 30.0
+    _MARGIN_DB = 5.0
+
+    def __init__(self, sample_rate: int = config.SAMPLE_RATE) -> None:
+        self._sr = sample_rate
+        self._floor: np.ndarray | None = None
+        self._last = np.zeros(len(BAND_EDGES_HZ) - 1)
+        self._cache: dict[int, tuple[np.ndarray, list]] = {}
+
+    def feed(self, block) -> np.ndarray:
+        """Níveis das 7 faixas para este bloco (um bloco curto demais repete o último)."""
+        x = np.asarray(block, dtype=np.float64).reshape(-1)
+        n = len(x)
+        if n < 64:
+            return self._last
+        window, bins = self._plan(n)
+        spec = np.abs(np.fft.rfft(x * window)) ** 2
+        db = np.array([10 * np.log10(spec[lo:hi].mean() + 1e-12) for lo, hi in bins])
+        if self._floor is None:
+            self._floor = db.copy()
+        else:
+            rise = self._RISE_DB_PER_S * n / self._sr
+            self._floor = np.where(db < self._floor, db, self._floor + rise)
+        self._last = np.clip((db - self._floor - self._MARGIN_DB) / self._RANGE_DB, 0.0, 1.0)
+        return self._last
+
+    def _plan(self, n: int) -> tuple[np.ndarray, list]:
+        plan = self._cache.get(n)
+        if plan is None:
+            hz_per_bin = self._sr / n
+            bins = []
+            for lo_hz, hi_hz in zip(BAND_EDGES_HZ, BAND_EDGES_HZ[1:], strict=False):
+                lo = max(1, int(lo_hz / hz_per_bin))
+                bins.append((lo, max(lo + 1, int(hi_hz / hz_per_bin))))
+            plan = self._cache[n] = (np.hanning(n), bins)
+        return plan

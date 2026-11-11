@@ -109,7 +109,8 @@ src/wisprflow/
 ├─ telemetry.py     # pure: summarize() — latency by stage, mode, provedor · modelo, outcome
 ├─ dictionary.py    # personal dictionary: pure replace/vocabulary/suggestions + load/save
 ├─ commands.py      # voice commands (fixed set, pure; owns normalize_utterance) · snippets.py
-├─ vad.py           # mãos-livres VAD: pure Chunker/SegmentAssembler/paste_separator + lazy SileroVad
+├─ vad.py           # mãos-livres VAD: pure Chunker/SegmentAssembler/paste_separator + lazy SileroVad; BandMeter (voice bands)
+├─ particles.py     # indicador de partículas (pure, numpy): Appearance (indicator_* defaults), Swarm physics, Raster → BGRA
 ├─ microphones.py   # mic chosen by NAME (PortAudio index renumbers): pure resolve/options + query (usable @16 kHz)
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
 ├─ autostart.py     # OS autostart (schtasks / launchd / XDG) · launcher.py: shortcut (.lnk run-as-admin)
@@ -118,7 +119,7 @@ src/wisprflow/
 │  ├─ hotkey.py     # HotkeyListener (pynput) — push-to-talk
 │  ├─ clipboard.py  # paste_text()/copy_text()/send_undo() — clipboard + Ctrl/Cmd+V via pynput
 │  ├─ terminal.py   # open_terminal() — new terminal window per OS
-│  ├─ widget.py     # OrbWidget — floating orb (state colors, RMS pulse, drag; click = mãos-livres). Win32 WS_EX_NOACTIVATE so clicks don't steal focus
+│  ├─ widget.py     # OrbWidget — the indicador: orb clássico or particles (drag; click = mãos-livres). Windows: layered window (per-pixel alpha, thread DPI), WS_EX_NOACTIVATE; elsewhere orb only
 │  ├─ indicator.py  # RecordingIndicator — Tk "● ouvindo" overlay (fallback when orb_enabled=False)
 │  └─ logfile.py    # setup_logging() — redirect stdout/stderr when frozen
 └─ training/
@@ -183,8 +184,8 @@ from session state to estado do app, orb and tray title.
 | `TranscriptionWorker` (daemon) | `session.next_work()` → transcribe → `pipeline.run` → **save (`delivery` pending) → paste → update the same entry (`sent`/`failed`)**, with per-stage `latency` (`persist` = the pre-paste save, included in `total`). A paste exception never loses the dictation nor kills the worker. Mãos-livres spacing: `Capture.payload` prefixes `vad.paste_separator` against that capture's own last successful paste; only the pasted text gets it (`paste_payload`) |
 | `PartialsLoop` (daemon, per capture) | Live preview: transcribes the ≤28 s tail every ~1.5 s under `_model_lock` (skip-if-busy); display-only |
 | `VadLoop` (daemon, per mãos-livres session) | 512-sample chunks → Silero → `SegmentAssembler` → segments into the same queue |
-| `SettingsWatch` (daemon) | `ipc.change_token(settings.json)` ~1 s: hotkey hot-swap (not mid-recording), mic, `polish.preferences_loaded`, menu marks |
-| `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicator; orb click toggles mãos-livres (`toggle_handsfree()` blocks → spawned thread, never the Tk one) |
+| `SettingsWatch` (daemon) | `ipc.change_token(settings.json)` ~1 s: hotkey hot-swap (not mid-recording), mic, indicator appearance, `polish.preferences_loaded`, menu marks |
+| `OrbWidget` Tk (or `RecordingIndicator` when `orb_enabled=False`) | Floating indicador (orb clássico or particles; gets state, voice level + bands per audio block, and stages polishing/pasted via `session.show_stage`); click toggles mãos-livres (`toggle_handsfree()` blocks → spawned thread, never the Tk one) |
 
 Text injection: `platform.clipboard.paste_text()` saves the clipboard, copies, sends
 Ctrl+V (Cmd+V on macOS) via pynput, restores (also on failure, and only if the clipboard still
@@ -214,7 +215,8 @@ whole partial first (`InvalidPreference` names the key; nothing written), then r
 under a cross-process lock (`settings.lock`, tray × window) storing **only non-defaults** (a new
 default reaches users who never chose otherwise); a locked/unreadable file fails the save rather
 than wiping choices. Secrets (`openrouter_api_key`, `anthropic_api_key`) never reach the
-window; only `Api.set_polish` changes a key. Hotkey/mic apply live, polish next dictation, device on restart.
+window; only `Api.set_polish` changes a key. Hotkey/mic/indicator appearance apply live,
+polish next dictation, device and `orb_enabled` on restart.
 
 ## Data paths
 

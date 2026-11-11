@@ -22,9 +22,10 @@ checagem (valida e normaliza) e se é segredo. Interface:
 - :func:`defaults` e :func:`effective_device`.
 
 Padrão com dono em outro módulo não é copiado: os limiares do VAD referenciam
-``vad.DEFAULT_*``; nas escolhas do polimento (provedor, modelos, endereço) ``""`` = "o
-padrão do provedor", que ``polish.current()`` resolve pelo ``polish.CATALOG`` — e um valor
-igual ao padrão do catálogo é guardado como ``""``.
+``vad.DEFAULT_*`` e os do indicador, ``particles.DEFAULT_*``; nas escolhas do polimento
+(provedor, modelos, endereço) ``""`` = "o padrão do provedor", que ``polish.current()``
+resolve pelo ``polish.CATALOG`` — e um valor igual ao padrão do catálogo é guardado como
+``""``.
 
 ``save_settings`` faz o ler–mesclar–gravar sob um lock entre processos
 (``settings.lock``): a bandeja (posição do orb, modo de ditado) e a janela gravam o
@@ -32,8 +33,8 @@ mesmo arquivo, e sem o lock uma apagava a mudança da outra. O arquivo guarda s�
 difere do padrão — um padrão novo do app chega a quem nunca escolheu outra coisa (antes
 todos os valores eram gravados e o da época ficava congelado).
 
-Só depende de ``config``, ``datadir`` e ``vad`` (baratos; nada de torch/áudio aqui) — o
-``polish`` (que importa este módulo) só é consultado dentro das checagens. Onde cada
+Só depende de ``config``, ``datadir``, ``particles`` e ``vad`` (baratos; nada de torch/áudio
+aqui) — o ``polish`` (que importa este módulo) só é consultado dentro das checagens. Onde cada
 arquivo fica, a leitura tolerante e a gravação atômica são do ``datadir``.
 """
 
@@ -49,7 +50,7 @@ from pathlib import Path
 
 import portalocker
 
-from . import config, vad
+from . import config, particles, vad
 from .datadir import DataDir, read_json, write_json
 
 
@@ -96,16 +97,38 @@ def _bool(value):
     raise ValueError("precisa ser verdadeiro ou falso")
 
 
-def _int(minimum: int | None = None) -> Callable:
-    """Número inteiro (``True``/``False`` não contam), opcionalmente a partir de ``minimum``."""
+def _int(minimum: int | None = None, maximum: int | None = None) -> Callable:
+    """Número inteiro (``True``/``False`` não contam), opcionalmente entre ``minimum`` e
+    ``maximum``."""
     reason = "precisa ser um número inteiro"
-    if minimum is not None:
+    if minimum is not None and maximum is not None:
+        reason += f" de {minimum} a {maximum}"
+    elif minimum is not None:
         reason += f" a partir de {minimum}"
 
     def check(value):
         if isinstance(value, int) and not isinstance(value, bool):
-            if minimum is None or value >= minimum:
+            if (minimum is None or value >= minimum) and (maximum is None or value <= maximum):
                 return value
+        raise ValueError(reason)
+
+    return check
+
+
+def _decimal_pt(x: float) -> str:
+    """0.4 → "0,4"; 2.0 → "2" (como a janela mostra)."""
+    return f"{x:g}".replace(".", ",")
+
+
+def _number(minimum: float, maximum: float) -> Callable:
+    """Número (inteiro ou decimal; ``True``/``False`` não contam) de ``minimum`` a
+    ``maximum``, como ``float``."""
+    reason = f"precisa ser um número de {_decimal_pt(minimum)} a {_decimal_pt(maximum)}"
+
+    def check(value):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if minimum <= value <= maximum:  # NaN e infinito ficam de fora
+                return float(value)
         raise ValueError(reason)
 
     return check
@@ -239,12 +262,20 @@ _SCHEMA: dict[str, Pref] = {
     # Prévia ao vivo no indicador durante a gravação (parciais display-only;
     # o texto colado continua vindo da transcrição do áudio completo).
     "live_preview": Pref(True, _bool),
-    # Widget "orb" flutuante (sempre visível; clique = modo mãos-livres). False volta
-    # ao overlay antigo "● ouvindo". orb_x/orb_y = posição persistida ao fim do
-    # arraste (None = centro-inferior; negativa num monitor à esquerda). Vale ao reiniciar.
+    # Widget flutuante (sempre visível; clique = modo mãos-livres). False volta ao
+    # overlay antigo "● ouvindo" (vale ao reiniciar). orb_x/orb_y = posição persistida
+    # ao fim do arraste (None = centro-inferior; negativa num monitor à esquerda).
     "orb_enabled": Pref(True, _bool),
     "orb_x": Pref(None, _optional(_int())),
     "orb_y": Pref(None, _optional(_int())),
+    # Indicador flutuante: estilo (partículas ou orb clássico) e ajustes; vale na hora.
+    # Os padrões e as faixas são do particles.
+    "indicator_style": Pref(particles.DEFAULT_STYLE, _one_of(*particles.STYLES)),
+    "indicator_tone": Pref(particles.DEFAULT_TONE, _one_of(*particles.TONES)),
+    "indicator_dot_size": Pref(particles.DEFAULT_DOT_SIZE, _number(*particles.DOT_SIZE_RANGE)),
+    "indicator_dot_count": Pref(particles.DEFAULT_DOT_COUNT, _int(*particles.DOT_COUNT_RANGE)),
+    "indicator_voice": Pref(particles.DEFAULT_VOICE, _number(*particles.VOICE_RANGE)),
+    "indicator_gravity": Pref(particles.DEFAULT_GRAVITY, _number(*particles.GRAVITY_RANGE)),
     # VAD do modo mãos-livres (Silero) — os padrões são do vad.
     "vad_threshold": Pref(vad.DEFAULT_THRESHOLD, _fraction),
     "vad_min_silence_ms": Pref(vad.DEFAULT_MIN_SILENCE_MS, _int(1)),

@@ -9,11 +9,24 @@ comportamento). Termos como definidos em [GLOSSARY.md](GLOSSARY.md).
 
 ### Novidades
 
+- **Indicador de partículas** (issue #16): ao segurar o atalho ou ligar o mãos-livres,
+  dezenas de pontos surgem perto do indicador e se juntam nele; a voz os espalha, presos a um
+  ponto gravitacional; no processamento giram e mudam de cor por etapa (transcrevendo →
+  polindo → colado) e depois se dispersam. Em repouso sobra uma semente de 5 pontos, que
+  continua arrastável e clicável.
+- **Configurações → Indicador**: estilo (Gravidade, Órbitas, Membrana ou Orb clássico), cor
+  (Neutra, Discreta, Viva), tamanho e quantidade de pontos, reação à voz e gravidade. Vale na
+  hora, sem reiniciar.
 - **Polimento pela Anthropic**: quarto provedor do polimento, com o Claude Haiku 5.5 pela
   API da Anthropic (Configurações → Polimento por LLM → Anthropic; chave própria, pelo
   campo da janela ou `ANTHROPIC_API_KEY`). O padrão continua o OpenRouter com
   `google/gemini-3.1-flash-lite`: no bench do corpus os dois empataram em qualidade, com
   o Haiku cerca de 19% mais rápido.
+
+### Mudanças
+
+- No Windows o indicador ganhou borda suave e fica nítido em telas com escala de 125–200 %. O
+  orb clássico continua disponível, e é o único estilo no macOS e no Linux por enquanto.
 
 ### Correções
 

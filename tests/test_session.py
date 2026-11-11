@@ -249,7 +249,7 @@ class FakeDetector:
 
 class FakeIndicator:
     def __init__(self):
-        self.states, self.texts, self.levels = [], [], []
+        self.states, self.texts, self.levels, self.bands, self.stages = [], [], [], [], []
 
     @property
     def state(self):
@@ -261,8 +261,12 @@ class FakeIndicator:
     def set_text(self, text):
         self.texts.append(text)
 
-    def set_level(self, level):
+    def set_level(self, level, bands=None):
         self.levels.append(level)
+        self.bands.append(bands)
+
+    def set_stage(self, stage):
+        self.stages.append(stage)
 
 
 class FakeTimers:
@@ -422,8 +426,25 @@ def test_acao_nova_encerra_o_erro_em_exibicao(harness):
 def test_nivel_do_microfone_pulsa_o_orb(harness):
     h = harness()
     h.session.ptt_press()
-    h.recorder.on_level(0.12)
-    assert h.indicator.levels == [pytest.approx(vad.level_from_rms(0.12))]
+    h.recorder.on_level(np.full((512, 1), 0.12, dtype=np.float32))  # bloco do PortAudio
+    assert h.indicator.levels == [pytest.approx(vad.level_from_rms(0.12), abs=1e-6)]
+    assert len(h.indicator.bands[0]) == 7  # faixas da voz para as partículas
+
+
+def test_cada_captura_comeca_com_um_medidor_de_faixas_novo(harness):
+    h = harness()
+    h.session.ptt_press()
+    first = h.session._meter
+    h.session.ptt_release()
+    h.session.ptt_press()
+    assert h.session._meter is not first  # o piso de ruído aprende cada captura
+
+
+def test_etapas_do_ditado_vao_para_o_indicador(harness):
+    h = harness()
+    h.session.show_stage("polishing")
+    h.session.show_stage("pasted")
+    assert h.indicator.stages == ["polishing", "pasted"]
 
 
 # ---------------------------------------------------------------- exclusão mútua

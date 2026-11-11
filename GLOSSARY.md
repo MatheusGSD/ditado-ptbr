@@ -79,6 +79,10 @@ _Avoid_: app (sozinho), daemon, tray
 O processo separado com as telas de Histórico, Dicionário, Snippets e Configurações.
 _Avoid_: UI, interface
 
+**Indicador**:
+O elemento flutuante sempre visível da bandeja: mostra o estado do ditado, reage à voz e um clique nele liga ou desliga o mãos-livres. Pode ser o orb clássico (um disco colorido) ou partículas (pontos que se juntam numa âncora arrastável).
+_Avoid_: widget, bolinha, ícone flutuante
+
 **Estado do app**:
 O que a bandeja publica para a janela mostrar: aguardando, gravando, mãos-livres, transcrevendo, polindo, carregando, erro — ou parado, quando a bandeja não está rodando.
 _Avoid_: status

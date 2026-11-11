@@ -13,7 +13,7 @@ import multiprocessing as mp
 import pytest
 
 import _storage_workers as workers
-from wisprflow import polish, polish_local, settings, vad
+from wisprflow import particles, polish, polish_local, settings, vad
 from wisprflow.platform import hotkey
 
 # Escolhas do polimento: "" = o padrão do provedor (resolvido pelo polish.CATALOG).
@@ -55,6 +55,17 @@ def test_padroes_do_vad_sao_os_do_vad(data_dir):
     assert cfg["vad_threshold"] == vad.DEFAULT_THRESHOLD
     assert cfg["vad_min_silence_ms"] == vad.DEFAULT_MIN_SILENCE_MS
     assert cfg["vad_min_speech_ms"] == vad.DEFAULT_MIN_SPEECH_MS
+
+
+def test_padroes_do_indicador_sao_os_do_particles(data_dir):
+    cfg = settings.load_settings()
+    assert cfg["indicator_style"] == particles.DEFAULT_STYLE
+    assert cfg["indicator_tone"] == particles.DEFAULT_TONE
+    assert cfg["indicator_dot_size"] == particles.DEFAULT_DOT_SIZE
+    assert cfg["indicator_dot_count"] == particles.DEFAULT_DOT_COUNT
+    assert cfg["indicator_voice"] == particles.DEFAULT_VOICE
+    assert cfg["indicator_gravity"] == particles.DEFAULT_GRAVITY
+    assert particles.Appearance.from_settings(cfg) == particles.Appearance()
 
 
 def test_padroes_do_polimento_sao_os_do_catalogo(data_dir):
@@ -105,6 +116,39 @@ def test_orb_e_vad_round_trip(data_dir):
     cfg = settings.load_settings()
     assert (cfg["orb_x"], cfg["orb_y"]) == (-120, 340)  # monitor à esquerda: negativo vale
     assert cfg["vad_min_silence_ms"] == 900
+
+
+def test_indicador_round_trip(data_dir):
+    escolha = {
+        "indicator_style": "membrana",
+        "indicator_tone": "viva",
+        "indicator_dot_size": 1.5,
+        "indicator_dot_count": 24,
+        "indicator_voice": 0,  # 0 = os pontos não reagem à voz (limite vale)
+        "indicator_gravity": 0.4,
+    }
+    settings.save_settings(escolha)
+    cfg = settings.load_settings()
+    assert {key: cfg[key] for key in escolha} == {**escolha, "indicator_voice": 0.0}
+    assert isinstance(cfg["indicator_voice"], float)  # inteiro vira decimal
+    assert particles.Appearance.from_settings(cfg).style == "membrana"
+
+
+def test_indicador_no_padrao_nao_vai_para_o_arquivo(data_dir):
+    # A janela grava o grupo inteiro ("Restaurar padrão"); inteiro igual ao padrão decimal
+    # também conta como padrão.
+    settings.save_settings({"indicator_style": "orb", "indicator_voice": 1.5})
+    settings.save_settings(
+        {
+            "indicator_style": particles.DEFAULT_STYLE,
+            "indicator_tone": particles.DEFAULT_TONE,
+            "indicator_dot_size": particles.DEFAULT_DOT_SIZE,
+            "indicator_dot_count": particles.DEFAULT_DOT_COUNT,
+            "indicator_voice": 1,
+            "indicator_gravity": particles.DEFAULT_GRAVITY,
+        }
+    )
+    assert _arquivo(data_dir) == {}
 
 
 def test_live_preview_round_trip(data_dir):
@@ -173,6 +217,22 @@ def test_save_ignora_chaves_desconhecidas(data_dir):
         ("live_preview", 1),
         ("orb_enabled", None),
         ("orb_x", 1.5),
+        ("indicator_style", "estrelas"),
+        ("indicator_style", None),
+        ("indicator_tone", 3),
+        ("indicator_dot_size", 0.3),
+        ("indicator_dot_size", 1.6),
+        ("indicator_dot_size", "1"),
+        ("indicator_dot_size", True),
+        ("indicator_dot_size", float("nan")),
+        ("indicator_dot_count", 23),
+        ("indicator_dot_count", 201),
+        ("indicator_dot_count", 50.5),
+        ("indicator_dot_count", False),
+        ("indicator_voice", -0.1),
+        ("indicator_voice", float("inf")),
+        ("indicator_gravity", 0.3),
+        ("indicator_gravity", 2.1),
         ("vad_threshold", 0),
         ("vad_threshold", 1.5),
         ("vad_threshold", float("nan")),
@@ -212,6 +272,18 @@ def test_mensagem_diz_o_que_vale(data_dir):
     assert "use embedded, local, openrouter ou anthropic" in str(exc.value)
 
 
+def test_mensagem_das_faixas_do_indicador(data_dir):
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"indicator_dot_size": 3})
+    assert "precisa ser um número de 0,4 a 1,5" in str(exc.value)
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"indicator_dot_count": 500})
+    assert "precisa ser um número inteiro de 24 a 200" in str(exc.value)
+    with pytest.raises(settings.InvalidPreference) as exc:
+        settings.save_settings({"indicator_style": "estrelas"})
+    assert "use gravidade, orbitas, membrana ou orb" in str(exc.value)
+
+
 def test_endereco_do_servidor_local(data_dir):
     # Visto no ensaio: "isso não é url" era aceito e o polimento só falhava ao ditar.
     for url in ("http://192.168.0.5:8080/v1/chat/completions", "https://llm.casa/v1"):
@@ -239,6 +311,9 @@ def test_valor_gravado_invalido_vale_o_padrao(data_dir):
             "microphone": -3,
             "polish_provider": "foo",
             "live_preview": "não",
+            "indicator_style": "estrelas",
+            "indicator_dot_size": 9,
+            "indicator_dot_count": "120",
             "lixo": 1,
         },
     )
