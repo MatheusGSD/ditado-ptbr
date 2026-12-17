@@ -27,12 +27,23 @@ comportamento). Termos como definidos em [GLOSSARY.md](GLOSSARY.md).
 
 - No Windows o indicador ganhou borda suave e fica nítido em telas com escala de 125–200 %. O
   orb clássico continua disponível, e é o único estilo no macOS e no Linux por enquanto.
+- **Windows sem elevação por padrão.** O atalho do `wisprflow-launcher` não abre mais como
+  Administrador, e "Iniciar com o sistema" virou um atalho na pasta Inicializar, que qualquer
+  conta liga pela janela. Para ditar em janelas elevadas, use `--admin` nos dois comandos.
+  **Quem já usava:** rode `wisprflow-launcher` de novo para trocar o atalho e
+  `wisprflow-autostart` para trocar a tarefa antiga; nesta, o Windows pede Administrador uma
+  última vez.
 
 ### Correções
 
 - O polimento não cola mais uma resposta "de assistente" do tamanho do ditado: se a maior
   parte das palavras da resposta não veio do ditado, o texto sai sem polimento (motivo
   "resposta alheia ao ditado").
+- **Segurança:** o autostart no Windows executava, elevado, um `.bat` que qualquer programa da
+  sua conta podia alterar. Instalar de novo ou remover o autostart apaga a tarefa e o `.bat`.
+- No Windows, `wisprflow-autostart` não abre mais um console junto com o app.
+- Quando o atalho de teclado não liga, o aviso orienta conforme o sistema. No Windows ele não
+  manda mais rodar como Administrador, o que não resolvia.
 - **Privacidade:** o executável empacotado gravava o texto de cada ditado no arquivo de log,
   que o "Apagar tudo" não alcança. Agora o log registra só o tamanho do texto. Quem já usou o
   `.exe` pode apagar o log antigo em `%LOCALAPPDATA%\wisprflow\wisprflow\Logs`.

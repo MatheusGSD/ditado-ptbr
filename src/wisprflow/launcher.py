@@ -4,24 +4,24 @@ Nível **"cru"** do launcher (instalação via `pip`/dev): um atalho na Área de
 Trabalho e no Menu Iniciar apontando para ``pythonw -m wisprflow`` (sem console),
 com o glifo de microfone de `wisprflow.icon`.
 
-> **Windows:** o atalho é marcado como *executar como administrador*, para o atalho
-> global e a colagem alcançarem também as janelas elevadas (nas comuns o app funciona
-> sem elevação; ver `docs/PLATFORMS.md`). A flag é gravada direto no `.lnk` (bit
-> ``RunAsUser`` do cabeçalho Shell Link), o que dispara o prompt do UAC a cada
-> abertura — é o comportamento honesto do nível cru. O app empacotado (`.exe`) e o atalho sem UAC
-> via tarefa agendada são passos seguintes (ver `docs/ROADMAP.md`).
+> **Windows:** o atalho abre o app **sem elevação**, o que basta para o atalho global e a
+> colagem nas janelas comuns (ver `docs/PLATFORMS.md`). ``--admin`` é a escolha explícita
+> para quem dita também em janelas elevadas: marca o `.lnk` como *executar como
+> administrador* (bit ``RunAsUser`` do cabeçalho Shell Link), e o UAC pergunta a cada
+> abertura. Reinstalar sem ``--admin`` desliga a marca dos atalhos antigos, que nasciam
+> sempre elevados.
 >
-> Para uma conta de **administrador** (caso comum: a elevação é *same-user*, mantém
-> o ``%APPDATA%``), o ``pip install -e .`` é enxergado pelo processo elevado e o
-> atalho funciona. Numa conta de **usuário padrão** o UAC eleva sob *outra* conta de
-> admin, que não enxerga um install `--user`/editable — aí é preciso instalar o
-> pacote *system-wide* (como admin) ou usar a tarefa agendada same-user.
+> Com ``--admin`` numa conta de **usuário padrão**, o UAC eleva sob *outra* conta, que não
+> enxerga um install `--user`/editable: aí é preciso instalar o pacote *system-wide*.
 
 No macOS e Linux não há elevação (a permissão é de Acessibilidade/X11), então o
 atalho é apenas um lançador clicável — **best-effort, não testado neste repo**.
 
+A criação de `.lnk` daqui também serve ao `autostart` (atalho na pasta Inicializar).
+
 Uso:
     wisprflow-launcher           # instala (Área de Trabalho + Menu Iniciar)
+    wisprflow-launcher --admin   # Windows: o atalho abre como Administrador (UAC)
     wisprflow-launcher --remove  # remove
 """
 
@@ -44,8 +44,12 @@ _DESCRIPTION = "Wisprflow — ditado por voz (PT-BR)"
 _RUN_AS_ADMIN_OFFSET = 0x15
 _RUN_AS_ADMIN_BIT = 0x20
 
+# Sem isto, cada subprocesso aberto pela janela (que não tem console) pisca um terminal.
+# Constante própria porque ``subprocess.CREATE_NO_WINDOW`` só existe no Windows.
+NO_WINDOW = 0x08000000
 
-def _pythonw() -> str:
+
+def pythonw() -> str:
     """Interpretador para o atalho: ``pythonw.exe`` (sem console) quando existir."""
     if sys.platform.startswith("win"):
         cand = Path(sys.executable).with_name("pythonw.exe")
@@ -70,11 +74,19 @@ def _ensure_icon() -> Path | None:
         return None
 
 
-def _set_run_as_admin(data: bytes) -> bytes:
-    """Liga o bit *executar como administrador* nos bytes de um `.lnk`."""
+def _is_run_as_admin(data: bytes) -> bool:
+    """True se os bytes do `.lnk` pedem *executar como administrador*."""
+    return len(data) > _RUN_AS_ADMIN_OFFSET and bool(data[_RUN_AS_ADMIN_OFFSET] & _RUN_AS_ADMIN_BIT)
+
+
+def _set_run_as_admin(data: bytes, admin: bool) -> bytes:
+    """Liga ou desliga o bit *executar como administrador* nos bytes de um `.lnk`."""
     b = bytearray(data)
     if len(b) > _RUN_AS_ADMIN_OFFSET:
-        b[_RUN_AS_ADMIN_OFFSET] |= _RUN_AS_ADMIN_BIT
+        if admin:
+            b[_RUN_AS_ADMIN_OFFSET] |= _RUN_AS_ADMIN_BIT
+        else:
+            b[_RUN_AS_ADMIN_OFFSET] &= ~_RUN_AS_ADMIN_BIT
     return bytes(b)
 
 
@@ -83,105 +95,122 @@ def _set_run_as_admin(data: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 
 _SHORTCUT_NAME = f"{APP_NAME}.lnk"
-# Pastas-alvo (nomes de Environment.SpecialFolder; GetFolderPath respeita a
-# redireção do OneDrive, ao contrário de "~/Desktop").
 _WIN_FOLDERS = ("Desktop", "Programs")
 
+# CSIDL das pastas do usuário. A API devolve o caminho já redirecionado (OneDrive), ao
+# contrário de "~/Desktop", e em Unicode — a saída do PowerShell viria na página de código
+# do console e quebraria caminhos com acento ("C:\Users\João").
+_CSIDL = {"Desktop": 0x10, "Programs": 0x02, "Startup": 0x07}
+_CSIDL_FLAG_DONT_VERIFY = 0x4000  # devolve o caminho mesmo se a pasta ainda não existir
+
 _PS_CREATE = r"""
-$ErrorActionPreference = 'Stop'
-$ws = New-Object -ComObject WScript.Shell
-$dir = [Environment]::GetFolderPath($env:WF_FOLDER)
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-$path = Join-Path $dir $env:WF_NAME
-$sc = $ws.CreateShortcut($path)
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($env:WF_PATH)
 $sc.TargetPath = $env:WF_TARGET
 $sc.Arguments = $env:WF_ARGS
 $sc.WorkingDirectory = $env:WF_WORKDIR
 if ($env:WF_ICON -and (Test-Path $env:WF_ICON)) { $sc.IconLocation = $env:WF_ICON }
 $sc.Description = $env:WF_DESC
 $sc.Save()
-[Console]::Out.Write($path)
 """
 
-_PS_FOLDER = r"[Console]::Out.Write([Environment]::GetFolderPath($env:WF_FOLDER))"
+_PS_PRELUDE = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+"""
 
 
-def _powershell(script: str, extra_env: dict) -> subprocess.CompletedProcess:
-    env = {**os.environ, **extra_env}
+def powershell(script: str, extra_env: dict) -> subprocess.CompletedProcess:
+    """Roda ``script`` sem console; os valores vão por ambiente, nunca colados no texto."""
     return subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_PRELUDE + script],
         capture_output=True,
-        text=True,
-        env=env,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, **extra_env},
+        creationflags=NO_WINDOW,
     )
 
 
 def _folder_path(token: str) -> Path | None:
-    res = _powershell(_PS_FOLDER, {"WF_FOLDER": token})
-    if res.returncode == 0 and res.stdout.strip():
-        return Path(res.stdout.strip())
-    return None
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(260)  # MAX_PATH, o contrato de SHGetFolderPathW
+    flags = _CSIDL[token] | _CSIDL_FLAG_DONT_VERIFY
+    hresult = ctypes.WinDLL("shell32").SHGetFolderPathW(None, flags, None, 0, buf)
+    return Path(buf.value) if hresult == 0 and buf.value else None
 
 
-def _lnk_path(token: str) -> Path | None:
+def shortcut_path(token: str) -> Path | None:
+    """Onde fica o `.lnk` do app na pasta ``token`` (Desktop, Programs ou Startup)."""
     folder = _folder_path(token)
     return folder / _SHORTCUT_NAME if folder else None
 
 
-def _create_shortcut_windows(token: str, icon: Path | None) -> tuple[Path, bool] | None:
-    """Cria o atalho e retorna ``(caminho, flag_admin_aplicada)`` ou None se falhar."""
+def create_shortcut(
+    token: str, *, args: str = "-m wisprflow", icon: Path | None = None, admin: bool = False
+) -> tuple[Path, bool] | None:
+    """Cria (ou refaz) o `.lnk` em ``token``; ``(caminho, abre_elevado)`` ou None se falhar.
+
+    O diretório de trabalho é o atual: dele dependem o ``./dataset`` e o ``.env``.
+    """
+    path = shortcut_path(token)
+    if path is None:
+        print(f"Falha ao criar atalho: pasta {token} não encontrada.")
+        return None
     env = {
-        "WF_FOLDER": token,
-        "WF_NAME": _SHORTCUT_NAME,
-        "WF_TARGET": _pythonw(),
-        "WF_ARGS": "-m wisprflow",
+        "WF_PATH": str(path),
+        "WF_TARGET": pythonw(),
+        "WF_ARGS": args,
         "WF_WORKDIR": str(Path.cwd()),
         "WF_ICON": str(icon) if icon else "",
         "WF_DESC": _DESCRIPTION,
     }
-    res = _powershell(_PS_CREATE, env)
-    if res.returncode != 0 or not res.stdout.strip():
-        print(f"Falha ao criar atalho em {token}: {res.stderr.strip()}")
-        return None
-    path = Path(res.stdout.strip())
-    # Liga a flag "executar como administrador" direto nos bytes do .lnk. Se o patch
-    # falhar (AV/lock/política), o atalho existe mas NÃO está elevado — sinalizamos
-    # para não afirmar elevação que não aconteceu.
-    admin_ok = False
     try:
-        path.write_bytes(_set_run_as_admin(path.read_bytes()))
-        admin_ok = True
+        path.parent.mkdir(parents=True, exist_ok=True)
+        res = powershell(_PS_CREATE, env)
     except OSError as exc:
-        print(f"Atalho criado, mas não foi possível marcá-lo como administrador: {exc}")
-    return path, admin_ok
+        print(f"Falha ao criar atalho em {path.parent}: {exc}")
+        return None
+    if res.returncode != 0 or not path.exists():
+        print(f"Falha ao criar atalho em {path.parent}: {res.stderr.strip()}")
+        return None
+    # O WScript.Shell não expõe a marca de administrador e, ao salvar por cima de um atalho
+    # existente, mantém a que ele tinha: ela é acertada nos bytes, nos dois sentidos. O
+    # retorno é o que ficou no arquivo, para não afirmar o que não aconteceu (AV/lock).
+    elevated = False
+    try:
+        data = path.read_bytes()
+        elevated = _is_run_as_admin(data)
+        if elevated != admin:
+            path.write_bytes(_set_run_as_admin(data, admin))
+            elevated = admin
+    except OSError as exc:
+        print(f"Atalho criado, mas não foi possível ajustar a marca de administrador: {exc}")
+    return path, elevated
 
 
-def _install_windows() -> None:
+def _install_windows(admin: bool) -> None:
     icon = _ensure_icon()
-    created = [r for token in _WIN_FOLDERS if (r := _create_shortcut_windows(token, icon))]
+    created = [r for token in _WIN_FOLDERS if (r := create_shortcut(token, icon=icon, admin=admin))]
     if not created:
         print("Nenhum atalho criado. Tente novamente (PowerShell disponível?).")
         sys.exit(1)
-    all_admin = True
-    for path, admin_ok in created:
-        if admin_ok:
-            print(f"Atalho criado (executar como administrador): {path}")
-        else:
-            print(f"Atalho criado SEM elevação automática: {path}")
-            all_admin = False
-    if all_admin:
-        print("Abra pelo ícone e aceite o prompt do UAC.")
+    for path, elevated in created:
+        print(f"Atalho criado{' (abre como Administrador)' if elevated else ''}: {path}")
+    wrong = [path for path, elevated in created if elevated != admin]
+    if wrong:
+        verb = "marque" if admin else "desmarque"
+        print(f"Nas propriedades do atalho, {verb} 'Executar como administrador'.")
+    elif admin:
+        print("Abra pelo ícone e aceite o pedido do Windows (UAC).")
     else:
-        print(
-            "Para ditar também em janelas abertas como administrador, marque 'Executar como "
-            "administrador' nas propriedades do atalho."
-        )
+        print("Para ditar em janelas abertas como Administrador, use --admin.")
 
 
 def _remove_windows() -> None:
     removed = False
     for token in _WIN_FOLDERS:
-        lnk = _lnk_path(token)
+        lnk = shortcut_path(token)
         if lnk and lnk.exists():
             lnk.unlink()
             print(f"Atalho removido: {lnk}")
@@ -291,7 +320,7 @@ def is_installed() -> bool:
     """Detecta se o atalho existe (não levanta nem sai)."""
     try:
         if sys.platform.startswith("win"):
-            return any((lnk := _lnk_path(t)) and lnk.exists() for t in _WIN_FOLDERS)
+            return any((lnk := shortcut_path(t)) and lnk.exists() for t in _WIN_FOLDERS)
         if sys.platform == "darwin":
             return _macos_command_path().exists()
         return any(p.exists() for p in _linux_desktop_paths())
@@ -299,9 +328,10 @@ def is_installed() -> bool:
         return False
 
 
-def install() -> None:
+def install(admin: bool = False) -> None:
+    """Cria o atalho. ``admin`` só tem efeito no Windows (abre elevado, com UAC)."""
     if sys.platform.startswith("win"):
-        _install_windows()
+        _install_windows(admin)
     elif sys.platform == "darwin":
         _install_macos()
     else:
@@ -319,9 +349,17 @@ def remove() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Cria/remove o atalho do Wisprflow")
-    parser.add_argument("--remove", action="store_true", help="Remove o atalho")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--remove", action="store_true", help="Remove o atalho")
+    group.add_argument(
+        "--admin",
+        action="store_true",
+        help="Só no Windows: o atalho abre como Administrador, para ditar em janelas elevadas",
+    )
     args = parser.parse_args()
-    remove() if args.remove else install()
+    if args.admin and not sys.platform.startswith("win"):
+        parser.error("--admin só existe no Windows")
+    remove() if args.remove else install(admin=args.admin)
 
 
 if __name__ == "__main__":
