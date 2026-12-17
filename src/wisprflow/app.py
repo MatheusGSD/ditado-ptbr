@@ -86,6 +86,19 @@ PENDING_SAVE_TIMEOUT_S = 1.0
 # ---------------------------------------------------------------------------
 
 
+def _hotkey_help() -> str:
+    """O que fazer quando o atalho global não liga, no sistema em que o app está (sem ponto
+    final: a janela acrescenta o dela).
+
+    No Windows não é falta de privilégio: o hook funciona sem Administrador.
+    """
+    if sys.platform.startswith("win"):
+        return "Feche e abra o app. Se continuar, escolha outro atalho em Configurações"
+    if sys.platform == "darwin":
+        return "Conceda permissão de Acessibilidade e Monitoramento de Entrada ao app"
+    return "É preciso uma sessão X11 (o Wayland não é suportado)"
+
+
 class Recorder:
     """Gerencia o ciclo de vida do InputStream e acumula frames de áudio.
 
@@ -253,14 +266,13 @@ class WisprApp:
             self._set_title("aguardando")
             self._notify(f"Pronto. Segure [{self._hotkey_name}] para falar.")
         except (Exception, SystemExit) as exc:  # feedback visível em vez de morrer em silêncio
-            # _register_hotkey levanta SystemExit quando o hook do teclado falha
-            # (falta de permissão). Como _on_ready roda na thread de setup do
-            # pystray, um SystemExit não encerraria o processo — só mataria essa
-            # thread em silêncio, deixando a bandeja "pronta" e o atalho morto.
+            # _register_hotkey levanta SystemExit quando o hook do teclado falha.
+            # Como _on_ready roda na thread de setup do pystray, um SystemExit não
+            # encerraria o processo — só mataria essa thread em silêncio, deixando
+            # a bandeja "pronta" e o atalho morto.
             # Tratamos como erro de inicialização (aviso + status p/ a janela).
             detail = (
-                "Falha ao registrar o atalho — confira a permissão (Windows: rodar "
-                "como Administrador)."
+                f"o atalho de teclado não ligou. {_hotkey_help()}"
                 if isinstance(exc, SystemExit)
                 else str(exc)
             )
@@ -562,11 +574,7 @@ class WisprApp:
             self._hotkey.start()
         except Exception as exc:
             print(f"\nErro ao registrar hotkey: {exc}", flush=True)
-            print(
-                "Windows: rode como Administrador. macOS: conceda permissão de "
-                "Acessibilidade/Input Monitoring. Linux: requer X11.\n",
-                flush=True,
-            )
+            print(f"{_hotkey_help()}\n", flush=True)
             raise SystemExit(1) from exc
 
     def _start_settings_watch(self) -> None:

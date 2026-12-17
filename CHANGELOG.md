@@ -42,6 +42,8 @@ comportamento). Termos como definidos em [GLOSSARY.md](GLOSSARY.md).
 - **Segurança:** o autostart no Windows executava, elevado, um `.bat` que qualquer programa da
   sua conta podia alterar. Instalar de novo ou remover o autostart apaga a tarefa e o `.bat`.
 - No Windows, `wisprflow-autostart` não abre mais um console junto com o app.
+- Quando o atalho de teclado não liga, o aviso orienta conforme o sistema. No Windows ele não
+  manda mais rodar como Administrador, o que não resolvia.
 - **Privacidade:** o executável empacotado gravava o texto de cada ditado no arquivo de log,
   que o "Apagar tudo" não alcança. Agora o log registra só o tamanho do texto. Quem já usou o
   `.exe` pode apagar o log antigo em `%LOCALAPPDATA%\wisprflow\wisprflow\Logs`.
