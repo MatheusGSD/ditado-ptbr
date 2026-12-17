@@ -12,13 +12,20 @@ o que cada SO exige.
 - **Administrador é opcional.** O atalho global e a colagem funcionam sem elevação. Só não
   alcançam janelas que rodam como Administrador (Gerenciador de Tarefas, um terminal elevado):
   o Windows impede um processo comum de ler ou enviar teclas a elas. Rode o app elevado apenas
-  se você dita nesses programas.
+  se você dita nesses programas: `wisprflow-launcher --admin` cria o atalho que pede a
+  elevação (UAC) a cada abertura.
 - GPU: NVIDIA (CUDA) ou Intel Arc (XPU). Sem GPU, cai para CPU automaticamente.
-- Autostart: tarefa agendada (`schtasks`) que roda no logon, **elevada** — criá-la pede
-  Administrador. Ela executa `%USERPROFILE%\wisprflow_launch.bat` e o Python da instalação,
-  arquivos que a sua conta pode alterar: qualquer programa rodando como você poderia trocá-los
-  e ganhar elevação no próximo logon. Em máquina compartilhada ou corporativa, prefira abrir o
-  app à mão. O atalho do `wisprflow-launcher` também abre elevado, mas passa pelo UAC.
+- Autostart: atalho na pasta Inicializar do usuário, sem elevação e sem pedir Administrador
+  para instalar. O Windows permite desligá-lo também em Configurações → Aplicativos →
+  Inicialização; nesse caso a janela do app continua mostrando "Iniciar com o sistema" ligado.
+  - `wisprflow-autostart --admin`, num terminal de Administrador, troca o atalho por uma tarefa
+    agendada que inicia o app **elevado**, sem UAC. Ela executa o Python e o código da
+    instalação, arquivos que em geral a sua conta pode alterar: qualquer programa rodando como
+    você poderia trocá-los e ganhar elevação no próximo logon. Evite em máquina compartilhada
+    ou corporativa.
+  - Até a 0.3.0 o autostart era sempre essa tarefa, por meio de
+    `%USERPROFILE%\wisprflow_launch.bat`. Instalar de novo ou usar `--remove` apaga a tarefa e
+    o `.bat`. Como ela foi criada por um Administrador, o Windows pede a elevação uma vez.
 - Janela: `pywebview` sobre o Edge WebView2 via `pythonnet` (validado no Python 3.14). O
   indicador flutuante usa `WS_EX_NOACTIVATE`: clicar nele não tira o foco do app onde o texto
   será colado.

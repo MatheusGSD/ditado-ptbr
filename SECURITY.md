@@ -23,9 +23,10 @@ resposta. Só a versão mais recente recebe correções.
   pasta é sincronizada (OneDrive, Dropbox), prefira a variável de ambiente.
 - **Servidor local de polimento em `http://`.** O endereço é configurável; se ele apontar para
   outra máquina, o texto trafega sem criptografia.
-- **Autostart no Windows roda elevado** e executa arquivos que a sua conta pode alterar. Outro
-  programa rodando como você poderia usá-lo para ganhar privilégios de Administrador. Evite
-  esse recurso em máquina compartilhada ou corporativa; o app funciona sem elevação
+- **`wisprflow-autostart --admin` (Windows, opcional)** inicia o app elevado a partir de
+  arquivos que a sua conta pode alterar: outro programa rodando como você poderia trocá-los e
+  ganhar privilégios de Administrador. O padrão não eleva. Até a 0.3.0 o autostart era sempre
+  assim; instale-o de novo, ou remova-o, para apagar a tarefa antiga
   ([detalhes](docs/PLATFORMS.md#windows)).
 - **Dependências sem versão fixa.** A instalação traz as versões mais novas do PyPI. Atualize de
   vez em quando com `pip install --upgrade`.

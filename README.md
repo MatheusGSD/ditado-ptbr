@@ -123,22 +123,26 @@ wisprflow-launcher            # cria o atalho (.lnk no Windows; .command/.deskto
 wisprflow-launcher --remove   # remove
 ```
 
-> **Windows:** o atalho abre **como Administrador** (dispara o UAC), para alcançar também as
-> janelas elevadas. Se você não precisa disso, abra com `wisprflow` num terminal comum. Numa
-> conta de administrador (caso comum) o `pip install -e .` é enxergado pelo processo elevado. Numa conta de **usuário padrão**,
-> instale o pacote *system-wide* (como admin), senão o atalho elevado não encontra o módulo.
+> **Windows:** o atalho abre o app **sem elevação**. Se você dita também em janelas abertas
+> como Administrador, crie-o com `wisprflow-launcher --admin` (o Windows pergunta a cada
+> abertura). Numa conta de **usuário padrão**, o `--admin` pede o pacote instalado
+> *system-wide* (como admin), senão o atalho elevado não encontra o módulo.
 > Os atalhos macOS/Linux são *best-effort* (não testados neste repo).
+>
+> Os atalhos criados até a 0.3.0 abriam sempre como Administrador: rode `wisprflow-launcher`
+> de novo para trocá-los.
 
 ### Iniciar junto com o sistema
 
 ```bash
-wisprflow-autostart            # instala (schtasks/launchd/XDG conforme o SO)
+wisprflow-autostart            # instala (pasta Inicializar/launchd/XDG conforme o SO)
 wisprflow-autostart --remove   # remove
 ```
 
-No autostart o app sobe só na bandeja, sem abrir a janela. No Windows a tarefa roda elevada e
-criá-la pede Administrador; veja a ressalva em
-[Plataformas](docs/PLATFORMS.md#windows).
+No autostart o app sobe só na bandeja, sem abrir a janela. No Windows ele inicia sem elevação
+e não pede Administrador para instalar; para iniciar elevado, veja o `--admin` em
+[Plataformas](docs/PLATFORMS.md#windows). Também dá para ligar em Configurações → Iniciar com
+o sistema.
 
 ---
 

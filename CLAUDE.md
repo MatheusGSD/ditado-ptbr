@@ -23,8 +23,8 @@ wisprflow-read-aloud   # guided reading session (collect labeled audio)
 wisprflow-generate     # generate adaptive phrases (OpenRouter)
 wisprflow-export-polish # export cru→limpo pairs from metadata.jsonl → JSONL for a polish LoRA
 wisprflow-train        # fine-tune LoRA adapter
-wisprflow-autostart    # install OS autostart (--remove to uninstall)
-wisprflow-launcher     # create clickable shortcut to open the app (--remove); Windows = elevated
+wisprflow-autostart    # install OS autostart (--remove to uninstall; --admin: Windows, elevated)
+wisprflow-launcher     # create clickable shortcut to open the app (--remove; --admin: Windows, elevated)
 ```
 
 `wisprflow` needs the keyboard hook permission: **macOS** grant Accessibility/Input
@@ -114,7 +114,7 @@ src/wisprflow/
 ├─ particles.py     # indicador de partículas (pure, numpy): Appearance (indicator_* defaults), Swarm physics, Raster → BGRA
 ├─ microphones.py   # mic chosen by NAME (PortAudio index renumbers): pure resolve/options + query (usable @16 kHz)
 ├─ icon.py          # mic_image()/write_ico()/write_icns() — single mic glyph (tray + .exe .ico + shortcut)
-├─ autostart.py     # OS autostart (schtasks / launchd / XDG) · launcher.py: shortcut (.lnk run-as-admin)
+├─ autostart.py     # OS autostart (Startup .lnk, or elevated task with --admin / launchd / XDG) · launcher.py: shortcut (.lnk; never elevated by default)
 ├─ ui/              # janela process: window.py (pywebview), api.py (JS bridge), web/index.html
 ├─ platform/        # OS integration (detected via sys.platform; never imports stdlib `platform`)
 │  ├─ hotkey.py     # HotkeyListener (pynput) — push-to-talk
@@ -225,7 +225,7 @@ polish next dictation, device and `orb_enabled` on restart.
 (source install, derived from the package location via `__file__`, cwd-independent, validated
 by `pyproject.toml` at the root) → `./dataset` in cwd (frozen build or explicit per-run choice)
 → OS user-data dir (`platformdirs`). The repo-source step comes before `./dataset` so the tray
-and window (separate processes, launched from the elevated shortcut/autostart with cwd=System32)
+and window (separate processes, possibly launched with another cwd, e.g. System32 from an elevated shortcut)
 agree on one directory. `datadir.DataDir()` is the one place that knows where each file lives
 under it; stores build it **at use time, never at import**, so swapping `config.DATA_DIR`
 redirects them all (the `data_dir` fixture in `tests/conftest.py`). JSON goes through

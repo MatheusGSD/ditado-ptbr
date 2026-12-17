@@ -185,7 +185,7 @@ alvo de treino (`history.training_label`).
 (instalação a partir do código, derivado do `__file__`, independente do cwd) → `./dataset` no
 cwd (build congelado ou escolha explícita) → diretório de dados do usuário do SO
 (`platformdirs`). O passo do repositório vem antes do cwd para que a bandeja e a janela —
-processos separados, abertos pelo atalho elevado ou pelo autostart com cwd em `System32` —
-enxerguem a mesma pasta. Onde cada arquivo fica sob ele é do `datadir.DataDir()`, montado na
+processos separados, que podem ser abertos fora do repositório (um atalho elevado roda com cwd
+em `System32`) — enxerguem a mesma pasta. Onde cada arquivo fica sob ele é do `datadir.DataDir()`, montado na
 hora do uso (trocar o `config.DATA_DIR` redireciona todos — é o que a fixture `data_dir` dos
 testes faz).

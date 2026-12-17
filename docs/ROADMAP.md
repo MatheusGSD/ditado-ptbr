@@ -48,10 +48,10 @@
   `packaging/icon.ico` no build (best-effort) e o passa em `icon=` ao `EXE`.
 - **Launcher (nível cru)** — `src/wisprflow/launcher.py` + entry point `wisprflow-launcher`
   (`--remove`). No **Windows** cria um `.lnk` na Área de Trabalho + Menu Iniciar apontando para
-  `pythonw -m wisprflow` (sem console), com a flag *executar como administrador* gravada direto
-  nos bytes do `.lnk` (bit `RunAsUser`); usa `GetFolderPath` (respeita a redireção do OneDrive)
-  e o ícone por-usuário. macOS (`.command`) e Linux (`.desktop`, via `XDG_DESKTOP_DIR`) são
-  *best-effort*. Validado de ponta a ponta no Windows (COM `WScript.Shell` + patch + releitura);
+  `pythonw -m wisprflow` (sem console), sem elevação; com `--admin`, a flag *executar como
+  administrador* é gravada direto nos bytes do `.lnk` (bit `RunAsUser`). Respeita a redireção
+  do OneDrive e usa o ícone por-usuário. macOS (`.command`) e Linux (`.desktop`, via
+  `XDG_DESKTOP_DIR`) são *best-effort*. Validado de ponta a ponta no Windows (COM `WScript.Shell` + patch + releitura);
   testes em `tests/test_icon.py` + `tests/test_launcher.py`.
 - **Polimento por LLM (fase 1 / v1.1) — 3 provedores** — limpa a transcrição entre
   `transcribe()` e a colagem; **default OFF** (preserva o modo offline) e **fallback ao texto
@@ -139,13 +139,13 @@
 ### Empacotamento parkeado (reprioritizado para o fim)
 
 O `.exe` **funciona** e foi **enxugado** (ver *Feito* → *Enxugamento do bundle*), mas foi movido para
-o fim da fila por decisão de produto: para uma audiência de uma pessoa com o `.lnk` elevado já
+o fim da fila por decisão de produto: para uma audiência de uma pessoa com o `.lnk` já
 funcionando, o `.exe` não entrega valor novo e **envelhece a cada commit** (o `dist/` ainda mora
 dentro do OneDrive, re-sincronizando ~2,4 GB a cada build). O peso restante (torch + triton ~1,5 GB)
 **não é faxina de dependências** — é a decisão separada de **backend do torch** (CPU universal vs
 XPU). Retomar quando: (a) houver feature-set estável para distribuir **e** (b) um usuário externo
 para receber. O pipeline já está desriscado (build roda no Py3.14/XPU). Voltam junto: o atalho de
-**produto** apontando para o `.exe` + a tarefa agendada elevada sem UAC (ver *Launcher*).
+**produto** apontando para o `.exe` (ver *Launcher*).
 
 ### Ícone do executável (feito; pendência: `.icns` real no macOS)
 
@@ -164,24 +164,18 @@ no `.spec` (`icon=ICON_PATH`); não há binário versionado. `write_icns()` exis
 Dois níveis:
 
 - **Cru (atalho do dev install) — FEITO.** `wisprflow-launcher` cria o `.lnk` na Área de
-  Trabalho + Menu Iniciar apontando para `pythonw -m wisprflow` (sem console), elevado. Rápido,
+  Trabalho + Menu Iniciar apontando para `pythonw -m wisprflow` (sem console). Rápido,
   mas depende do Python instalado.
 - **Produto (app empacotado) — parkeado (volta com o empacotamento, ver *Empacotamento parkeado*).**
   Atalho para o `.exe` do PyInstaller (ver *Ícone do executável* + *Empacotamento por SO*), pinável
   na taskbar/Menu Iniciar.
 
-> **Correção (17/12/2026):** medido no Windows 11, o hook do `pynput` captura teclas **sem**
-> elevação; ela só é necessária para ditar em janelas elevadas. Rodar sem Administrador por
-> padrão no launcher e no autostart está pendente (menos privilégio). O texto abaixo é a
-> premissa original, que levou ao desenho atual.
->
-> **Premissa original:** o launcher precisa abrir **elevado (Administrador)** — sem isso o
-> hotkey global não captura as teclas (mesmo motivo do `CLAUDE.md`). Um atalho comum
-> reproduz o sintoma "não funciona". No nível cru isso é a flag *run as administrator* no
-> `.lnk` (UAC a cada abertura). A alternativa **sem UAC** é um atalho que dispara a tarefa
-> agendada elevada (reaproveitando `autostart.py`/`schtasks /rl highest`): além de evitar o
-> prompt, roda **same-user**, então também cobre a conta de usuário padrão (em que o UAC eleva
-> sob outra conta e não enxerga um install `--user`/editable). Fica para o nível produto.
+> **Correção (17/12/2026):** o desenho original partia da premissa de que o hook do `pynput`
+> só captura teclas com o app **elevado**. Medido no Windows 11, ele captura **sem** elevação;
+> ela só é necessária para ditar em janelas elevadas. Desde então o launcher e o autostart não
+> elevam por padrão, e `--admin` é a escolha explícita nos dois: no atalho, a flag *run as
+> administrator* (UAC a cada abertura); no autostart, uma tarefa agendada elevada, sem UAC
+> (ressalva de segurança em [PLATFORMS.md](PLATFORMS.md#windows)).
 
 ## Comparação com a Wispr Flow (wisprflow.ai)
 
