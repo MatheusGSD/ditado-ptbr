@@ -229,8 +229,8 @@ class WisprApp:
         icon.visible = True
         # Início manual (atalho/terminal) abre a janela junto com a bandeja —
         # só o ícone no tray (às vezes escondido no overflow do Windows) lê como
-        # "não abriu nada". No autostart o app deve subir quieto: a tarefa de
-        # logon passa --sem-janela (ver autostart._launch_argv).
+        # "não abriu nada". No autostart o app deve subir quieto, então ele
+        # passa --sem-janela (ver autostart._launch_argv).
         if "--sem-janela" not in sys.argv:
             launch_window()
         if is_model_cached():

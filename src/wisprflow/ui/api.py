@@ -554,7 +554,7 @@ class Api:
         return autostart.is_installed()
 
     def set_autostart(self, enabled: bool) -> dict:
-        """Instala/remove o autostart. Captura SystemExit (autostart sai em falha)."""
+        """Liga/desliga o autostart, sem exigir que o app rode como Administrador."""
         from .. import autostart
 
         try:
@@ -562,8 +562,8 @@ class Api:
                 autostart.install()
             else:
                 autostart.remove()
-        except SystemExit:
-            return {"ok": False, "error": "Sem privilégio (rode como Administrador)."}
+        except autostart.AutostartError as exc:  # mensagem já escrita para o usuário
+            return {"ok": False, "error": str(exc)}
         except Exception as exc:
             logger.exception("Falha no autostart")
             return {"ok": False, "error": str(exc)}

@@ -482,6 +482,19 @@ def test_set_autostart_registra_e_nao_falha_se_a_gravacao_falhar(data_dir, monke
     assert api.set_autostart(True) == {"ok": True, "autostart": True}
 
 
+@pytest.mark.parametrize("ligar", [True, False])
+def test_set_autostart_devolve_a_mensagem_da_falha(data_dir, monkeypatch, ligar):
+    from wisprflow import autostart
+
+    def recusado():
+        raise autostart.AutostartError("aceite o pedido do Windows")
+
+    monkeypatch.setattr(autostart, "install", recusado)
+    monkeypatch.setattr(autostart, "remove", recusado)
+    assert Api().set_autostart(ligar) == {"ok": False, "error": "aceite o pedido do Windows"}
+    assert settings.load_settings()["autostart"] is None  # nada mudou, nada registrado
+
+
 def test_set_polish_ignora_chaves_fora_do_allowlist(data_dir, monkeypatch):
     _isolate_key(data_dir, monkeypatch)
     api = Api()
