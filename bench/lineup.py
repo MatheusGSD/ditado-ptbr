@@ -57,6 +57,6 @@ CANDIDATES = [
         },
     },
     # --- Aposentados do round 2 (nota 6, lentos): gemma-3-4b-it, qwen3-8b ---
-    # --- Gated/pesado (descomente após `huggingface-cli login` + aceitar termos no HF) ---
+    # --- Gated/pesado (descomente após `hf auth login` + aceitar termos no HF) ---
     # {"provider": "embedded", "model": "google/gemma-4-E2B-it"},
 ]

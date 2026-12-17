@@ -21,7 +21,7 @@ python bench/eval_polish.py --list        # só mostra o lineup
 - Lineup (modelos/gold/juiz) em **`bench/lineup.py`** — edite à vontade.
 - Precisa de `OPENROUTER_API_KEY` (`.env`/env) para gold, juiz e candidatos de nuvem.
 - Modelos locais Apache (Tucano2, Qwen3) baixam liso; `gemma-*` são *gated*
-  (`huggingface-cli login` + aceitar termos no HF).
+  (`hf auth login` + aceitar termos no HF).
 - Saída: `bench/results/run_<ts>.md` (leaderboard + saídas) e `.json`.
 
 ## `eval_polish_corpus.py` — polimento no corpus de avaliação (M2)
