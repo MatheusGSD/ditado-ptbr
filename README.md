@@ -17,7 +17,8 @@ treino adaptativo que aprende com seus erros.
 | Ambiente | Situação |
 |---|---|
 | Windows 11 + Intel Arc (XPU) | Em uso diário |
-| Windows em CPU ou NVIDIA (CUDA) | Implementado; velocidade não medida |
+| Windows em CPU | Transcreve certo, mas devagar: 9,4 s de fala levaram 9,4 s num notebook (dez/2026) |
+| Windows + NVIDIA (CUDA) | Implementado, nunca testado |
 | macOS e Linux | Os testes automáticos passam, mas o app nunca foi usado de verdade neles |
 
 Testou num ambiente diferente? Abra uma issue contando como foi, mesmo que tenha dado certo.
@@ -62,6 +63,11 @@ carregamento. Para pré-baixar e evitar rate-limits:
 huggingface-cli login   # uma vez
 python -c "from huggingface_hub import snapshot_download; snapshot_download('freds0/distil-whisper-large-v3-ptbr', allow_patterns=['*.json', '*.txt', 'model.safetensors'])"
 ```
+
+**Rede corporativa?** Algumas bloqueiam o `huggingface.co` (erro 403). Baixe o modelo em outra
+rede, ou copie de quem já tem a pasta `models--freds0--distil-whisper-large-v3-ptbr` de
+`~/.cache/huggingface/hub` (no Windows, `%USERPROFILE%\.cache\huggingface\hub`) para o mesmo
+lugar na sua máquina. Com o modelo no cache, o app não precisa mais de rede.
 
 `allow_patterns` baixa só o necessário: o repositório também traz sobras do treino do
 autor (`model_1.safetensors` + `optimizer.bin`, ~7 GB) que o app não usa.
