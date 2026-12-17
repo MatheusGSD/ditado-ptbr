@@ -281,7 +281,7 @@ The training pipeline runs only from a pip install via the `wisprflow-*` console
 
 ### Issue tracker
 
-GitHub Issues on `MatheusGSD/wisprflow-ptbr`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+GitHub Issues on `MatheusGSD/ditado-ptbr`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

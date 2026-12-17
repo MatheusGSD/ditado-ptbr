@@ -1,4 +1,4 @@
-# Wisprflow PT-BR
+# Ditado PT-BR
 
 Ditado por voz em **português** que roda na sua máquina. Segure uma tecla, fale, solte: o
 texto é transcrito pelo
@@ -10,7 +10,8 @@ comandos de voz, dicionário pessoal, snippets, polimento opcional por LLM e um 
 treino adaptativo que aprende com seus erros.
 
 > Projeto independente, inspirado na Wispr Flow. Não tem vínculo com a Wispr nem usa código
-> ou serviços dela.
+> ou serviços dela. O pacote e os comandos ainda se chamam `wisprflow`, o nome antigo do
+> projeto.
 
 ### O que já foi testado
 
@@ -40,8 +41,8 @@ Testou num ambiente diferente? Abra uma issue contando como foi, mesmo que tenha
 ## Instalação
 
 ```bash
-git clone https://github.com/MatheusGSD/wisprflow-ptbr.git
-cd wisprflow-ptbr
+git clone https://github.com/MatheusGSD/ditado-ptbr.git
+cd ditado-ptbr
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
 pip install -e .
