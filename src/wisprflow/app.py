@@ -401,7 +401,10 @@ class WisprApp:
         if not text:
             self._set_title("(vazio ou silêncio)")
             return
-        print(f"Transcrito: {text}", flush=True)
+        # No executável o stdout é um arquivo de log (platform.logfile) que o "Apagar tudo" não
+        # alcança: o texto ditado fica só no histórico, nunca no log.
+        shown = f"{len(text)} caracteres" if getattr(sys, "frozen", False) else text
+        print(f"Transcrito: {shown}", flush=True)
 
         result = pipeline.run(
             text,

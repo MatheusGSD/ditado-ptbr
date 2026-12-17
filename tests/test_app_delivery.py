@@ -5,6 +5,7 @@ transcrição, colagem, histórico e avisos substituídos por espiões — sem t
 clipboard ou disco de verdade.
 """
 
+import sys
 import threading
 import types
 
@@ -93,6 +94,18 @@ def test_salva_pendente_antes_de_colar_e_atualiza_a_mesma_entrada(pipe):
     assert fields["delivery"]["attempts"] == 1
     assert "persist" in fields["latency"] and "total" in fields["latency"]
     assert pipe.notes == []  # sucesso não gera aviso
+
+
+def test_texto_ditado_nao_vai_para_o_log_do_executavel(pipe, monkeypatch, capsys):
+    """No executável o stdout é um arquivo de log, fora do alcance do "Apagar tudo"."""
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    app = pipe.make(["minha senha é banana"])
+    app._process_audio(object())
+
+    assert ("paste", "minha senha é banana") in pipe.events  # o ditado segue normal
+    out = capsys.readouterr().out
+    assert "banana" not in out
+    assert "20 caracteres" in out
 
 
 def test_falha_na_colagem_fica_salva_como_failed_e_avisa(pipe):
