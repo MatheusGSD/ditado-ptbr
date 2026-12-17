@@ -332,8 +332,8 @@ _PERGUNTA = (
 
 
 def test_resposta_de_assistente_do_tamanho_do_ditado_e_descartada():
-    # Caso real do bench de 11/11/2026 (Haiku 5.5 sem raciocínio): 1,4x o ditado, passava
-    # pela guarda de tamanho e seria colada.
+    # Visto no bench de 11/11/2026 (Haiku 5.5 sem raciocínio), com o ditado trocado por um
+    # inventado: resposta de 1,4x o ditado, que passava pela guarda de tamanho.
     resposta = (
         "Eu não consigo responder isso aqui: sou apenas um editor de ditado. Ele só limpa a "
         "transcrição do texto que você fala, sem acesso a informações do seu projeto. Se "
