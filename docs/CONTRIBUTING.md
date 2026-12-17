@@ -1,11 +1,16 @@
 # Contribuindo
 
+Relatos de uso em outros ambientes (macOS, Linux, NVIDIA, só CPU) são a contribuição mais
+útil agora. Para mudar código: abra uma issue antes se a mudança for grande, faça um fork,
+parta da branch `develop` e abra o PR para ela. Nunca inclua ditados reais, áudio ou chaves em
+issues, testes ou exemplos. Falhas de segurança: [SECURITY.md](../SECURITY.md).
+
 ## Ambiente
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   Unix: source .venv/bin/activate
-pip install -e .[training,dev]
+pip install -e ".[training,dev]"
 ```
 
 Python 3.11 ou mais novo (`requires-python`). O 3.10 nunca foi testado; para declará-lo de

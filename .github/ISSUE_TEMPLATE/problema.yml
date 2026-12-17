@@ -1,0 +1,43 @@
+name: Relatar um problema
+description: Algo não funcionou como deveria
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Não cole ditados reais, áudio nem chaves de API: esta issue é pública. Para falhas de
+        segurança, use Security → Report a vulnerability.
+  - type: textarea
+    id: ocorrido
+    attributes:
+      label: O que aconteceu
+      description: O que você fez, o que esperava e o que aconteceu.
+    validations:
+      required: true
+  - type: input
+    id: sistema
+    attributes:
+      label: Sistema e Python
+      placeholder: Windows 11, Python 3.12
+    validations:
+      required: true
+  - type: dropdown
+    id: processamento
+    attributes:
+      label: Processamento
+      options: [CPU, NVIDIA (CUDA), Intel Arc (XPU), Apple (MPS), Não sei]
+    validations:
+      required: true
+  - type: dropdown
+    id: instalacao
+    attributes:
+      label: Instalação
+      options: [pip a partir do repositório, Executável empacotado]
+  - type: textarea
+    id: saida
+    attributes:
+      label: Mensagens do terminal
+      description: >
+        Rode `wisprflow` num terminal e copie as mensagens. Apague antes as linhas que começam
+        com "Transcrito:", que trazem o texto ditado.
+      render: text

@@ -1,14 +1,26 @@
 # Wisprflow PT-BR
 
-Ditado por voz em **português** com o modelo
-[`freds0/distil-whisper-large-v3-ptbr`](https://huggingface.co/freds0/distil-whisper-large-v3-ptbr).
-Funciona em **qualquer aplicativo**: segure uma tecla para gravar, solte para transcrever
-e o texto é colado onde o cursor estiver — um clone local do Wisprflow.
+Ditado por voz em **português** que roda na sua máquina. Segure uma tecla, fale, solte: o
+texto é transcrito pelo
+[`freds0/distil-whisper-large-v3-ptbr`](https://huggingface.co/freds0/distil-whisper-large-v3-ptbr)
+e colado onde o cursor estiver, em **qualquer aplicativo**.
 
-Roda em **Windows, macOS e Linux**, em **GPU** (NVIDIA/CUDA, Intel Arc/XPU, Apple/MPS) ou
-**CPU** (mais lento). Tem uma janela de Histórico e Configurações, um widget flutuante,
-modo mãos-livres, comandos de voz, dicionário pessoal, snippets, polimento opcional por LLM e
-um pipeline de treino adaptativo que aprende com seus erros.
+Tem uma janela de Histórico e Configurações, um indicador flutuante, modo mãos-livres,
+comandos de voz, dicionário pessoal, snippets, polimento opcional por LLM e um pipeline de
+treino adaptativo que aprende com seus erros.
+
+> Projeto independente, inspirado na Wispr Flow. Não tem vínculo com a Wispr nem usa código
+> ou serviços dela.
+
+### O que já foi testado
+
+| Ambiente | Situação |
+|---|---|
+| Windows 11 + Intel Arc (XPU) | Em uso diário |
+| Windows em CPU ou NVIDIA (CUDA) | Implementado; velocidade não medida |
+| macOS e Linux | Os testes automáticos passam, mas o app nunca foi usado de verdade neles |
+
+Testou num ambiente diferente? Abra uma issue contando como foi, mesmo que tenha dado certo.
 
 ---
 
@@ -16,20 +28,31 @@ um pipeline de treino adaptativo que aprende com seus erros.
 
 - Python 3.11+ (usado no dia a dia: 3.14 no Windows)
 - Microfone
+- ~3 GB livres para o modelo, além das bibliotecas
 - GPU recomendada (funciona em CPU, porém mais lento)
 - Permissões por SO (ver [Plataformas](docs/PLATFORMS.md)):
-  - **Windows**: rode como Administrador (hook global de teclado)
+  - **Windows**: nenhuma. Só rode como Administrador se for ditar em janelas que também
+    rodam como Administrador
   - **macOS**: conceda Acessibilidade/Input Monitoring ao terminal/app
   - **Linux**: X11 (Wayland tem suporte limitado) + `xclip`/`xsel` para o clipboard
 
 ## Instalação
 
 ```bash
-# clone e entre na pasta, então:
-pip install -e .              # só o app de ditado
-pip install -e .[training]    # + pipeline de treino adaptativo
-pip install -e .[training,dev]  # + ferramentas de desenvolvimento (ruff, pytest)
+git clone https://github.com/MatheusGSD/wisprflow-ptbr.git
+cd wisprflow-ptbr
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
+pip install -e .
 ```
+
+**Com GPU no Windows**, instale antes o PyTorch da sua placa: o `pip` comum traz a versão só
+de CPU. Escolha o comando em
+[pytorch.org/get-started](https://pytorch.org/get-started/locally/) (CUDA para NVIDIA). Para
+Intel Arc: `pip install torch --index-url https://download.pytorch.org/whl/xpu`.
+
+Extras opcionais: `pip install -e ".[training]"` (treino adaptativo) e
+`pip install -e ".[training,dev]"` (também `ruff` e `pytest`).
 
 Na primeira execução, o modelo (~3 GB) é baixado automaticamente e cacheado pelo
 Hugging Face — a janela mostra o progresso do download e, nos inícios seguintes, o do
@@ -93,9 +116,9 @@ wisprflow-launcher            # cria o atalho (.lnk no Windows; .command/.deskto
 wisprflow-launcher --remove   # remove
 ```
 
-> **Windows:** o atalho abre **como Administrador** (dispara o UAC) — sem elevação o hook
-> global de teclado não captura as teclas. Numa conta de administrador (caso comum) o
-> `pip install -e .` é enxergado pelo processo elevado. Numa conta de **usuário padrão**,
+> **Windows:** o atalho abre **como Administrador** (dispara o UAC), para alcançar também as
+> janelas elevadas. Se você não precisa disso, abra com `wisprflow` num terminal comum. Numa
+> conta de administrador (caso comum) o `pip install -e .` é enxergado pelo processo elevado. Numa conta de **usuário padrão**,
 > instale o pacote *system-wide* (como admin), senão o atalho elevado não encontra o módulo.
 > Os atalhos macOS/Linux são *best-effort* (não testados neste repo).
 
@@ -106,7 +129,26 @@ wisprflow-autostart            # instala (schtasks/launchd/XDG conforme o SO)
 wisprflow-autostart --remove   # remove
 ```
 
-No autostart o app sobe só na bandeja, sem abrir a janela.
+No autostart o app sobe só na bandeja, sem abrir a janela. No Windows a tarefa roda elevada e
+criá-la pede Administrador; veja a ressalva em
+[Plataformas](docs/PLATFORMS.md#windows).
+
+---
+
+## Privacidade
+
+- **Transcrição local.** O áudio nunca sai da máquina. A internet é usada para baixar o modelo
+  no primeiro uso.
+- **O polimento na nuvem envia o texto** de cada ditado ao provedor escolhido (OpenRouter ou
+  Anthropic). Vem desligado; com ele ligado, a janela mostra para onde o texto vai.
+- **A geração de frases de treino** (`wisprflow-generate`, opcional) envia ao OpenRouter as
+  palavras que você mais erra.
+- **O app guarda o que você dita.** Cada ditado fica salvo com o áudio, sem criptografia, na
+  pasta de dados (Configurações mostra onde, com o botão para abrir). Você pode excluir um ditado
+  ou apagar tudo. Não dite senhas.
+- **Sem telemetria externa.** Os tempos medidos ficam só no seu histórico.
+
+Limites conhecidos e como relatar uma falha: [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -166,7 +208,7 @@ Os comandos acima também estão acessíveis pelo menu da bandeja.
 ## Empacotar como executável
 
 ```bash
-pip install -e .[build]
+pip install -e ".[build]"
 python scripts/build.py          # → dist/WisprflowLocal/
 ```
 
@@ -203,15 +245,24 @@ src/wisprflow/
 
 Mais detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Variáveis de ambiente úteis: `WISPRFLOW_HOTKEY`, `WISPRFLOW_FORCE_CPU`,
-`WISPRFLOW_DATA_DIR`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
+`WISPRFLOW_DATA_DIR`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `ANTHROPIC_API_KEY`.
 
 ## Desenvolvimento
 
 ```bash
-pip install -e .[training,dev]
+pip install -e ".[training,dev]"
 ruff check . && ruff format --check .
 pytest
 ```
 
 Benchmarks e ferramentas de avaliação ficam em [`bench/`](bench/README.md), fora do produto.
 Veja [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
+
+## Licença
+
+[MIT](LICENSE). Os modelos são baixados à parte e têm licença própria:
+[`freds0/distil-whisper-large-v3-ptbr`](https://huggingface.co/freds0/distil-whisper-large-v3-ptbr)
+(MIT), [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) e, se você usar o polimento
+embarcado, [`Qwen2.5-1.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct)
+(Apache 2.0). `pynput` e `pystray` são LGPLv3: considere isso antes de redistribuir o
+executável empacotado.

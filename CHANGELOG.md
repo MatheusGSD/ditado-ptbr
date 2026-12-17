@@ -33,6 +33,17 @@ comportamento). Termos como definidos em [GLOSSARY.md](GLOSSARY.md).
 - O polimento não cola mais uma resposta "de assistente" do tamanho do ditado: se a maior
   parte das palavras da resposta não veio do ditado, o texto sai sem polimento (motivo
   "resposta alheia ao ditado").
+- **Privacidade:** o executável empacotado gravava o texto de cada ditado no arquivo de log,
+  que o "Apagar tudo" não alcança. Agora o log registra só o tamanho do texto. Quem já usou o
+  `.exe` pode apagar o log antigo em `%LOCALAPPDATA%\wisprflow\wisprflow\Logs`.
+
+### Documentação
+
+- Arquivo `LICENSE` (MIT), `SECURITY.md` com os limites conhecidos e formulário de issue.
+- README para quem chega agora: instalação do zero, o que já foi testado, privacidade e
+  licenças dos modelos.
+- No Windows, Administrador passa a constar como opcional: o atalho global funciona sem
+  elevação, que só é necessária para ditar em janelas elevadas.
 
 ### Avaliação de modelos
 
