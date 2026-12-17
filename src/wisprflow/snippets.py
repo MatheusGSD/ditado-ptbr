@@ -1,6 +1,6 @@
 """Snippets — gatilho falado → texto-modelo colado ("the stuff you shouldn't re-type").
 
-Jeito Wispr (ver docs/inspiration/wispr-flow/04-snippets.png): o usuário salva um
+Jeito Wispr: o usuário salva um
 texto que digita sempre (assinatura, prompt, e-mail de intro) sob um gatilho curto e
 DIZ o gatilho para colar o texto completo. Regra do v1: o snippet dispara quando o
 **ditado inteiro** é o gatilho (tolerante a caixa/pontuação das bordas via

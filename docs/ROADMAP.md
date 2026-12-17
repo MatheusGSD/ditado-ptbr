@@ -349,5 +349,4 @@ ligado ao `polish.py`; ver *Feito*); **Dicionário/Snippets** (fase 4); **Painel
 medidor, heatmap de streak) e toda a casca de assinatura/time/nuvem.
 
 Brief de design detalhado das três telas do v1 + **prompt pronto** para gerar os mockups
-(Claude design): [`docs/UI_DESIGN.md`](UI_DESIGN.md). Prints de referência da Wispr Flow em
-[`docs/inspiration/wispr-flow/`](inspiration/wispr-flow/).
+(Claude design): [`docs/UI_DESIGN.md`](UI_DESIGN.md).

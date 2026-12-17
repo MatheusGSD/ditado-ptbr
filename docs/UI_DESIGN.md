@@ -18,8 +18,7 @@ Dois diferenciais que a UI precisa refletir:
 
 ## 2. Inspiração
 
-Prints de referência da Wispr Flow em [`inspiration/wispr-flow/`](inspiration/wispr-flow/).
-O que aproveitamos e o que cortamos:
+Referência: a janela da Wispr Flow. O que aproveitamos e o que cortamos:
 
 | Da Wispr Flow | Decisão para nós |
 |---|---|
