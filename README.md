@@ -60,7 +60,7 @@ Hugging Face — a janela mostra o progresso do download e, nos inícios seguint
 carregamento. Para pré-baixar e evitar rate-limits:
 
 ```bash
-huggingface-cli login   # uma vez
+hf auth login   # uma vez
 python -c "from huggingface_hub import snapshot_download; snapshot_download('freds0/distil-whisper-large-v3-ptbr', allow_patterns=['*.json', '*.txt', 'model.safetensors'])"
 ```
 
