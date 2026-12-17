@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Só leitura: o token do workflow nunca escreve no repositório (inclusive em PRs de forks).
+permissions:
+  contents: read
+
 jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}

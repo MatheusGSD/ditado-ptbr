@@ -10,6 +10,10 @@ on:
     - cron: "0 12 * * 1"  # segundas, 12:00 UTC
   workflow_dispatch:
 
+# Só leitura: o token do workflow nunca escreve no repositório (inclusive em PRs de forks).
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
