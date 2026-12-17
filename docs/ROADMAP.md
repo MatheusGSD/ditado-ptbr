@@ -170,7 +170,12 @@ Dois níveis:
   Atalho para o `.exe` do PyInstaller (ver *Ícone do executável* + *Empacotamento por SO*), pinável
   na taskbar/Menu Iniciar.
 
-> **Restrição crítica:** o launcher precisa abrir **elevado (Administrador)** — sem isso o
+> **Correção (17/12/2026):** medido no Windows 11, o hook do `pynput` captura teclas **sem**
+> elevação; ela só é necessária para ditar em janelas elevadas. Rodar sem Administrador por
+> padrão no launcher e no autostart está pendente (menos privilégio). O texto abaixo é a
+> premissa original, que levou ao desenho atual.
+>
+> **Premissa original:** o launcher precisa abrir **elevado (Administrador)** — sem isso o
 > hotkey global não captura as teclas (mesmo motivo do `CLAUDE.md`). Um atalho comum
 > reproduz o sintoma "não funciona". No nível cru isso é a flag *run as administrator* no
 > `.lnk` (UAC a cada abertura). A alternativa **sem UAC** é um atalho que dispara a tarefa

@@ -27,8 +27,9 @@ wisprflow-autostart    # install OS autostart (--remove to uninstall)
 wisprflow-launcher     # create clickable shortcut to open the app (--remove); Windows = elevated
 ```
 
-`wisprflow` needs the keyboard hook permission: **Windows** run as Administrator; **macOS**
-grant Accessibility/Input Monitoring; **Linux** use X11.
+`wisprflow` needs the keyboard hook permission: **macOS** grant Accessibility/Input
+Monitoring; **Linux** use X11. On **Windows** it works without elevation; Administrator is only
+needed to dictate into elevated windows (measured 2026-12-17).
 
 Tests: `python -m pytest`; lint: `python -m ruff check .` + `python -m ruff format --check .`.
 In a git worktree, run tests as `PYTHONPATH=src python -m pytest` — the editable install points

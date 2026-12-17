@@ -2801,7 +2801,7 @@ function applyStatus(s) {
   if (st === "carregando") {
     renderModelPrep(s);
   } else if (st === "parado") {
-    setBanner("warn", "O app de ditado não está ativo. Se o ditado não funcionar, confira a permissão do atalho — Windows: rodar como Administrador · macOS: Acessibilidade/Monitoramento de Entrada · Linux: usar X11.");
+    setBanner("warn", "O app de ditado não está ativo. Se o ditado não funcionar, confira a permissão do atalho — Windows: janelas abertas como Administrador exigem o app também como Administrador · macOS: Acessibilidade/Monitoramento de Entrada · Linux: usar X11.");
   } else if (st === "erro") {
     setBanner("warn", "Algo deu errado na última transcrição" + (s && s.detail ? `: ${s.detail}` : "") + ".");
   } else {

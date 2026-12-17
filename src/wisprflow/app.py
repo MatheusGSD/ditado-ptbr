@@ -4,8 +4,8 @@ Segure a tecla de atalho (padrão: Right Ctrl) para gravar, solte para transcrev
 e colar o texto onde o cursor estiver. Roda em Windows, macOS e Linux.
 
 Permissões:
-  - Windows: execute como Administrador para o hook global funcionar de forma
-    confiável.
+  - Windows: nenhuma. Como Administrador, o atalho e a colagem alcançam também as
+    janelas elevadas.
   - macOS: conceda Acessibilidade/Input Monitoring ao terminal/app em
     Ajustes do Sistema → Privacidade e Segurança.
   - Linux: requer X11 (Wayland tem suporte limitado a hook global).

@@ -4,12 +4,11 @@ Nível **"cru"** do launcher (instalação via `pip`/dev): um atalho na Área de
 Trabalho e no Menu Iniciar apontando para ``pythonw -m wisprflow`` (sem console),
 com o glifo de microfone de `wisprflow.icon`.
 
-> **Windows — restrição crítica:** o atalho é marcado como *executar como
-> administrador*. Sem elevação o hook global de teclado não captura as teclas
-> (mesmo requisito do `README`/`CLAUDE.md`), então um atalho comum reproduziria o
-> sintoma "não funciona". A flag é gravada direto no `.lnk` (bit ``RunAsUser`` do
-> cabeçalho Shell Link), o que dispara o prompt do UAC a cada abertura — é o
-> comportamento honesto do nível cru. O app empacotado (`.exe`) e o atalho sem UAC
+> **Windows:** o atalho é marcado como *executar como administrador*, para o atalho
+> global e a colagem alcançarem também as janelas elevadas (nas comuns o app funciona
+> sem elevação; ver `docs/PLATFORMS.md`). A flag é gravada direto no `.lnk` (bit
+> ``RunAsUser`` do cabeçalho Shell Link), o que dispara o prompt do UAC a cada
+> abertura — é o comportamento honesto do nível cru. O app empacotado (`.exe`) e o atalho sem UAC
 > via tarefa agendada são passos seguintes (ver `docs/ROADMAP.md`).
 >
 > Para uma conta de **administrador** (caso comum: a elevação é *same-user*, mantém
@@ -171,11 +170,11 @@ def _install_windows() -> None:
             print(f"Atalho criado SEM elevação automática: {path}")
             all_admin = False
     if all_admin:
-        print("Abra pelo ícone; aceite o prompt do UAC para o hook de teclado funcionar.")
+        print("Abra pelo ícone e aceite o prompt do UAC.")
     else:
         print(
-            "Marque 'Executar como administrador' nas propriedades do atalho (ou abra-o "
-            "como Admin) — sem elevação o hook global de teclado não captura as teclas."
+            "Para ditar também em janelas abertas como administrador, marque 'Executar como "
+            "administrador' nas propriedades do atalho."
         )
 
 

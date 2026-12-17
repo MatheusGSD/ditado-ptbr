@@ -9,10 +9,16 @@ o que cada SO exige.
 ## Windows
 
 - **Funciona out of the box** com `pip install -e .` + `wisprflow`.
-- **Execute como Administrador** para o hook global de teclado capturar teclas de forma
-  confiável em qualquer janela (inclusive apps elevados).
+- **Administrador é opcional.** O atalho global e a colagem funcionam sem elevação. Só não
+  alcançam janelas que rodam como Administrador (Gerenciador de Tarefas, um terminal elevado):
+  o Windows impede um processo comum de ler ou enviar teclas a elas. Rode o app elevado apenas
+  se você dita nesses programas.
 - GPU: NVIDIA (CUDA) ou Intel Arc (XPU). Sem GPU, cai para CPU automaticamente.
-- Autostart: tarefa agendada (`schtasks`) que roda no logon, elevada.
+- Autostart: tarefa agendada (`schtasks`) que roda no logon, **elevada** — criá-la pede
+  Administrador. Ela executa `%USERPROFILE%\wisprflow_launch.bat` e o Python da instalação,
+  arquivos que a sua conta pode alterar: qualquer programa rodando como você poderia trocá-los
+  e ganhar elevação no próximo logon. Em máquina compartilhada ou corporativa, prefira abrir o
+  app à mão. O atalho do `wisprflow-launcher` também abre elevado, mas passa pelo UAC.
 - Janela: `pywebview` sobre o Edge WebView2 via `pythonnet` (validado no Python 3.14). O
   indicador flutuante usa `WS_EX_NOACTIVATE`: clicar nele não tira o foco do app onde o texto
   será colado.
