@@ -1,7 +1,0 @@
-# O pyproject.toml é a fonte da verdade das dependências.
-# Para desenvolvimento, instale o pacote em modo editável com os extras:
-#
-#   pip install -e .[training,dev]
-#
-# (o app de ditado sozinho precisa só de `pip install -e .`)
--e .[training]
