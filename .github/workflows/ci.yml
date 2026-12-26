@@ -9,12 +9,20 @@ on:
 permissions:
   contents: read
 
+# Um push novo cancela a rodada anterior do mesmo PR.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Testes
-        run: cargo test --locked
-      - name: Build
-        run: cargo build --release --locked
+      - run: cargo test --locked
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
