@@ -1,55 +1,26 @@
-# Secrets
-.env
-
-# Personal data: voice recordings, transcriptions and trained adapter
-dataset/
-# Backups of the personal dataset (scripts/backup_dataset.py)
-backups/
-
-# Bench run artifacts + personal test inputs (real dictation transcriptions)
-bench/results/
-bench/inputs/
-# Bench-local ONNX model downloads (Nemotron POC, ~2GB) — baixados sob demanda
-bench/.models/
-
-# Auto-generated launchers (machine-specific paths)
-launch_wisprflow.bat
-wisprflow_launch.bat
-
-# Logs
-*.log
-wf_run.log
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-.eggs/
-
-# Build artifacts
-build/
-dist/
+# Compilação
+target/
+instalador/saida/
 *.exe
-# Ícones gerados no build a partir de wisprflow.icon (não versionados)
-packaging/icon.ico
-packaging/icon.icns
 
-# Tooling caches
-.code-review-graph/
+# Segredos e dados pessoais (a pasta dataset/ é da versão em Python)
+.env
+dataset/
+backups/
+*.wav
+
+# Material de estudo: não publicar
+MECHANICS.md
+mechanics.json
+shots/
+
+# Ferramentas
+*.log
+.claude/
+.office/
 .pytest_cache/
-.mypy_cache/
 .ruff_cache/
-
-# IDE
 .vscode/
 .idea/
-*.swp
-
-# Claude Code (estado local de sessão)
-.claude/
-
-# OS
-Thumbs.db
 .DS_Store
+Thumbs.db
