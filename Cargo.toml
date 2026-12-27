@@ -1,6 +1,6 @@
 [package]
 name = "ditado"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Ditado por voz local, com revisão por IA local (vLLM, Ollama…) ou por API"
 license = "MIT"
