@@ -18,7 +18,7 @@ body:
     id: sistema
     attributes:
       label: Versão do Windows e do Ditado
-      placeholder: Windows 11, Ditado 0.2.0
+      placeholder: Windows 11, Ditado 0.3.0
     validations:
       required: true
   - type: dropdown
